@@ -15,7 +15,7 @@
 #include "trajopt/geometry/translation2.hpp"
 #include "trajopt/swerve_trajectory_generator.hpp"
 #include "trajopt/util/cancellation.hpp"
-#include "trajopt/util/motor.hpp"
+#include "trajopt/motor.hpp"
 #include "trajoptlib/src/lib.rs.h"
 
 namespace trajopt::rsffi {
@@ -27,14 +27,11 @@ void SwerveTrajectoryGenerator::set_drivetrain(
     cpp_modules.emplace_back(module.x, module.y);
   }
 
-  auto motor_config =
-      trajopt::util::MotorConfig{drivetrain.motor_config.free_speed,
-                                 drivetrain.motor_config.stall_torque,
-                                 drivetrain.motor_config.kT,
-                                 drivetrain.motor_config.kV,
-                                 drivetrain.motor_config.kS,
-                                 drivetrain.motor_config.supply_limit,
-                                 drivetrain.motor_config.stator_limit};
+  auto motor_config = trajopt::MotorConfig{
+      drivetrain.motor_config.free_speed,  drivetrain.motor_config.stall_torque,
+      drivetrain.motor_config.kT,          drivetrain.motor_config.kV,
+      drivetrain.motor_config.kS,          drivetrain.motor_config.supply_limit,
+      drivetrain.motor_config.stator_limit};
   path_builder.set_drivetrain(trajopt::SwerveDrivetrain{
       drivetrain.mass, drivetrain.moi, drivetrain.wheel_radius,
       std::move(motor_config), drivetrain.wheel_cof, std::move(cpp_modules)});
