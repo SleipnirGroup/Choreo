@@ -129,7 +129,7 @@ test {
 }
 
 if (project.hasProperty('onlylinuxarm64') || project.hasProperty('onlywindowsarm64') || project.hasProperty('onlylinuxsystemcore')) {
-    test.enabled = false
+    tasks.withType(Test).configureEach { enabled = false }
 }
 
 tasks.withType(JavaCompile) {
