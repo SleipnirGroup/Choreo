@@ -3,8 +3,8 @@
 #pragma once
 
 #include <cmath>
-#include <cstddef>
 #include <concepts>
+#include <cstddef>
 #include <utility>
 #include <vector>
 
