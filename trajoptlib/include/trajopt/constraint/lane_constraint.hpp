@@ -5,7 +5,7 @@
 #include <cmath>
 #include <optional>
 
-#include <sleipnir/autodiff/variable.hpp>
+#include <sleipnir/autodiff/real.hpp>
 #include <sleipnir/optimization/problem.hpp>
 
 #include "trajopt/constraint/point_line_region_constraint.hpp"
@@ -73,9 +73,9 @@ class TRAJOPT_DLLEXPORT LaneConstraint {
   /// @param angular_acceleration The robot's angular acceleration.
   void apply(slp::Problem<double>& problem, const Pose2v<double>& pose,
              const Translation2v<double>& linear_velocity,
-             const slp::Variable<double>& angular_velocity,
+             const slp::Real<double>& angular_velocity,
              const Translation2v<double>& linear_acceleration,
-             const slp::Variable<double>& angular_acceleration) {
+             const slp::Real<double>& angular_acceleration) {
     m_top_line.apply(problem, pose, linear_velocity, angular_velocity,
                      linear_acceleration, angular_acceleration);
     if (m_bottom_line.has_value()) {

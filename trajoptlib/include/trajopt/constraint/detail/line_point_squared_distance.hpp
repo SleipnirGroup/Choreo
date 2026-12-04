@@ -2,33 +2,36 @@
 
 #pragma once
 
-#include <utility>
-
-#include <sleipnir/autodiff/variable.hpp>
+#include <sleipnir/autodiff/real.hpp>
 
 #include "trajopt/geometry/translation2.hpp"
 
 namespace trajopt::detail {
 
-// https://www.desmos.com/calculator/cqmc1tjtsv
+/// Returns the squared distance from a point to a line segment.
+///
+/// https://www.desmos.com/calculator/cqmc1tjtsv
+///
+/// @param line_start The start of the line segment.
+/// @param line_end The end of the line segment.
+/// @param point The point.
+/// @return The squared distance from the point to the line segment.
 template <typename T, typename U>
-decltype(auto) line_point_squared_distance(const Translation2<T>& line_start,
-                                           const Translation2<T>& line_end,
-                                           const Translation2<U>& point) {
-  using R = decltype(std::declval<T>() + std::declval<U>());
+slp::Real<double> line_point_squared_distance(const Translation2<T>& line_start,
+                                              const Translation2<T>& line_end,
+                                              const Translation2<U>& point) {
+  auto lerp = [](const auto& a, const auto& b, const auto& t) {
+    return a + (b - a) * t;
+  };
 
-  auto lerp = [](R a, R b, R t) { return a + t * (b - a); };
+  auto line = line_end - line_start;
+  auto start_to_point = point - line_start;
 
-  Translation2<R> l{line_end.x() - line_start.x(),
-                    line_end.y() - line_start.y()};
-  Translation2<R> v{point.x() - line_start.x(), point.y() - line_start.y()};
+  // Interpolation parameter of the closest point on the line segment
+  auto t = slp::clamp(start_to_point.dot(line) / line.squared_norm(), 0.0, 1.0);
 
-  auto t = v.dot(l) / l.squared_norm();
-  auto t_bounded = slp::max(slp::min(t, 1), 0);
-
-  Translation2<R> i{lerp(line_start.x(), line_end.x(), t_bounded),
-                    lerp(line_start.y(), line_end.y(), t_bounded)};
-  return (i - point).squared_norm();
+  auto closest_point = lerp(line_start, line_end, t);
+  return (closest_point - point).squared_norm();
 }
 
 }  // namespace trajopt::detail

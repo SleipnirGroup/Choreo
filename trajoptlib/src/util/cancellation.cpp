@@ -4,10 +4,12 @@
 
 #include <atomic>
 
+#include <sleipnir/optimization/solver/control_flow.hpp>
+
 namespace trajopt {
 
-std::atomic<int>& get_cancellation_flag() {
-  static std::atomic<int> flag{0};
+std::atomic<slp::ControlFlow>& get_cancellation_flag() {
+  static std::atomic<slp::ControlFlow> flag{slp::ControlFlow::CONTINUE};
   return flag;
 }
 

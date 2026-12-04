@@ -9,7 +9,7 @@
 #include <utility>
 #include <vector>
 
-#include <sleipnir/autodiff/variable.hpp>
+#include <sleipnir/autodiff/real.hpp>
 #include <sleipnir/util/concepts.hpp>
 
 namespace trajopt {
@@ -134,7 +134,7 @@ class Rotation2 {
 using Rotation2d = Rotation2<double>;
 
 template <typename Scalar>
-using Rotation2v = Rotation2<slp::Variable<Scalar>>;
+using Rotation2v = Rotation2<slp::Real<Scalar>>;
 
 template <typename LHS, typename RHS>
   requires slp::SleipnirType<LHS> && (!slp::SleipnirType<RHS>)
