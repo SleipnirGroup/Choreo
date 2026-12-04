@@ -274,8 +274,7 @@ DifferentialTrajectoryGenerator::DifferentialTrajectoryGenerator(
     Translation2v<double> v_k =
         wheel_to_chassis_velocities(vl.at(index), vr.at(index));
     auto ω_k = (vr.at(index) - vl.at(index)) / path.drivetrain.trackwidth;
-    Translation2v<double> a_k =
-        wheel_to_chassis_velocities(al.at(index), ar.at(index));
+    Translation2v<double> a_k{(al.at(index) + ar.at(index)) / 2, ω_k * v_k.x()};
     auto α_k = (ar.at(index) - al.at(index)) / path.drivetrain.trackwidth;
 
     for (auto& constraint : path.waypoints.at(wpt_index).waypoint_constraints) {
@@ -294,8 +293,8 @@ DifferentialTrajectoryGenerator::DifferentialTrajectoryGenerator(
       Translation2v<double> v_k =
           wheel_to_chassis_velocities(vl.at(index), vr.at(index));
       auto ω_k = (vr.at(index) - vl.at(index)) / path.drivetrain.trackwidth;
-      Translation2v<double> a_k =
-          wheel_to_chassis_velocities(al.at(index), ar.at(index));
+      Translation2v<double> a_k{(al.at(index) + ar.at(index)) / 2,
+                                ω_k * v_k.x()};
       auto α_k = (ar.at(index) - al.at(index)) / path.drivetrain.trackwidth;
 
       for (auto& constraint :
