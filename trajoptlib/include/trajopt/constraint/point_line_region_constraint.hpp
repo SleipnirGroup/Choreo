@@ -6,11 +6,12 @@
 
 #include <utility>
 
+#include <Eigen/Core>
+#include <sleipnir/autodiff/matrix.hpp>
+#include <sleipnir/autodiff/pose2.hpp>
 #include <sleipnir/autodiff/real.hpp>
 #include <sleipnir/optimization/problem.hpp>
 
-#include "trajopt/geometry/pose2.hpp"
-#include "trajopt/geometry/translation2.hpp"
 #include "trajopt/util/symbol_exports.hpp"
 
 namespace trajopt {
@@ -37,9 +38,9 @@ class TRAJOPT_DLLEXPORT PointLineRegionConstraint {
   /// @param field_line_start Field line start.
   /// @param field_line_end Field line end.
   /// @param side The side to constrain the robot to.
-  explicit PointLineRegionConstraint(Translation2d robot_point,
-                                     Translation2d field_line_start,
-                                     Translation2d field_line_end, Side side)
+  explicit PointLineRegionConstraint(Eigen::Vector2d robot_point,
+                                     Eigen::Vector2d field_line_start,
+                                     Eigen::Vector2d field_line_end, Side side)
       : m_robot_point{std::move(robot_point)},
         m_field_line_start{std::move(field_line_start)},
         m_field_line_end{std::move(field_line_end)},
@@ -53,12 +54,14 @@ class TRAJOPT_DLLEXPORT PointLineRegionConstraint {
   /// @param angular_velocity The robot's angular velocity.
   /// @param linear_acceleration The robot's linear acceleration.
   /// @param angular_acceleration The robot's angular acceleration.
-  void apply(slp::Problem<double>& problem, const Pose2v<double>& pose,
-             [[maybe_unused]] const Translation2v<double>& linear_velocity,
-             [[maybe_unused]] const slp::Real<double>& angular_velocity,
-             [[maybe_unused]] const Translation2v<double>& linear_acceleration,
-             [[maybe_unused]] const slp::Real<double>& angular_acceleration) {
-    auto point = pose.translation() + m_robot_point.rotate_by(pose.rotation());
+  void apply(
+      slp::Problem<double>& problem, const slp::Pose2<double>& pose,
+      [[maybe_unused]] const slp::RealVector<double>& linear_velocity,
+      [[maybe_unused]] const slp::Real<double>& angular_velocity,
+      [[maybe_unused]] const slp::RealVector<double>& linear_acceleration,
+      [[maybe_unused]] const slp::Real<double>& angular_acceleration) {
+    auto point = pose.translation() +
+                 pose.rotation() * slp::RealVector<double>{m_robot_point};
 
     // Determine which side of the start-end field line a point is on.
     //
@@ -84,9 +87,9 @@ class TRAJOPT_DLLEXPORT PointLineRegionConstraint {
     //   cross > 0 means point is left of line (above)
     //   cross = 0 means point is on line
     //   cross < 0 means point is right of line (below)
-    auto line = m_field_line_end - m_field_line_start;
-    auto start_to_point = point - m_field_line_start;
-    auto cross = line.cross(start_to_point);
+    auto line = slp::RealVector<double>{m_field_line_end - m_field_line_start};
+    auto start_to_point = point - slp::RealVector<double>{m_field_line_start};
+    auto cross = slp::cross(line, start_to_point)[0];
 
     switch (m_side) {
       case Side::ABOVE:
@@ -102,9 +105,9 @@ class TRAJOPT_DLLEXPORT PointLineRegionConstraint {
   }
 
  private:
-  Translation2d m_robot_point;
-  Translation2d m_field_line_start;
-  Translation2d m_field_line_end;
+  Eigen::Vector2d m_robot_point;
+  Eigen::Vector2d m_field_line_start;
+  Eigen::Vector2d m_field_line_end;
   Side m_side;
 };
 

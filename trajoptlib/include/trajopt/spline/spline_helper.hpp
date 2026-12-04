@@ -6,8 +6,9 @@
 #include <cstddef>
 #include <vector>
 
-#include "trajopt/geometry/pose2.hpp"
-#include "trajopt/geometry/translation2.hpp"
+#include <Eigen/Core>
+#include <Eigen/Geometry>
+
 #include "trajopt/spline/cubic_hermite_spline.hpp"
 #include "trajopt/spline/spline.hpp"
 #include "trajopt/util/symbol_exports.hpp"
@@ -27,17 +28,18 @@ class TRAJOPT_DLLEXPORT SplineHelper {
   /// @return 2 cubic control vectors.
   static std::array<Spline<3>::ControlVector, 2>
   cubic_control_vectors_from_waypoints(
-      const Pose2d& start, const std::vector<Translation2d>& interior_waypoints,
-      const Pose2d& end) {
+      const Eigen::Isometry2d& start,
+      const std::vector<Eigen::Vector2d>& interior_waypoints,
+      const Eigen::Isometry2d& end) {
     double scalar;
     if (interior_waypoints.empty()) {
-      scalar = 1.2 * start.translation().distance(end.translation());
+      scalar = 1.2 * (start.translation() - end.translation()).norm();
     } else {
-      scalar = 1.2 * start.translation().distance(interior_waypoints.front());
+      scalar = 1.2 * (start.translation() - interior_waypoints.front()).norm();
     }
     const auto initial_control_vector = cubic_control_vector(scalar, start);
     if (!interior_waypoints.empty()) {
-      scalar = 1.2 * end.translation().distance(interior_waypoints.back());
+      scalar = 1.2 * (end.translation() - interior_waypoints.back()).norm();
     }
     const auto final_control_vector = cubic_control_vector(scalar, end);
     return {initial_control_vector, final_control_vector};
@@ -59,7 +61,7 @@ class TRAJOPT_DLLEXPORT SplineHelper {
   ///     provided waypoints.
   static std::vector<CubicHermiteSpline> cubic_splines_from_control_vectors(
       const Spline<3>::ControlVector& start,
-      std::vector<Translation2d> waypoints,
+      std::vector<Eigen::Vector2d> waypoints,
       const Spline<3>::ControlVector& end) {
     std::vector<CubicHermiteSpline> splines;
 
@@ -70,8 +72,8 @@ class TRAJOPT_DLLEXPORT SplineHelper {
 
     if (waypoints.size() > 1) {
       waypoints.emplace(waypoints.begin(),
-                        Translation2d{x_initial[0], y_initial[0]});
-      waypoints.emplace_back(Translation2d{x_final[0], y_final[0]});
+                        Eigen::Vector2d{x_initial[0], y_initial[0]});
+      waypoints.emplace_back(Eigen::Vector2d{x_final[0], y_final[0]});
 
       // Populate tridiagonal system for clamped cubic
       /* See:
@@ -161,10 +163,12 @@ class TRAJOPT_DLLEXPORT SplineHelper {
   }
 
  private:
-  static Spline<3>::ControlVector cubic_control_vector(double scalar,
-                                                       const Pose2d& point) {
-    return {{point.x(), scalar * point.rotation().cos()},
-            {point.y(), scalar * point.rotation().sin()}};
+  static Spline<3>::ControlVector cubic_control_vector(
+      double scalar, const Eigen::Isometry2d& point) {
+    // The first column of the rotation matrix is (cos θ, sin θ)
+    const auto& rotation = point.linear();
+    return {{point.translation().x(), scalar * rotation(0, 0)},
+            {point.translation().y(), scalar * rotation(1, 0)}};
   }
 
   /// Thomas algorithm for solving tridiagonal systems Af = d.

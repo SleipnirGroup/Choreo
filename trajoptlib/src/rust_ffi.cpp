@@ -10,9 +10,10 @@
 #include <utility>
 #include <vector>
 
+#include <Eigen/Core>
+#include <Eigen/Geometry>
+
 #include "trajopt/differential_trajectory_generator.hpp"
-#include "trajopt/geometry/pose2.hpp"
-#include "trajopt/geometry/translation2.hpp"
 #include "trajopt/swerve_trajectory_generator.hpp"
 #include "trajopt/util/cancellation.hpp"
 #include "trajoptlib/src/lib.rs.h"
@@ -21,7 +22,7 @@ namespace trajopt::rsffi {
 
 void SwerveTrajectoryGenerator::set_drivetrain(
     const SwerveDrivetrain& drivetrain) {
-  std::vector<trajopt::Translation2d> cpp_modules;
+  std::vector<Eigen::Vector2d> cpp_modules;
   for (const auto& module : drivetrain.modules) {
     cpp_modules.emplace_back(module.x, module.y);
   }
@@ -49,10 +50,11 @@ void SwerveTrajectoryGenerator::set_control_interval_counts(
 
 void SwerveTrajectoryGenerator::sgmt_initial_guess_points(
     size_t from_index, const rust::Vec<Pose2d>& guess_points) {
-  std::vector<trajopt::Pose2d> cpp_guess_points;
+  std::vector<Eigen::Isometry2d> cpp_guess_points;
   for (const auto& guess_point : guess_points) {
-    cpp_guess_points.emplace_back(guess_point.x, guess_point.y,
-                                  guess_point.heading);
+    cpp_guess_points.emplace_back(
+        Eigen::Translation2d{guess_point.x, guess_point.y} *
+        Eigen::Rotation2Dd{guess_point.heading});
   }
 
   path_builder.sgmt_initial_guess_points(from_index,
@@ -60,7 +62,8 @@ void SwerveTrajectoryGenerator::sgmt_initial_guess_points(
 }
 
 void SwerveTrajectoryGenerator::pose_wpt(size_t index, Pose2d pose) {
-  path_builder.pose_wpt(index, {pose.x, pose.y, {pose.heading}});
+  path_builder.pose_wpt(index, Eigen::Translation2d{pose.x, pose.y} *
+                                   Eigen::Rotation2Dd{pose.heading});
 }
 
 void SwerveTrajectoryGenerator::translation_wpt(size_t index,
@@ -72,7 +75,8 @@ void SwerveTrajectoryGenerator::translation_wpt(size_t index,
 
 void SwerveTrajectoryGenerator::empty_wpt(size_t index, Pose2d pose_guess) {
   path_builder.empty_wpt(index,
-                         {pose_guess.x, pose_guess.y, pose_guess.heading});
+                         Eigen::Translation2d{pose_guess.x, pose_guess.y} *
+                             Eigen::Rotation2Dd{pose_guess.heading});
 }
 
 void SwerveTrajectoryGenerator::wpt_linear_velocity_direction(size_t index,
@@ -111,7 +115,7 @@ void SwerveTrajectoryGenerator::wpt_keep_in_circle(size_t index,
 
 void SwerveTrajectoryGenerator::wpt_keep_in_polygon(
     size_t index, rust::Vec<Translation2d> field_points) {
-  std::vector<trajopt::Translation2d> cpp_field_points;
+  std::vector<Eigen::Vector2d> cpp_field_points;
   for (const auto& field_point : field_points) {
     cpp_field_points.emplace_back(field_point.x, field_point.y);
   }
@@ -175,7 +179,7 @@ void SwerveTrajectoryGenerator::sgmt_keep_in_circle(size_t from_index,
 
 void SwerveTrajectoryGenerator::sgmt_keep_in_polygon(
     size_t from_index, size_t to_index, rust::Vec<Translation2d> field_points) {
-  std::vector<trajopt::Translation2d> cpp_field_points;
+  std::vector<Eigen::Vector2d> cpp_field_points;
   for (const auto& field_point : field_points) {
     cpp_field_points.emplace_back(field_point.x, field_point.y);
   }
@@ -285,10 +289,11 @@ void DifferentialTrajectoryGenerator::set_control_interval_counts(
 
 void DifferentialTrajectoryGenerator::sgmt_initial_guess_points(
     size_t from_index, const rust::Vec<Pose2d>& guess_points) {
-  std::vector<trajopt::Pose2d> cpp_guess_points;
+  std::vector<Eigen::Isometry2d> cpp_guess_points;
   for (const auto& guess_point : guess_points) {
-    cpp_guess_points.emplace_back(guess_point.x, guess_point.y,
-                                  guess_point.heading);
+    cpp_guess_points.emplace_back(
+        Eigen::Translation2d{guess_point.x, guess_point.y} *
+        Eigen::Rotation2Dd{guess_point.heading});
   }
 
   path_builder.sgmt_initial_guess_points(from_index,
@@ -296,7 +301,8 @@ void DifferentialTrajectoryGenerator::sgmt_initial_guess_points(
 }
 
 void DifferentialTrajectoryGenerator::pose_wpt(size_t index, Pose2d pose) {
-  path_builder.pose_wpt(index, {pose.x, pose.y, pose.heading});
+  path_builder.pose_wpt(index, Eigen::Translation2d{pose.x, pose.y} *
+                                   Eigen::Rotation2Dd{pose.heading});
 }
 
 void DifferentialTrajectoryGenerator::translation_wpt(size_t index,
@@ -309,7 +315,8 @@ void DifferentialTrajectoryGenerator::translation_wpt(size_t index,
 void DifferentialTrajectoryGenerator::empty_wpt(size_t index,
                                                 Pose2d pose_guess) {
   path_builder.empty_wpt(index,
-                         {pose_guess.x, pose_guess.y, pose_guess.heading});
+                         Eigen::Translation2d{pose_guess.x, pose_guess.y} *
+                             Eigen::Rotation2Dd{pose_guess.heading});
 }
 
 void DifferentialTrajectoryGenerator::wpt_linear_velocity_direction(
@@ -348,7 +355,7 @@ void DifferentialTrajectoryGenerator::wpt_keep_in_circle(size_t index,
 
 void DifferentialTrajectoryGenerator::wpt_keep_in_polygon(
     size_t index, rust::Vec<Translation2d> field_points) {
-  std::vector<trajopt::Translation2d> cpp_field_points;
+  std::vector<Eigen::Vector2d> cpp_field_points;
   for (const auto& field_point : field_points) {
     cpp_field_points.emplace_back(field_point.x, field_point.y);
   }
@@ -402,7 +409,7 @@ void DifferentialTrajectoryGenerator::sgmt_keep_in_circle(size_t from_index,
 
 void DifferentialTrajectoryGenerator::sgmt_keep_in_polygon(
     size_t from_index, size_t to_index, rust::Vec<Translation2d> field_points) {
-  std::vector<trajopt::Translation2d> cpp_field_points;
+  std::vector<Eigen::Vector2d> cpp_field_points;
   for (const auto& field_point : field_points) {
     cpp_field_points.emplace_back(field_point.x, field_point.y);
   }

@@ -8,10 +8,7 @@
 #include <utility>
 
 #include <Eigen/Core>
-
-#include "trajopt/geometry/pose2.hpp"
-#include "trajopt/geometry/rotation2.hpp"
-#include "trajopt/geometry/translation2.hpp"
+#include <Eigen/Geometry>
 
 namespace trajopt {
 
@@ -23,7 +20,7 @@ template <int Degree>
 class Spline {
  public:
   /// Pose2d with curvature
-  using PoseWithCurvature = std::pair<Pose2d, double>;
+  using PoseWithCurvature = std::pair<Eigen::Isometry2d, double>;
 
   virtual ~Spline() = default;
 
@@ -83,9 +80,9 @@ class Spline {
     const auto curvature =
         (dx * ddy - ddx * dy) / ((dx * dx + dy * dy) * std::hypot(dx, dy));
 
-    return PoseWithCurvature{
-        {Translation2d{combined[0], combined[1]}, Rotation2d{dx, dy}},
-        curvature};
+    return PoseWithCurvature{Eigen::Translation2d{combined[0], combined[1]} *
+                                 Eigen::Rotation2Dd{std::atan2(dy, dx)},
+                             curvature};
   }
 
   /// Returns the coefficients of the spline.

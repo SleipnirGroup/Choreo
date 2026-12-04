@@ -5,13 +5,14 @@
 #include <cmath>
 #include <optional>
 
+#include <Eigen/Core>
+#include <Eigen/Geometry>
+#include <sleipnir/autodiff/matrix.hpp>
+#include <sleipnir/autodiff/pose2.hpp>
 #include <sleipnir/autodiff/real.hpp>
 #include <sleipnir/optimization/problem.hpp>
 
 #include "trajopt/constraint/point_line_region_constraint.hpp"
-#include "trajopt/geometry/pose2.hpp"
-#include "trajopt/geometry/rotation2.hpp"
-#include "trajopt/geometry/translation2.hpp"
 #include "trajopt/util/symbol_exports.hpp"
 
 namespace trajopt {
@@ -27,15 +28,14 @@ class TRAJOPT_DLLEXPORT LaneConstraint {
   /// @param center_line_end End point of the center line.
   /// @param tolerance Distance from center line to lane edge. Passing zero
   ///     creates a line constraint.
-  LaneConstraint(Translation2d center_line_start, Translation2d center_line_end,
-                 double tolerance)
+  LaneConstraint(Eigen::Vector2d center_line_start,
+                 Eigen::Vector2d center_line_end, double tolerance)
       : m_top_line{[&] {
           if (tolerance != 0.0) {
             double dx = center_line_end.x() - center_line_start.x();
             double dy = center_line_end.y() - center_line_start.y();
-            double dist = std::hypot(dx, dy);
-            auto offset = Translation2d{0.0, tolerance}.rotate_by(
-                Rotation2d{dx / dist, dy / dist});
+            Eigen::Vector2d offset = Eigen::Rotation2Dd{std::atan2(dy, dx)} *
+                                     Eigen::Vector2d{0.0, tolerance};
 
             return PointLineRegionConstraint{{0.0, 0.0},
                                              center_line_start + offset,
@@ -50,9 +50,8 @@ class TRAJOPT_DLLEXPORT LaneConstraint {
           if (tolerance != 0.0) {
             double dx = center_line_end.x() - center_line_start.x();
             double dy = center_line_end.y() - center_line_start.y();
-            double dist = std::hypot(dx, dy);
-            auto offset = Translation2d{0.0, tolerance}.rotate_by(
-                Rotation2d{dx / dist, dy / dist});
+            Eigen::Vector2d offset = Eigen::Rotation2Dd{std::atan2(dy, dx)} *
+                                     Eigen::Vector2d{0.0, tolerance};
 
             return PointLineRegionConstraint{{0.0, 0.0},
                                              center_line_start - offset,
@@ -71,10 +70,10 @@ class TRAJOPT_DLLEXPORT LaneConstraint {
   /// @param angular_velocity The robot's angular velocity.
   /// @param linear_acceleration The robot's linear acceleration.
   /// @param angular_acceleration The robot's angular acceleration.
-  void apply(slp::Problem<double>& problem, const Pose2v<double>& pose,
-             const Translation2v<double>& linear_velocity,
+  void apply(slp::Problem<double>& problem, const slp::Pose2<double>& pose,
+             const slp::RealVector<double>& linear_velocity,
              const slp::Real<double>& angular_velocity,
-             const Translation2v<double>& linear_acceleration,
+             const slp::RealVector<double>& linear_acceleration,
              const slp::Real<double>& angular_acceleration) {
     m_top_line.apply(problem, pose, linear_velocity, angular_velocity,
                      linear_acceleration, angular_acceleration);

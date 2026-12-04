@@ -16,14 +16,15 @@
 #include <vector>
 
 #include <Eigen/Core>
+#include <Eigen/Geometry>
+#include <sleipnir/autodiff/matrix.hpp>
+#include <sleipnir/autodiff/pose2.hpp>
 #include <sleipnir/autodiff/real.hpp>
+#include <sleipnir/autodiff/rotation2.hpp>
 #include <sleipnir/optimization/solver/control_flow.hpp>
 #include <sleipnir/optimization/solver/exit_status.hpp>
 #include <sleipnir/optimization/solver/iteration_info.hpp>
 
-#include "trajopt/geometry/pose2.hpp"
-#include "trajopt/geometry/rotation2.hpp"
-#include "trajopt/geometry/translation2.hpp"
 #include "trajopt/util/cancellation.hpp"
 #include "trajopt/util/trajopt_util.hpp"
 
@@ -45,17 +46,17 @@ namespace trajopt {
 
 /// Returns the field-frame linear velocity and acceleration of a differential
 /// drive.
-inline std::pair<Translation2v<double>, Translation2v<double>>
-chassis_to_field_motion(const Rotation2v<double>& θ,
+inline std::pair<slp::RealVector<double>, slp::RealVector<double>>
+chassis_to_field_motion(const slp::Rotation2<double>& θ,
                         const slp::Real<double>& vl,
                         const slp::Real<double>& vr,
                         const slp::Real<double>& al,
                         const slp::Real<double>& ar,
                         const slp::Real<double>& ω) {
   auto v = (vl + vr) / 2;
-  Translation2v<double> v_chassis{v, 0.0};
-  Translation2v<double> a_chassis{(al + ar) / 2, ω * v};
-  return {v_chassis.rotate_by(θ), a_chassis.rotate_by(θ)};
+  slp::RealVector<double> v_chassis{{v}, {0.0}};
+  slp::RealVector<double> a_chassis{{(al + ar) / 2}, {ω * v}};
+  return {θ * v_chassis, θ * a_chassis};
 }
 
 DifferentialTrajectoryGenerator::DifferentialTrajectoryGenerator(
@@ -78,7 +79,7 @@ DifferentialTrajectoryGenerator::DifferentialTrajectoryGenerator(
 
   auto f = [this](const slp::RealMatrix<double>& x,
                   const slp::RealMatrix<double>& u) -> slp::RealMatrix<double> {
-    slp::RealMatrix<double> xdot{5};
+    slp::RealVector<double> xdot{5};
 
     const auto& m = path.drivetrain.mass;
     double r_b = path.drivetrain.trackwidth / 2;
@@ -92,7 +93,7 @@ DifferentialTrajectoryGenerator::DifferentialTrajectoryGenerator(
     xdot[0] = v * cos(x[2]);
     xdot[1] = v * sin(x[2]);
     xdot[2] = (x[4] - x[3]) / path.drivetrain.trackwidth;
-    xdot.segment(3, 2) = B * u;
+    xdot[slp::last(2)] = B * u;
 
     return xdot;
   };
@@ -201,19 +202,19 @@ DifferentialTrajectoryGenerator::DifferentialTrajectoryGenerator(
     for (size_t sample_index = 0; sample_index < N_sgmt; ++sample_index) {
       size_t index = get_index(Ns, wpt_index, sample_index);
 
-      slp::RealMatrix x_k{{x.at(index)},
-                          {y.at(index)},
-                          {θ.at(index)},
-                          {vl.at(index)},
-                          {vr.at(index)}};
-      slp::RealMatrix u_k{{Fl.at(index)}, {Fr.at(index)}};
+      slp::RealMatrix<double> x_k{{x.at(index)},
+                                  {y.at(index)},
+                                  {θ.at(index)},
+                                  {vl.at(index)},
+                                  {vr.at(index)}};
+      slp::RealMatrix<double> u_k{{Fl.at(index)}, {Fr.at(index)}};
 
-      slp::RealMatrix x_k_1{{x.at(index + 1)},
-                            {y.at(index + 1)},
-                            {θ.at(index + 1)},
-                            {vl.at(index + 1)},
-                            {vr.at(index + 1)}};
-      slp::RealMatrix u_k_1{{Fl.at(index + 1)}, {Fr.at(index + 1)}};
+      slp::RealMatrix<double> x_k_1{{x.at(index + 1)},
+                                    {y.at(index + 1)},
+                                    {θ.at(index + 1)},
+                                    {vl.at(index + 1)},
+                                    {vr.at(index + 1)}};
+      slp::RealMatrix<double> u_k_1{{Fl.at(index + 1)}, {Fr.at(index + 1)}};
 
       auto dt_k = dts.at(index);
       if (sample_index < N_sgmt - 1) {
@@ -272,7 +273,9 @@ DifferentialTrajectoryGenerator::DifferentialTrajectoryGenerator(
     // First index of next wpt - 1
     size_t index = get_index(Ns, wpt_index, 0);
 
-    Pose2v<double> pose_k{x.at(index), y.at(index), {θ.at(index)}};
+    slp::Pose2<double> pose_k{
+        slp::RealVector<double>{{x.at(index)}, {y.at(index)}},
+        slp::Rotation2{θ.at(index)}};
     auto ω_k = (vr.at(index) - vl.at(index)) / path.drivetrain.trackwidth;
     auto [v_k, a_k] =
         chassis_to_field_motion(pose_k.rotation(), vl.at(index), vr.at(index),
@@ -291,7 +294,9 @@ DifferentialTrajectoryGenerator::DifferentialTrajectoryGenerator(
     size_t end_index = get_index(Ns, sgmt_index + 1, 0);
 
     for (size_t index = start_index; index < end_index; ++index) {
-      Pose2v<double> pose_k{x.at(index), y.at(index), {θ.at(index)}};
+      slp::Pose2<double> pose_k{
+          slp::RealVector<double>{{x.at(index)}, {y.at(index)}},
+          slp::Rotation2{θ.at(index)}};
       auto ω_k = (vr.at(index) - vl.at(index)) / path.drivetrain.trackwidth;
       auto [v_k, a_k] =
           chassis_to_field_motion(pose_k.rotation(), vl.at(index), vr.at(index),
@@ -347,9 +352,8 @@ void DifferentialTrajectoryGenerator::apply_initial_guess(
     double heading = solution.heading[sample_index];
     double last_heading = solution.heading[sample_index - 1];
 
-    double ω =
-        Rotation2d{heading}.rotate_by(-Rotation2d{last_heading}).radians() /
-        solution.dt[sample_index];
+    double ω = Eigen::Rotation2Dd{heading - last_heading}.smallestAngle() /
+               solution.dt[sample_index];
     vl[sample_index].set_value(
         (linear_velocity - path.drivetrain.trackwidth / 2 * ω));
     vr[sample_index].set_value(

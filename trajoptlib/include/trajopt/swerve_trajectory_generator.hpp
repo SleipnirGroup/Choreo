@@ -10,11 +10,12 @@
 #include <utility>
 #include <vector>
 
+#include <Eigen/Core>
 #include <sleipnir/autodiff/real.hpp>
+#include <sleipnir/autodiff/rotation2.hpp>
 #include <sleipnir/optimization/problem.hpp>
 #include <sleipnir/optimization/solver/exit_status.hpp>
 
-#include "trajopt/geometry/translation2.hpp"
 #include "trajopt/path/path.hpp"
 #include "trajopt/path/path_builder.hpp"
 #include "trajopt/util/symbol_exports.hpp"
@@ -44,7 +45,7 @@ struct TRAJOPT_DLLEXPORT SwerveDrivetrain {
   /// Translation of each swerve module from the origin of the robot coordinate
   /// system to the center of the module (m). There's usually one in each
   /// corner.
-  std::vector<Translation2d> modules;
+  std::vector<Eigen::Vector2d> modules;
 };
 
 /// The swerve drive trajectory optimization solution.
@@ -231,8 +232,7 @@ class TRAJOPT_DLLEXPORT SwerveTrajectoryGenerator {
   /// State Variables
   std::vector<slp::Real<double>> x;
   std::vector<slp::Real<double>> y;
-  std::vector<slp::Real<double>> cosθ;
-  std::vector<slp::Real<double>> sinθ;
+  std::vector<slp::Rotation2<double>> θ;
   std::vector<slp::Real<double>> vx;
   std::vector<slp::Real<double>> vy;
   std::vector<slp::Real<double>> ω;

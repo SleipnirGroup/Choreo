@@ -8,9 +8,9 @@
 #include <utility>
 #include <vector>
 
-#include "trajopt/geometry/pose2.hpp"
-#include "trajopt/geometry/rotation2.hpp"
-#include "trajopt/geometry/translation2.hpp"
+#include <Eigen/Core>
+#include <Eigen/Geometry>
+
 #include "trajopt/spline/cubic_hermite_pose_spline_holonomic.hpp"
 #include "trajopt/spline/cubic_hermite_spline.hpp"
 #include "trajopt/spline/spline_helper.hpp"
@@ -20,27 +20,25 @@ namespace trajopt {
 
 struct DifferentialSolution;
 
-using PoseWithCurvature = std::pair<Pose2d, double>;
+using PoseWithCurvature = std::pair<Eigen::Isometry2d, double>;
 
 template <typename Solution>
 inline std::vector<CubicHermitePoseSplineHolonomic> splines_from_waypoints(
-    const std::vector<std::vector<Pose2d>> initial_guess_points) {
+    const std::vector<std::vector<Eigen::Isometry2d>> initial_guess_points) {
   size_t total_guess_points = 0;
   for (const auto& points : initial_guess_points) {
     total_guess_points += points.size();
   }
-  std::vector<Translation2d> flat_translation_points;
-  std::vector<Rotation2d> flat_headings;
+  std::vector<Eigen::Vector2d> flat_translation_points;
+  std::vector<Eigen::Rotation2Dd> flat_headings;
   flat_translation_points.reserve(total_guess_points);
   flat_headings.reserve(total_guess_points);
 
   // populate translation and heading vectors
   for (const auto& guess_points : initial_guess_points) {
     for (const auto& guess_point : guess_points) {
-      flat_translation_points.emplace_back(guess_point.translation().x(),
-                                           guess_point.translation().y());
-      flat_headings.emplace_back(guess_point.rotation().cos(),
-                                 guess_point.rotation().sin());
+      flat_translation_points.emplace_back(guess_point.translation());
+      flat_headings.emplace_back(guess_point.linear());
     }
   }
 
@@ -51,9 +49,11 @@ inline std::vector<CubicHermitePoseSplineHolonomic> splines_from_waypoints(
     for (size_t i = 1; i < flat_translation_points.size(); ++i) {
       const auto spline_control_vectors =
           SplineHelper::cubic_control_vectors_from_waypoints(
-              Pose2d{flat_translation_points.at(i - 1),
-                     flat_headings.at(i - 1)},
-              {}, Pose2d{flat_translation_points.at(i), flat_headings.at(i)});
+              Eigen::Translation2d{flat_translation_points.at(i - 1)} *
+                  flat_headings.at(i - 1),
+              {},
+              Eigen::Translation2d{flat_translation_points.at(i)} *
+                  flat_headings.at(i));
       const auto s = SplineHelper::cubic_splines_from_control_vectors(
           spline_control_vectors.front(), {}, spline_control_vectors.back());
       for (const auto& _s : s) {
@@ -62,17 +62,22 @@ inline std::vector<CubicHermitePoseSplineHolonomic> splines_from_waypoints(
     }
   } else {
     // calculate angles and pose for start and end of path spline
-    const auto start_spline_angle =
-        (flat_translation_points.at(1) - flat_translation_points.at(0)).angle();
-    const auto end_spline_angle =
-        (flat_translation_points.back() -
-         flat_translation_points.at(flat_translation_points.size() - 2))
-            .angle();
-    const Pose2d start{flat_translation_points.front(), start_spline_angle};
-    const Pose2d end{flat_translation_points.back(), end_spline_angle};
+    auto direction = [](const Eigen::Vector2d& vector) {
+      return Eigen::Rotation2Dd{std::atan2(vector.y(), vector.x())};
+    };
+    const auto start_spline_angle = direction(flat_translation_points.at(1) -
+                                              flat_translation_points.at(0));
+    const auto end_spline_angle = direction(
+        flat_translation_points.back() -
+        flat_translation_points.at(flat_translation_points.size() - 2));
+    const Eigen::Isometry2d start =
+        Eigen::Translation2d{flat_translation_points.front()} *
+        start_spline_angle;
+    const Eigen::Isometry2d end =
+        Eigen::Translation2d{flat_translation_points.back()} * end_spline_angle;
 
     // use all interior points to create the path spline
-    std::vector<Translation2d> interior_points{
+    std::vector<Eigen::Vector2d> interior_points{
         flat_translation_points.begin() + 1, flat_translation_points.end() - 1};
 
     const auto spline_control_vectors =
@@ -100,7 +105,7 @@ inline std::vector<CubicHermitePoseSplineHolonomic> splines_from_waypoints(
 
 template <typename Solution>
 inline Solution generate_spline_initial_guess(
-    const std::vector<std::vector<Pose2d>>& initial_guess_points,
+    const std::vector<std::vector<Eigen::Isometry2d>>& initial_guess_points,
     const std::vector<size_t> control_interval_counts) {
   std::vector<CubicHermitePoseSplineHolonomic> splines =
       splines_from_waypoints<Solution>(initial_guess_points);
@@ -166,13 +171,15 @@ inline Solution generate_spline_initial_guess(
 
   for (auto sgmt : sgmt_points) {
     for (auto pt : sgmt) {
-      initial_guess.x.push_back(pt.first.x());
-      initial_guess.y.push_back(pt.first.y());
+      initial_guess.x.push_back(pt.first.translation().x());
+      initial_guess.y.push_back(pt.first.translation().y());
       if constexpr (std::same_as<Solution, DifferentialSolution>) {
-        initial_guess.heading.push_back(pt.first.rotation().radians());
+        initial_guess.heading.push_back(
+            Eigen::Rotation2Dd{pt.first.linear()}.angle());
       } else {
-        initial_guess.thetacos.push_back(pt.first.rotation().cos());
-        initial_guess.thetasin.push_back(pt.first.rotation().sin());
+        // The first column of the rotation matrix is (cos θ, sin θ)
+        initial_guess.thetacos.push_back(pt.first.linear()(0, 0));
+        initial_guess.thetasin.push_back(pt.first.linear()(1, 0));
       }
     }
   }
