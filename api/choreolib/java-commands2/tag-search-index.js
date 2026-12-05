@@ -1,0 +1,1 @@
+tagSearchIndex = [{"l":"Example:","h":"choreo.auto.AutoChooser.addCmd(String, Supplier)","k":"16","u":"choreo/auto/AutoChooser.html#example--heading1"},{"l":"Example:","h":"choreo.auto.AutoChooser.addRoutine(String, Supplier)","k":"16","u":"choreo/auto/AutoChooser.html#example--heading"}];updateSearchResults();
