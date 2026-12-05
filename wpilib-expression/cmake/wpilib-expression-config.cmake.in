@@ -1,0 +1,13 @@
+@PACKAGE_INIT@
+
+include(CMakeFindDependencyMacro)
+if(NOT TARGET wpimath::wpimath)
+	find_dependency(wpimath CONFIG REQUIRED)
+endif()
+if(NOT TARGET units::units)
+	find_dependency(units CONFIG REQUIRED)
+endif()
+if(NOT TARGET wpi::extras)
+	find_dependency(wpilib-extras CONFIG REQUIRED)
+endif()
+include("${CMAKE_CURRENT_LIST_DIR}/wpilib-expression-targets.cmake")
