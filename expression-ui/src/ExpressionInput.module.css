@@ -1,0 +1,83 @@
+.ExpressionInput.ExpressionInput {
+  box-sizing: border-box;
+  width: 100%;
+  min-width: 0;
+  font-size: 13px;
+  text-align: left;
+}
+
+.ExpressionControl {
+  display: block;
+  min-width: 0;
+  flex: 1 1 auto;
+}
+
+.ExpressionInput.Invalid {
+  border-bottom: 2px solid var(--expression-invalid-color, red);
+}
+
+.ExpressionDetails {
+  position: fixed;
+  z-index: var(--expression-popup-z-index, 1600);
+  box-sizing: border-box;
+  width: min(32rem, calc(100vw - 16px));
+  max-height: min(20rem, calc(100vh - 16px));
+  overflow-y: auto;
+  overflow-wrap: anywhere;
+  padding: 0.4rem;
+  background: var(--expression-popup-background, #222);
+  color: var(--expression-popup-color, white);
+  border: 1px solid var(--expression-popup-border, #666);
+  box-shadow: 0 4px 12px #0008;
+  text-align: left;
+}
+
+.ExpressionDetails * {
+  font-family: inherit;
+  font-size: inherit;
+}
+
+.ExpressionDetails button {
+  display: grid;
+  grid-template-columns: 11ch minmax(0, 1.4fr) minmax(0, 1fr);
+  gap: 0.6ch;
+  width: 100%;
+  border: 0;
+  padding: 0.2rem;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.ExpressionDetails [role="listbox"] {
+  max-height: 11rem;
+  overflow-y: auto;
+}
+
+.CompletionKind,
+.CompletionType {
+  color: var(--expression-detail-color, #ccc);
+}
+
+.CompletionType {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  text-align: right;
+}
+
+.CompletionDocumentation {
+  max-height: 6rem;
+  overflow-y: auto;
+  margin-top: 0.4rem;
+  padding-top: 0.4rem;
+  border-top: 1px solid var(--expression-popup-border, #666);
+}
+
+.ExpressionDetails button:hover,
+.ExpressionDetails button:focus,
+.ExpressionDetails button[aria-selected="true"] {
+  background: var(--expression-selection-background, #555);
+}

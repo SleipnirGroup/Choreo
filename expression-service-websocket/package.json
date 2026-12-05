@@ -1,0 +1,12 @@
+{
+  "name": "@choreo/expression-service-websocket",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": "./src/index.mjs"
+  },
+  "dependencies": {
+    "ws": "^8.18.3"
+  }
+}

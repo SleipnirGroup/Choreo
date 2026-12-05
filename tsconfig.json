@@ -16,6 +16,12 @@
     "target": "esnext",
     "useDefineForClassFields": true
   },
-  "include": ["src"],
+  "include": [
+    "src",
+    "expression-ui/src",
+    "expression-ui/demo",
+    "expression-ui-lsp/src",
+    "expression-types/tests"
+  ],
   "references": [{ "path": "./tsconfig.node.json" }]
 }
