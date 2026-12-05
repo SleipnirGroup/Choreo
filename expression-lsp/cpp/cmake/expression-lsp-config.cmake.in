@@ -1,0 +1,9 @@
+@PACKAGE_INIT@
+include(CMakeFindDependencyMacro)
+if(NOT TARGET choreo::expression_completion)
+    find_dependency(choreo-expression-completion CONFIG REQUIRED)
+endif()
+if(NOT TARGET wpiutil::wpiutil)
+    find_dependency(wpiutil CONFIG REQUIRED)
+endif()
+include("${CMAKE_CURRENT_LIST_DIR}/expression-lsp-targets.cmake")
