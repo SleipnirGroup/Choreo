@@ -1,0 +1,496 @@
+--- a/include/chaiscript/dispatchkit/proxy_functions.hpp
++++ b/include/chaiscript/dispatchkit/proxy_functions.hpp
+@@ -410,7 +410,7 @@
+     public:
+       Dynamic_Proxy_Function_Impl(Callable t_f,
+                                   int t_arity = -1,
+-                                  std::shared_ptr<AST_Node> t_parsenode = AST_NodePtr(),
++                                  std::shared_ptr<AST_Node> t_parsenode = nullptr,
+                                   Param_Types t_param_types = Param_Types(),
+                                   Proxy_Function t_guard = Proxy_Function())
+           : Dynamic_Proxy_Function(t_arity, std::move(t_parsenode), std::move(t_param_types), std::move(t_guard))
+--- a/include/chaiscript/language/chaiscript_common.hpp
++++ b/include/chaiscript/language/chaiscript_common.hpp
+@@ -109,7 +109,11 @@
+     Const_Assign_Decl,
+     Using,
+     Enum,
+-    Namespace_Block
++    Namespace_Block,
++    Parenthesized,
++    Power,
++    Implicit_Multiply,
++    Numeric_Fraction
+   };
+ 
+   enum class Operator_Precedence {
+@@ -130,7 +134,7 @@
+   namespace {
+     /// Helper lookup to get the name of each node type
+     constexpr const char *ast_node_type_to_string(AST_Node_Type ast_node_type) noexcept {
+-      constexpr std::array ast_node_types = {"Id", "Fun_Call", "Unused_Return_Fun_Call", "Arg_List", "Equation", "Var_Decl", "Assign_Decl", "Array_Call", "Dot_Access", "Lambda", "Block", "Scopeless_Block", "Def", "While", "If", "For", "Ranged_For", "Inline_Array", "Inline_Map", "Return", "File", "Prefix", "Break", "Continue", "Map_Pair", "Value_Range", "Inline_Range", "Try", "Catch", "Finally", "Method", "Attr_Decl", "Logical_And", "Logical_Or", "Reference", "Switch", "Case", "Default", "Noop", "Class", "Binary", "Arg", "Global_Decl", "Constant", "Compiled", "Const_Var_Decl", "Const_Assign_Decl", "Using", "Enum", "Namespace_Block"};
++      constexpr std::array ast_node_types = {"Id", "Fun_Call", "Unused_Return_Fun_Call", "Arg_List", "Equation", "Var_Decl", "Assign_Decl", "Array_Call", "Dot_Access", "Lambda", "Block", "Scopeless_Block", "Def", "While", "If", "For", "Ranged_For", "Inline_Array", "Inline_Map", "Return", "File", "Prefix", "Break", "Continue", "Map_Pair", "Value_Range", "Inline_Range", "Try", "Catch", "Finally", "Method", "Attr_Decl", "Logical_And", "Logical_Or", "Reference", "Switch", "Case", "Default", "Noop", "Class", "Binary", "Arg", "Global_Decl", "Constant", "Compiled", "Const_Var_Decl", "Const_Assign_Decl", "Using", "Enum", "Namespace_Block", "Parenthesized", "Power", "Implicit_Multiply", "Numeric_Fraction"};
+ 
+       return ast_node_types[static_cast<std::size_t>(ast_node_type)];
+     }
+--- a/include/chaiscript/language/chaiscript_eval.hpp
++++ b/include/chaiscript/language/chaiscript_eval.hpp
+@@ -318,6 +318,17 @@
+     };
+ 
+     template<typename T>
++    struct Parenthesized_AST_Node : AST_Node_Impl<T> {
++      Parenthesized_AST_Node(std::string t_text, Parse_Location t_loc, std::vector<AST_Node_Impl_Ptr<T>> t_children)
++          : AST_Node_Impl<T>(std::move(t_text), AST_Node_Type::Parenthesized, std::move(t_loc), std::move(t_children)) {
++      }
++
++      Boxed_Value eval_internal(const chaiscript::detail::Dispatch_State &t_ss) const override {
++        return this->children[0]->eval(t_ss);
++      }
++    };
++
++    template<typename T>
+     struct Compiled_AST_Node : AST_Node_Impl<T> {
+       Compiled_AST_Node(AST_Node_Impl_Ptr<T> t_original_node,
+                         std::vector<AST_Node_Impl_Ptr<T>> t_children,
+@@ -421,6 +432,54 @@
+     };
+ 
+     template<typename T>
++    struct Power_AST_Node : AST_Node_Impl<T> {
++      Power_AST_Node(std::string t_text, Parse_Location t_loc, std::vector<AST_Node_Impl_Ptr<T>> t_children)
++          : AST_Node_Impl<T>(std::move(t_text), AST_Node_Type::Power, std::move(t_loc), std::move(t_children)) {
++      }
++
++      Boxed_Value eval_internal(const chaiscript::detail::Dispatch_State &t_ss) const override {
++        const auto lhs = this->children[0]->eval(t_ss);
++        const auto rhs = this->children[1]->eval(t_ss);
++        return Binary_Operator_AST_Node<T>::do_oper(t_ss, Operators::Opers::invalid, "pow", lhs, rhs, m_loc);
++      }
++
++    private:
++      mutable std::atomic_uint_fast32_t m_loc = {0};
++    };
++
++    template<typename T>
++    struct Implicit_Multiply_AST_Node : AST_Node_Impl<T> {
++      Implicit_Multiply_AST_Node(std::string t_text, Parse_Location t_loc, std::vector<AST_Node_Impl_Ptr<T>> t_children)
++          : AST_Node_Impl<T>(std::move(t_text), AST_Node_Type::Implicit_Multiply, std::move(t_loc), std::move(t_children)) {
++      }
++
++      Boxed_Value eval_internal(const chaiscript::detail::Dispatch_State &t_ss) const override {
++        const auto lhs = this->children[0]->eval(t_ss);
++        const auto rhs = this->children[1]->eval(t_ss);
++        return Binary_Operator_AST_Node<T>::do_oper(t_ss, Operators::Opers::product, "*", lhs, rhs, m_loc);
++      }
++
++    private:
++      mutable std::atomic_uint_fast32_t m_loc = {0};
++    };
++
++    template<typename T>
++    struct Numeric_Fraction_AST_Node : AST_Node_Impl<T> {
++      Numeric_Fraction_AST_Node(std::string t_text, Parse_Location t_loc, std::vector<AST_Node_Impl_Ptr<T>> t_children)
++          : AST_Node_Impl<T>(std::move(t_text), AST_Node_Type::Numeric_Fraction, std::move(t_loc), std::move(t_children)) {
++      }
++
++      Boxed_Value eval_internal(const chaiscript::detail::Dispatch_State &t_ss) const override {
++        const auto lhs = const_var(Boxed_Number(this->children[0]->eval(t_ss)).template get_as<double>());
++        const auto rhs = this->children[1]->eval(t_ss);
++        return Binary_Operator_AST_Node<T>::do_oper(t_ss, Operators::Opers::quotient, "/", lhs, rhs, m_loc);
++      }
++
++    private:
++      mutable std::atomic_uint_fast32_t m_loc = {0};
++    };
++
++    template<typename T>
+     struct Constant_AST_Node final : AST_Node_Impl<T> {
+       Constant_AST_Node(std::string t_ast_node_text, Parse_Location t_loc, Boxed_Value t_value)
+           : AST_Node_Impl<T>(t_ast_node_text, AST_Node_Type::Constant, std::move(t_loc))
+@@ -452,6 +511,22 @@
+       }
+ 
+     private:
++      mutable std::atomic_uint_fast32_t m_loc = {0};
++    };
++
++    template<typename T>
++    struct Aliased_Id_AST_Node final : AST_Node_Impl<T> {
++      Aliased_Id_AST_Node(std::string t_text, Parse_Location t_loc, std::string t_alias)
++          : AST_Node_Impl<T>(std::move(t_text), AST_Node_Type::Id, std::move(t_loc))
++          , m_alias(std::move(t_alias)) {
++      }
++
++      Boxed_Value eval_internal(const chaiscript::detail::Dispatch_State &t_ss) const override {
++        return t_ss.get_object(m_alias, m_loc);
++      }
++
++    private:
++      std::string m_alias;
+       mutable std::atomic_uint_fast32_t m_loc = {0};
+     };
+ 
+--- a/include/chaiscript/language/chaiscript_optimizer.hpp
++++ b/include/chaiscript/language/chaiscript_optimizer.hpp
+@@ -11,6 +11,13 @@
+ 
+ namespace chaiscript {
+   namespace optimizer {
++    struct No_Optimizer {
++      template<typename Tracer>
++      auto optimize(eval::AST_Node_Impl_Ptr<Tracer> p) {
++        return p;
++      }
++    };
++
+     template<typename... T>
+     struct Optimizer : T... {
+       Optimizer() = default;
+--- a/include/chaiscript/language/chaiscript_parser.hpp
++++ b/include/chaiscript/language/chaiscript_parser.hpp
+@@ -13,8 +13,10 @@
+ #include <cctype>
+ #include <cstring>
+ #include <exception>
++#include <functional>
+ #include <iostream>
+ #include <iterator>
++#include <map>
+ #include <memory>
+ #include <sstream>
+ #include <string>
+@@ -85,7 +87,8 @@
+       };
+     } // namespace detail
+ 
+-    template<typename Tracer, typename Optimizer, std::size_t Parse_Depth = 512>
++    template<typename Tracer, typename Optimizer, std::size_t Parse_Depth = 512, bool Preserve_Parentheses = false,
++             bool Expression_Syntax = false>
+     class ChaiScript_Parser final : public ChaiScript_Parser_Base {
+       void *get_tracer_ptr() noexcept override { return &m_tracer; }
+ 
+@@ -411,6 +414,8 @@
+ 
+       Tracer m_tracer;
+       Optimizer m_optimizer;
++      std::function<bool(std::string_view)> m_unit_predicate;
++      std::map<std::string, std::string> m_function_aliases;
+ 
+       void validate_object_name(std::string_view name) const {
+         if (!Name_Validator::valid_object_name(name)) {
+@@ -428,6 +433,14 @@
+       Tracer &get_tracer() noexcept { return m_tracer; }
+ 
+       Optimizer &get_optimizer() noexcept { return m_optimizer; }
++
++      void set_expression_units(std::function<bool(std::string_view)> predicate) {
++        m_unit_predicate = std::move(predicate);
++      }
++
++      void set_expression_function_aliases(std::map<std::string, std::string> aliases) {
++        m_function_aliases = std::move(aliases);
++      }
+ 
+       ChaiScript_Parser(const ChaiScript_Parser &) = delete;
+       ChaiScript_Parser &operator=(const ChaiScript_Parser &) = delete;
+@@ -554,6 +567,6 @@
+             retval = true;
+-          } else if (SkipComment()) {
++          } else if (!Expression_Syntax && SkipComment()) {
+             retval = true;
+           } else {
+             break;
+           }
+@@ -836,6 +849,50 @@
+         } else {
+           return false;
+         }
++      }
++
++      bool Expression_Num() {
++        SkipWS();
++        const auto start = m_position;
++        bool digits = false;
++        bool floating = false;
++        while (m_position.has_more() && std::isdigit(static_cast<unsigned char>(*m_position))) {
++          digits = true;
++          ++m_position;
++        }
++        if (m_position.has_more() && *m_position == '.' && m_position.remaining() > 1 &&
++            std::isdigit(static_cast<unsigned char>(*(m_position + 1)))) {
++          floating = true;
++          ++m_position;
++          while (m_position.has_more() && std::isdigit(static_cast<unsigned char>(*m_position))) {
++            digits = true;
++            ++m_position;
++          }
++        }
++        if (!digits) {
++          m_position = start;
++          return false;
++        }
++        if (m_position.has_more() && (*m_position == 'e' || *m_position == 'E')) {
++          const auto exponent_start = m_position;
++          ++m_position;
++          if (m_position.has_more() && (*m_position == '+' || *m_position == '-')) {
++            ++m_position;
++          }
++          const auto exponent_digits = m_position;
++          while (m_position.has_more() && std::isdigit(static_cast<unsigned char>(*m_position))) {
++            ++m_position;
++          }
++          if (m_position == exponent_digits) {
++            m_position = exponent_start;
++          } else {
++            floating = true;
++          }
++        }
++        const auto match = Position::str(start, m_position);
++        auto value = floating ? buildFloat(match) : buildInt(match.front() == '0' ? 8 : 10, match, false);
++        m_match_stack.push_back(make_node<eval::Constant_AST_Node<Tracer>>(match, start.line, start.col, std::move(value)));
++        return true;
+       }
+ 
+       /// Reads an identifier from input which conforms to C's identifier naming conventions, without skipping initial whitespace
+@@ -2437,15 +2494,33 @@
+         bool retval = false;
+ 
+         const auto prev_stack_top = m_match_stack.size();
+-        if (Lambda() || Num() || Raw_String() || Quoted_String() || Single_Quoted_String() || Paren_Expression() || Inline_Container() || Id(false)) {
++        if (Lambda() || (Expression_Syntax ? Expression_Num() : Num()) || Raw_String() || Quoted_String() || Single_Quoted_String() || Paren_Expression() || Inline_Container() || Id(false)) {
+           retval = true;
+           bool has_more = true;
++          bool callable = !Expression_Syntax || m_match_stack.back()->identifier == AST_Node_Type::Id;
++          if constexpr (Expression_Syntax) {
++            if (callable && m_unit_predicate && m_unit_predicate(m_match_stack.back()->text) &&
++                m_function_aliases.find(m_match_stack.back()->text) == m_function_aliases.end()) {
++              callable = false;
++            }
++          }
+ 
+           while (has_more) {
+             has_more = false;
+ 
+-            if (Char('(')) {
++            if (callable && Char('(')) {
+               has_more = true;
++              callable = !Expression_Syntax;
++              if constexpr (Expression_Syntax) {
++                auto &target = m_match_stack.back();
++                if (target->identifier == AST_Node_Type::Id) {
++                  const auto alias = m_function_aliases.find(target->text);
++                  if (alias != m_function_aliases.end()) {
++                    target = chaiscript::make_unique<eval::AST_Node_Impl<Tracer>, eval::Aliased_Id_AST_Node<Tracer>>(
++                        target->text, target->location, alias->second);
++                  }
++                }
++              }
+ 
+               Arg_List();
+               if (!Char(')')) {
+@@ -2488,14 +2563,19 @@
+               }
+             } else if (Char('[')) {
+               has_more = true;
++              callable = true;
+ 
+               if (!(Operator() && Char(']'))) {
+                 throw exception::eval_error("Incomplete array access", File_Position(m_position.line, m_position.col), *m_filename);
+               }
+ 
+               build_match<eval::Array_Call_AST_Node<Tracer>>(prev_stack_top);
+-            } else if (Symbol(".") || Symbol("::")) {
++            } else if ((!Expression_Syntax || !m_position.has_more() || *m_position != '.' ||
++                        m_position.remaining() < 2 ||
++                        !std::isdigit(static_cast<unsigned char>(*(m_position + 1)))) &&
++                       (Symbol(".") || Symbol("::"))) {
+               has_more = true;
++              callable = true;
+               if (!(Id(true))) {
+                 throw exception::eval_error("Incomplete dot access fun call", File_Position(m_position.line, m_position.col), *m_filename);
+               }
+@@ -2591,12 +2671,19 @@
+       /// Reads an expression surrounded by parentheses from input
+       bool Paren_Expression() {
+         Depth_Counter dc{this};
++        const auto prev_stack_top = m_match_stack.size();
++        SkipWS();
++        const auto start = m_position;
+         if (Char('(')) {
+           if (!Operator()) {
+             throw exception::eval_error("Incomplete expression", File_Position(m_position.line, m_position.col), *m_filename);
+           }
+           if (!Char(')')) {
+             throw exception::eval_error("Missing closing parenthesis ')'", File_Position(m_position.line, m_position.col), *m_filename);
++          }
++          if constexpr (Preserve_Parentheses) {
++            build_match<eval::Parenthesized_AST_Node<Tracer>>(prev_stack_top);
++            m_match_stack.back()->location.start = File_Position(start.line, start.col);
+           }
+           return true;
+         } else {
+@@ -2683,6 +2770,11 @@
+       }
+ 
+       bool Operator_Helper(const size_t t_precedence, std::string &oper) {
++        if constexpr (Expression_Syntax) {
++          if (t_precedence == 4) {
++            return false;
++          }
++        }
+         return m_operator_matches.any_of(t_precedence, [&oper, this](const auto &elem) {
+           if (Symbol(elem)) {
+             oper = elem.c_str();
+@@ -2691,6 +2783,115 @@
+             return false;
+           }
+         });
++      }
++
++      bool Expression_Unary() {
++        Depth_Counter dc{this};
++        const auto prev_stack_top = m_match_stack.size();
++        SkipWS();
++        const auto start = m_position;
++        for (const auto oper : {utility::Static_String{"++"}, utility::Static_String{"--"}}) {
++          if (Symbol(oper)) {
++            if (!Expression_Unary()) {
++              throw exception::eval_error("Incomplete prefix expression",
++                                          File_Position(m_position.line, m_position.col), *m_filename);
++            }
++            build_match<eval::Prefix_AST_Node<Tracer>>(prev_stack_top, oper.c_str());
++            m_match_stack.back()->location.start = File_Position(start.line, start.col);
++            return true;
++          }
++        }
++        for (const char oper : {'+', '-', '!'}) {
++          if (Char(oper)) {
++            if (!Expression_Unary()) {
++              throw exception::eval_error("Incomplete prefix expression",
++                                          File_Position(m_position.line, m_position.col), *m_filename);
++            }
++            build_match<eval::Prefix_AST_Node<Tracer>>(prev_stack_top, std::string(1, oper));
++            m_match_stack.back()->location.start = File_Position(start.line, start.col);
++            return true;
++          }
++        }
++        if (!Dot_Fun_Array()) {
++          return false;
++        }
++        if (Symbol("^")) {
++          if (!Expression_Unary()) {
++            throw exception::eval_error("Incomplete power expression",
++                                        File_Position(m_position.line, m_position.col), *m_filename);
++          }
++          build_match<eval::Power_AST_Node<Tracer>>(prev_stack_top, "^");
++        }
++        return true;
++      }
++
++      bool Is_Numeric_Literal(const eval::AST_Node_Impl<Tracer> &node) const {
++        if (node.identifier == AST_Node_Type::Prefix && (node.text == "+" || node.text == "-") &&
++            node.children.size() == 1) {
++          return Is_Numeric_Literal(*node.children[0]);
++        }
++        return node.identifier == AST_Node_Type::Constant && !node.text.empty() &&
++               (std::isdigit(static_cast<unsigned char>(node.text.front())) || node.text.front() == '.');
++      }
++
++      bool Starts_Implicit_Operand(bool allow_number) {
++        SkipWS();
++        if (!m_position.has_more()) {
++          return false;
++        }
++        const auto character = static_cast<unsigned char>(*m_position);
++        return std::isalpha(character) || character == '_' || character == '(' ||
++               (allow_number && (std::isdigit(character) ||
++                                 (character == '.' && m_position.remaining() > 1 &&
++                                  std::isdigit(static_cast<unsigned char>(*(m_position + 1))))));
++      }
++
++      bool Expression_Factor() {
++        const auto prev_stack_top = m_match_stack.size();
++        if (!Expression_Unary()) {
++          return false;
++        }
++        bool fraction = false;
++        while (Is_Numeric_Literal(*m_match_stack.back()) || fraction) {
++          const auto saved_position = m_position;
++          if (!Symbol("/") || !Expression_Num() || !Starts_Implicit_Operand(false)) {
++            if (m_match_stack.size() > prev_stack_top + 1) {
++              m_match_stack.pop_back();
++            }
++            m_position = saved_position;
++            break;
++          }
++          build_match<eval::Numeric_Fraction_AST_Node<Tracer>>(prev_stack_top, "/");
++          fraction = true;
++        }
++        return true;
++      }
++
++      bool Expression_Product() {
++        const auto prev_stack_top = m_match_stack.size();
++        if (!Expression_Factor()) {
++          return false;
++        }
++        for (;;) {
++          auto *last_node = m_match_stack.back().get();
++          while (last_node->identifier == AST_Node_Type::Implicit_Multiply) {
++            last_node = last_node->children.back().get();
++          }
++          const auto &last = *last_node;
++          const bool allow_number = last.identifier != AST_Node_Type::Constant &&
++                                    last.identifier != AST_Node_Type::Prefix &&
++                                    last.identifier != AST_Node_Type::Power &&
++                                    last.identifier != AST_Node_Type::Numeric_Fraction;
++          if (!Starts_Implicit_Operand(allow_number)) {
++            break;
++          }
++          if (!Expression_Factor()) {
++            throw exception::eval_error("Incomplete implicit product",
++                                        File_Position(m_position.line, m_position.col), *m_filename);
++          }
++          build_match<eval::Implicit_Multiply_AST_Node<Tracer>>(prev_stack_top, "*");
++        }
++        return true;
+       }
+ 
+       bool Operator(const size_t t_precedence = 0) {
+@@ -2755,6 +2956,9 @@
+             }
+           }
+         } else {
++          if constexpr (Expression_Syntax) {
++            return Expression_Product();
++          }
+           return Value();
+         }
+ 
+@@ -2920,7 +3124,9 @@
+       }
+ 
+       AST_NodePtr parse(const std::string &t_input, const std::string &t_fname) override {
+-        ChaiScript_Parser<Tracer, Optimizer> parser(m_tracer, m_optimizer);
++        ChaiScript_Parser<Tracer, Optimizer, Parse_Depth, Preserve_Parentheses, Expression_Syntax> parser(m_tracer, m_optimizer);
++        parser.m_unit_predicate = m_unit_predicate;
++        parser.m_function_aliases = m_function_aliases;
+         return parser.parse_internal(t_input, t_fname);
+       }
+ 
+@@ -2948,4 +3154,4 @@
+-        if ((t_input.size() > 1) && (t_input[0] == '#') && (t_input[1] == '!')) {
++        if (!Expression_Syntax && (t_input.size() > 1) && (t_input[0] == '#') && (t_input[1] == '!')) {
+           while (m_position.has_more() && (!Eol())) {
+             ++m_position;
+           }
+@@ -2957,6 +3163,8 @@
+           } else {
+             build_match<eval::File_AST_Node<Tracer>>(0);
+           }
++        } else if (Expression_Syntax && m_position.has_more()) {
++          throw exception::eval_error("Unparsed input", File_Position(m_position.line, m_position.col), *m_filename);
+         } else {
+           m_match_stack.push_back(chaiscript::make_unique<eval::AST_Node_Impl<Tracer>, eval::Noop_AST_Node<Tracer>>());
+         }
