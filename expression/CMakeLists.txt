@@ -2,6 +2,7 @@ cmake_minimum_required(VERSION 3.21)
 project(choreo_expression LANGUAGES CXX)
 
 include(FetchContent)
+include(GNUInstallDirs)
 find_package(Git REQUIRED)
 set(UNITS_ENABLE_TESTS OFF CACHE BOOL "Disable LLNL units tests")
 set(UNITS_INSTALL ON CACHE BOOL "Enable LLNL units install/export targets")
@@ -73,6 +74,55 @@ target_include_directories(
     INTERFACE "${CHAISCRIPT_FORK_DIR}/include"
 )
 
+add_library(
+    choreo_expression_completion
+    STATIC
+    src/choreo/expression/completion/completion.cpp
+    src/choreo/expression/completion/candidates.cpp
+    src/choreo/expression/completion/context.cpp
+    src/choreo/expression/completion/format.cpp
+    src/choreo/expression/completion/types.cpp
+    src/choreo/expression/completion/utf.cpp
+)
+add_library(choreo::expression_completion ALIAS choreo_expression_completion)
+target_link_libraries(
+    choreo_expression_completion
+    PRIVATE $<BUILD_INTERFACE:choreo::expression_chaiscript>
+)
+target_compile_features(choreo_expression_completion PUBLIC cxx_std_20)
+target_include_directories(
+    choreo_expression_completion
+    PUBLIC
+        $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
+        $<INSTALL_INTERFACE:${CMAKE_INSTALL_INCLUDEDIR}>
+)
+set_target_properties(
+    choreo_expression_completion
+    PROPERTIES EXPORT_NAME expression_completion
+)
+install(
+    TARGETS choreo_expression_completion
+    EXPORT choreo-expression-completion-targets
+    ARCHIVE
+        DESTINATION ${CMAKE_INSTALL_LIBDIR}
+        COMPONENT choreo-expression-completion
+)
+install(
+    FILES include/choreo/expression/completion/completion.hpp
+    DESTINATION ${CMAKE_INSTALL_INCLUDEDIR}/choreo/expression/completion
+    COMPONENT choreo-expression-completion
+)
+install(
+    EXPORT choreo-expression-completion-targets
+    FILE choreo-expression-completion-config.cmake
+    NAMESPACE choreo::
+    DESTINATION ${CMAKE_INSTALL_LIBDIR}/cmake/choreo-expression-completion
+    COMPONENT choreo-expression-completion
+)
+if(WIN32)
+    target_compile_definitions(choreo_expression_completion PRIVATE NOMINMAX)
+endif()
+
 FetchContent_Declare(
     chaiscript_extras
     GIT_REPOSITORY https://github.com/ChaiScript/ChaiScript_Extras.git
@@ -133,6 +183,56 @@ option(
 if(CHOREO_EXPRESSION_BUILD_TESTS)
     enable_testing()
     add_executable(choreo_expression_fork_test test/src/syntax/fork_test.cpp)
+    add_executable(
+        choreo_expression_completion_test
+        tests/choreo/expression/completion/completion_test.cpp
+    )
+    target_link_libraries(
+        choreo_expression_completion_test
+        PRIVATE choreo::expression_completion
+    )
+    if(WIN32)
+        target_compile_definitions(
+            choreo_expression_completion_test
+            PRIVATE NOMINMAX
+        )
+    endif()
+    foreach(
+        completion_case
+        IN
+        ITEMS
+            static-chain
+            quantity-members
+            overload-arguments
+            unit-dimension
+            dimension-diagnostic
+            identifier-edit
+            namespace-edit
+            numeric-signatures
+            literal-context
+            utf16-edit
+            invalid-cursor
+            signed-unit-dimension
+            sentinel-collision
+            adjacent-unit-edit
+            adjacent-unit-numbers
+            member-exact-collision
+            member-incompatible-exact
+            expected-alias-unit-dimension
+            unknown-unit-dimension
+            dimension-overflow
+            constructor-completion
+            constructor-colliding-labels
+            constructor-missing-names
+            constructor-duplicate-signatures
+            candidate-constructor-order
+            existing-call-edit
+    )
+        add_test(
+            NAME choreo_expression.completion_${completion_case}
+            COMMAND choreo_expression_completion_test ${completion_case}
+        )
+    endforeach()
     target_link_libraries(
         choreo_expression_fork_test
         PRIVATE choreo::expression_chaiscript
