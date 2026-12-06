@@ -1,3 +1,5 @@
+// Copyright (c) Choreo contributors
+
 #include "wpilib-expression/quantity.hpp"
 
 namespace wpilib::expression {

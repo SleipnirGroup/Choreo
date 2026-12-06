@@ -25,7 +25,8 @@ macro(fetch_wpilib)
                 "/clang:-Wno-c++11-narrowing"
                 "/clang:-Wno-unused-command-line-argument"
                 "/clang:-Qunused-arguments"
-                CACHE INTERNAL "WPILib Compiler Warnings"
+                CACHE INTERNAL
+                "WPILib Compiler Warnings"
             )
         endif()
         option(WPILIB_USE_SYSTEM_EIGEN "Use system eigen" ON)
@@ -33,13 +34,17 @@ macro(fetch_wpilib)
         set(EIGEN_BUILD_CMAKE_PACKAGE TRUE)
         FetchContent_Declare(
             Eigen3
-            GIT_REPOSITORY https://github.com/libeigen/eigen.git
+            GIT_REPOSITORY https://gitlab.com/libeigen/eigen.git
             GIT_TAG b7f6aed1b9974fd56cce651b4ff059c3bfc67782
             SYSTEM
             OVERRIDE_FIND_PACKAGE
         )
         FetchContent_MakeAvailable(Eigen3)
-        set(WPILIB_USE_SYSTEM_SLEIPNIR OFF CACHE INTERNAL "Use bundled Sleipnir")
+        set(WPILIB_USE_SYSTEM_SLEIPNIR
+            OFF
+            CACHE INTERNAL
+            "Use bundled Sleipnir"
+        )
         FetchContent_Declare(
             wpilib
             GIT_REPOSITORY https://github.com/wpilibsuite/allwpilib.git

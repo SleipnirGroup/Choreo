@@ -1,9 +1,11 @@
-#include "wpi/math/geometry/Polygon2d.hpp"
+// Copyright (c) Choreo contributors
 
-#include <wpi/util/json.hpp>
+#include "wpi/math/geometry/Polygon2d.hpp"
 
 #include <stdexcept>
 #include <vector>
+
+#include <wpi/util/json.hpp>
 
 int main() {
   using wpi::math::Polygon2d;

@@ -1,6 +1,4 @@
-// Copyright (c) FIRST and other WPILib contributors.
-// Open Source Software; you can modify and/or share it under the terms of
-// the WPILib BSD license file in the root directory of this project.
+// Copyright (c) Choreo contributors
 
 #pragma once
 
@@ -24,7 +22,9 @@ class Polygon2d final {
   explicit Polygon2d(std::vector<Translation2d> vertices)
       : vertices_{std::move(vertices)} {}
 
-  const std::vector<Translation2d>& Vertices() const noexcept { return vertices_; }
+  const std::vector<Translation2d>& Vertices() const noexcept {
+    return vertices_;
+  }
   std::size_t Size() const noexcept { return vertices_.size(); }
   bool Empty() const noexcept { return vertices_.empty(); }
   Translation2d At(std::size_t index) const { return vertices_.at(index); }

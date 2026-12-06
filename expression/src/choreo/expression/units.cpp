@@ -1,4 +1,8 @@
+// Copyright (c) Choreo contributors
+
+#include <map>
 #include <numbers>
+#include <string>
 
 #include "choreo/expression/quantity_bindings.hpp"
 

@@ -1,15 +1,17 @@
+// Copyright (c) Choreo contributors
+
 #pragma once
 
-#include <optional>
 #include <expected>
+#include <optional>
 #include <string>
 #include <type_traits>
 
 #include <choreo/expression/quantity.hpp>
+#include <units/units.hpp>
+#include <wpi/units/base.hpp>
 
 #include "wpilib-expression/error.hpp"
-#include <wpi/units/base.hpp>
-#include <units/units.hpp>
 
 namespace wpilib::expression {
 
@@ -48,14 +50,16 @@ std::optional<UnitValue> TryAs(const units::precise_measurement& measurement) {
   if constexpr (!wpi::units::traits::has_linear_scale<UnitValue>::value) {
     return std::nullopt;
   } else {
-    using UnitTag = typename wpi::units::traits::unit_t_traits<UnitValue>::unit_type;
+    using UnitTag =
+        typename wpi::units::traits::unit_t_traits<UnitValue>::unit_type;
     using BaseUnit = typename wpi::units::traits::base_unit_of<
         typename wpi::units::traits::unit_traits<UnitTag>::base_unit_type>;
     using SiUnit = wpi::units::unit<std::ratio<1>, BaseUnit>;
     if (!detail::MatchesDimension<BaseUnit>(measurement.units())) {
       return std::nullopt;
     }
-    return UnitValue{wpi::units::convert<SiUnit, UnitTag>(detail::SiValue(measurement))};
+    return UnitValue{
+        wpi::units::convert<SiUnit, UnitTag>(detail::SiValue(measurement))};
   }
 }
 

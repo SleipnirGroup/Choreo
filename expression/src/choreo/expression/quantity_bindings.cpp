@@ -1,13 +1,15 @@
-#include "choreo/expression/quantity_bindings.hpp"
+// Copyright (c) Choreo contributors
 
-#include <chaiscript/chaiscript.hpp>
-#include <chaiscript/extras/math.hpp>
+#include "choreo/expression/quantity_bindings.hpp"
 
 #include <algorithm>
 #include <cmath>
 #include <functional>
 #include <stdexcept>
 #include <string>
+
+#include <chaiscript/chaiscript.hpp>
+#include <chaiscript/extras/math.hpp>
 
 namespace choreo::expression {
 namespace {
@@ -28,7 +30,9 @@ Dimension Combine(const Dimension& left, const Dimension& right, int sign) {
   return Dimension{combined.base_units()};
 }
 
-Dimension AngleDimension() { return units::precise::rad; }
+Dimension AngleDimension() {
+  return units::precise::rad;
+}
 
 template <auto Function, bool Inverse>
 Measurement BindTrig(const Measurement& value) {
@@ -50,7 +54,8 @@ Measurement BindTrig(const Measurement& value) {
 Measurement Power(const Measurement& value, double exponent) {
   if (!std::isfinite(exponent) || std::trunc(exponent) != exponent ||
       std::abs(exponent) > 16.0) {
-    throw std::invalid_argument("quantity powers must be integers with magnitude at most 16");
+    throw std::invalid_argument(
+        "quantity powers must be integers with magnitude at most 16");
   }
   return pow(value, static_cast<int>(exponent));
 }
@@ -69,8 +74,12 @@ Measurement Subtract(const Measurement& left, const Measurement& right) {
   return left - right;
 }
 
-Measurement Negate(const Measurement& value) { return -value; }
-Measurement Multiply(const Measurement& left, const Measurement& right) { return left * right; }
+Measurement Negate(const Measurement& value) {
+  return -value;
+}
+Measurement Multiply(const Measurement& left, const Measurement& right) {
+  return left * right;
+}
 
 Measurement Divide(const Measurement& left, const Measurement& right) {
   if (SiValue(right) == 0.0) {
@@ -111,46 +120,58 @@ Measurement Absolute(const Measurement& value) {
 }
 Measurement Minimum(const Measurement& left, const Measurement& right) {
   RequireComparable(left, right);
-  return Measurement{std::min(SiValue(left), SiValue(right)), MeasurementDimension(left)};
+  return Measurement{std::min(SiValue(left), SiValue(right)),
+                     MeasurementDimension(left)};
 }
 Measurement Maximum(const Measurement& left, const Measurement& right) {
   RequireComparable(left, right);
-  return Measurement{std::max(SiValue(left), SiValue(right)), MeasurementDimension(left)};
+  return Measurement{std::max(SiValue(left), SiValue(right)),
+                     MeasurementDimension(left)};
 }
 
-Measurement DimensionlessMath(const Measurement& value, double (*function)(double)) {
+Measurement DimensionlessMath(const Measurement& value,
+                              double (*function)(double)) {
   if (!IsDimensionless(value)) {
-    throw std::invalid_argument("math function requires a dimensionless quantity");
+    throw std::invalid_argument(
+        "math function requires a dimensionless quantity");
   }
   return Measurement{function(SiValue(value)), units::precise::one};
 }
-Measurement PreserveDimensionMath(const Measurement& value, double (*function)(double)) {
+Measurement PreserveDimensionMath(const Measurement& value,
+                                  double (*function)(double)) {
   return Measurement{function(SiValue(value)), MeasurementDimension(value)};
 }
-Measurement IntegerDimensionlessMath(const Measurement& value, int (*function)(double)) {
+Measurement IntegerDimensionlessMath(const Measurement& value,
+                                     int (*function)(double)) {
   if (!IsDimensionless(value)) {
-    throw std::invalid_argument("math function requires a dimensionless quantity");
+    throw std::invalid_argument(
+        "math function requires a dimensionless quantity");
   }
-  return Measurement{static_cast<double>(function(SiValue(value))), units::precise::one};
+  return Measurement{static_cast<double>(function(SiValue(value))),
+                     units::precise::one};
 }
 
 Dimension RootDimension(const Dimension& dimension, int degree) {
   const auto baseUnits = dimension.base_units();
   const auto rootUnits = baseUnits.root(degree);
   if (rootUnits == units::detail::unit_data(nullptr)) {
-    throw std::invalid_argument("quantity dimension is not divisible by the root degree");
+    throw std::invalid_argument(
+        "quantity dimension is not divisible by the root degree");
   }
   return Dimension{std::pow(dimension.multiplier(), 1.0 / degree), rootUnits};
 }
 Measurement SquareRoot(const Measurement& value) {
-  return Measurement{std::sqrt(SiValue(value)), RootDimension(MeasurementDimension(value), 2)};
+  return Measurement{std::sqrt(SiValue(value)),
+                     RootDimension(MeasurementDimension(value), 2)};
 }
 Measurement CubeRoot(const Measurement& value) {
-  return Measurement{std::cbrt(SiValue(value)), RootDimension(MeasurementDimension(value), 3)};
+  return Measurement{std::cbrt(SiValue(value)),
+                     RootDimension(MeasurementDimension(value), 3)};
 }
 Measurement Hypotenuse(const Measurement& left, const Measurement& right) {
   RequireComparable(left, right);
-  return Measurement{std::hypot(SiValue(left), SiValue(right)), MeasurementDimension(left)};
+  return Measurement{std::hypot(SiValue(left), SiValue(right)),
+                     MeasurementDimension(left)};
 }
 Measurement Atan2(const Measurement& y, const Measurement& x) {
   RequireComparable(y, x);
@@ -163,57 +184,85 @@ Measurement MathPower(const Measurement& value, const Measurement& exponent) {
   if (!IsDimensionless(value)) {
     return Power(value, SiValue(exponent));
   }
-  return Measurement{std::pow(SiValue(value), SiValue(exponent)), units::precise::one};
+  return Measurement{std::pow(SiValue(value), SiValue(exponent)),
+                     units::precise::one};
 }
-Measurement MathFma(const Measurement& left, const Measurement& right, const Measurement& addend) {
-  auto dimension = Combine(MeasurementDimension(left), MeasurementDimension(right), 1);
+Measurement MathFma(const Measurement& left, const Measurement& right,
+                    const Measurement& addend) {
+  auto dimension =
+      Combine(MeasurementDimension(left), MeasurementDimension(right), 1);
   if (dimension != MeasurementDimension(addend)) {
     throw std::invalid_argument("fma product and addend dimensions must match");
   }
-  return Measurement{std::fma(SiValue(left), SiValue(right), SiValue(addend)), dimension};
+  return Measurement{std::fma(SiValue(left), SiValue(right), SiValue(addend)),
+                     dimension};
 }
 Measurement CopySign(const Measurement& value, const Measurement& sign) {
   RequireComparable(value, sign);
-  return Measurement{std::copysign(SiValue(value), SiValue(sign)), MeasurementDimension(value)};
+  return Measurement{std::copysign(SiValue(value), SiValue(sign)),
+                     MeasurementDimension(value)};
 }
 Measurement ScalePowerOfTwo(const Measurement& value, int exponent) {
-  return Measurement{std::scalbn(SiValue(value), exponent), MeasurementDimension(value)};
+  return Measurement{std::scalbn(SiValue(value), exponent),
+                     MeasurementDimension(value)};
 }
+// The standard math functions and ChaiScript conversions require native types.
+// NOLINTNEXTLINE(runtime/int)
 Measurement ScalePowerOfTwoLong(const Measurement& value, long exponent) {
-  return Measurement{std::scalbln(SiValue(value), exponent), MeasurementDimension(value)};
+  return Measurement{std::scalbln(SiValue(value), exponent),
+                     MeasurementDimension(value)};
 }
 Measurement NextToward(const Measurement& value, const Measurement& direction) {
   RequireComparable(value, direction);
-  return Measurement{
-      std::nexttoward(SiValue(value), static_cast<long double>(SiValue(direction))),
-      MeasurementDimension(value)};
+  return Measurement{std::nexttoward(SiValue(value), static_cast<long double>(
+                                                         SiValue(direction))),
+                     MeasurementDimension(value)};
 }
 Measurement SameDimensionMath(const Measurement& left, const Measurement& right,
                               double (*function)(double, double)) {
   RequireComparable(left, right);
-  return Measurement{function(SiValue(left), SiValue(right)), MeasurementDimension(left)};
+  return Measurement{function(SiValue(left), SiValue(right)),
+                     MeasurementDimension(left)};
 }
-Measurement IntegerRounding(const Measurement& value, long long (*function)(double)) {
+Measurement IntegerRounding(const Measurement& value,
+                            // NOLINTNEXTLINE(runtime/int)
+                            long long (*function)(double)) {
   if (!IsDimensionless(value)) {
-    throw std::invalid_argument("integer rounding requires a dimensionless quantity");
+    throw std::invalid_argument(
+        "integer rounding requires a dimensionless quantity");
   }
-  return Measurement{static_cast<double>(function(SiValue(value))), units::precise::one};
+  return Measurement{static_cast<double>(function(SiValue(value))),
+                     units::precise::one};
 }
+// NOLINTNEXTLINE(runtime/int)
 Measurement LongRounding(const Measurement& value, long (*function)(double)) {
   if (!IsDimensionless(value)) {
-    throw std::invalid_argument("integer rounding requires a dimensionless quantity");
+    throw std::invalid_argument(
+        "integer rounding requires a dimensionless quantity");
   }
-  return Measurement{static_cast<double>(function(SiValue(value))), units::precise::one};
+  return Measurement{static_cast<double>(function(SiValue(value))),
+                     units::precise::one};
 }
 Measurement Classify(const Measurement& value) {
-  return Measurement{static_cast<double>(std::fpclassify(SiValue(value))), units::precise::one};
+  return Measurement{static_cast<double>(std::fpclassify(SiValue(value))),
+                     units::precise::one};
 }
 
-bool IsFinite(const Measurement& value) { return std::isfinite(SiValue(value)); }
-bool IsInf(const Measurement& value) { return std::isinf(SiValue(value)); }
-bool IsNan(const Measurement& value) { return std::isnan(SiValue(value)); }
-bool IsNormal(const Measurement& value) { return std::isnormal(SiValue(value)); }
-bool SignBit(const Measurement& value) { return std::signbit(SiValue(value)); }
+bool IsFinite(const Measurement& value) {
+  return std::isfinite(SiValue(value));
+}
+bool IsInf(const Measurement& value) {
+  return std::isinf(SiValue(value));
+}
+bool IsNan(const Measurement& value) {
+  return std::isnan(SiValue(value));
+}
+bool IsNormal(const Measurement& value) {
+  return std::isnormal(SiValue(value));
+}
+bool SignBit(const Measurement& value) {
+  return std::signbit(SiValue(value));
+}
 bool IsGreater(const Measurement& left, const Measurement& right) {
   RequireComparable(left, right);
   return std::isgreater(SiValue(left), SiValue(right));
@@ -230,84 +279,38 @@ bool IsLessEqual(const Measurement& left, const Measurement& right) {
   RequireComparable(left, right);
   return std::islessequal(SiValue(left), SiValue(right));
 }
-Measurement TrigInput(const Measurement& value, double (*function)(double)) {
-  auto dimension = value.units().base_units();
-  if (dimension != units::precise::rad.base_units() &&
-      dimension != units::precise::one.base_units()) {
-    throw std::invalid_argument("trigonometric functions require an angle or dimensionless value");
-  }
-  return Measurement{function(SiValue(value)), units::precise::one};
-}
-Measurement InverseTrigInput(const Measurement& value, double (*function)(double)) {
-  if (!IsDimensionless(value)) {
-    throw std::invalid_argument("inverse trigonometric functions require a dimensionless value");
-  }
-  return Measurement{function(SiValue(value)), units::precise::rad};
-}
-
-units::precise_measurement DivideMeasurements(
-    const units::precise_measurement& numerator,
-    const units::precise_measurement& denominator) {
-  if (SiValue(denominator) == 0.0) {
-    throw std::domain_error("division by zero");
-  }
-  return numerator / denominator;
-}
-
-void RequireMatchingDimensions(const units::precise_measurement& left,
-                               const units::precise_measurement& right) {
-  if (left.units().base_units() != right.units().base_units()) {
-    throw std::invalid_argument("quantity dimensions do not match");
-  }
-}
-
-units::precise_measurement AddMeasurements(const units::precise_measurement& left,
-                                          const units::precise_measurement& right) {
-  RequireMatchingDimensions(left, right);
-  return left + right;
-}
-
-units::precise_measurement SubtractMeasurements(const units::precise_measurement& left,
-                                                const units::precise_measurement& right) {
-  RequireMatchingDimensions(left, right);
-  return left - right;
-}
-
-template <typename Comparison>
-bool CompareMeasurements(const units::precise_measurement& left,
-                         const units::precise_measurement& right,
-                         Comparison comparison) {
-  RequireMatchingDimensions(left, right);
-  return comparison(left, right);
-}
 
 }  // namespace
 
 void ConfigureQuantityBindings(chaiscript::ChaiScript& engine) {
   engine.add(chaiscript::extras::math::bootstrap());
   engine.add(chaiscript::user_type<Measurement>(), "precise_measurement");
-  engine.add(chaiscript::type_conversion<double, Measurement>([](double value) {
-    return Measurement{value, units::precise::one};
-  }));
+  engine.add(chaiscript::type_conversion<double, Measurement>(
+      [](double value) { return Measurement{value, units::precise::one}; }));
   engine.add(chaiscript::type_conversion<int, Measurement>([](int value) {
     return Measurement{static_cast<double>(value), units::precise::one};
   }));
+  // NOLINTNEXTLINE(runtime/int)
   engine.add(chaiscript::type_conversion<long, Measurement>([](long value) {
     return Measurement{static_cast<double>(value), units::precise::one};
   }));
-  engine.add(chaiscript::type_conversion<long long, Measurement>([](long long value) {
-    return Measurement{static_cast<double>(value), units::precise::one};
-  }));
+  engine.add(
+      // NOLINTNEXTLINE(runtime/int)
+      chaiscript::type_conversion<long long, Measurement>([](long long value) {
+        return Measurement{static_cast<double>(value), units::precise::one};
+      }));
   engine.add(chaiscript::type_conversion<float, Measurement>([](float value) {
     return Measurement{static_cast<double>(value), units::precise::one};
   }));
   engine.add(chaiscript::fun([](double value, const std::string& unit) {
-    auto parsed = units::unit_from_string(unit);
-    if (units::is_error(parsed)) {
-      throw chaiscript::exception::eval_error("unknown or malformed unit: " + unit);
-    }
-    return Measurement{value, parsed};
-  }), "quantity");
+               auto parsed = units::unit_from_string(unit);
+               if (units::is_error(parsed)) {
+                 throw chaiscript::exception::eval_error(
+                     "unknown or malformed unit: " + unit);
+               }
+               return Measurement{value, parsed};
+             }),
+             "quantity");
   engine.add(chaiscript::fun(&Add), "+");
   engine.add(chaiscript::fun(&Subtract), "-");
   engine.add(chaiscript::fun(&Negate), "-");
@@ -315,9 +318,11 @@ void ConfigureQuantityBindings(chaiscript::ChaiScript& engine) {
   engine.add(chaiscript::fun(&Divide), "/");
   engine.add(chaiscript::fun(&Power), "^");
   engine.add(chaiscript::fun(&Equal), "==");
-  engine.add(chaiscript::fun([](const Measurement& left, const Measurement& right) {
-    return !Equal(left, right);
-  }), "!=");
+  engine.add(
+      chaiscript::fun([](const Measurement& left, const Measurement& right) {
+        return !Equal(left, right);
+      }),
+      "!=");
   engine.add(chaiscript::fun(&Less), "<");
   engine.add(chaiscript::fun(&LessEqual), "<=");
   engine.add(chaiscript::fun(&Greater), ">");
@@ -328,14 +333,18 @@ void ConfigureQuantityBindings(chaiscript::ChaiScript& engine) {
   engine.add(chaiscript::fun(&Minimum), "minimum");
   engine.add(chaiscript::fun(&Maximum), "max");
   engine.add(chaiscript::fun(&Maximum), "maximum");
-#define ADD_DIMENSIONLESS_MATH(name) \
-  engine.add(chaiscript::fun([](const Measurement& value) { \
-    return DimensionlessMath(value, static_cast<double (*)(double)>(std::name)); \
-  }), #name)
-#define ADD_PRESERVING_MATH(name) \
-  engine.add(chaiscript::fun([](const Measurement& value) { \
-    return PreserveDimensionMath(value, static_cast<double (*)(double)>(std::name)); \
-  }), #name)
+#define ADD_DIMENSIONLESS_MATH(name)                                   \
+  engine.add(chaiscript::fun([](const Measurement& value) {            \
+               return DimensionlessMath(                               \
+                   value, static_cast<double (*)(double)>(std::name)); \
+             }),                                                       \
+             #name)
+#define ADD_PRESERVING_MATH(name)                                      \
+  engine.add(chaiscript::fun([](const Measurement& value) {            \
+               return PreserveDimensionMath(                           \
+                   value, static_cast<double (*)(double)>(std::name)); \
+             }),                                                       \
+             #name)
   ADD_DIMENSIONLESS_MATH(sinh);
   ADD_DIMENSIONLESS_MATH(cosh);
   ADD_DIMENSIONLESS_MATH(tanh);
@@ -362,46 +371,74 @@ void ConfigureQuantityBindings(chaiscript::ChaiScript& engine) {
 #undef ADD_DIMENSIONLESS_MATH
 #undef ADD_PRESERVING_MATH
   engine.add(chaiscript::fun([](const Measurement& value) {
-    return IntegerDimensionlessMath(value, static_cast<int (*)(double)>(std::ilogb));
-  }), "ilogb");
+               return IntegerDimensionlessMath(
+                   value, static_cast<int (*)(double)>(std::ilogb));
+             }),
+             "ilogb");
   engine.add(chaiscript::fun(&SquareRoot), "sqrt");
   engine.add(chaiscript::fun(&CubeRoot), "cbrt");
   engine.add(chaiscript::fun(&Hypotenuse), "hypot");
   engine.add(chaiscript::fun(&Atan2), "atan2");
-  engine.add(chaiscript::fun([](const Measurement& left, const Measurement& right) {
-    return SameDimensionMath(left, right, static_cast<double (*)(double, double)>(std::fmod));
-  }), "fmod");
-  engine.add(chaiscript::fun([](const Measurement& left, const Measurement& right) {
-    return SameDimensionMath(left, right, static_cast<double (*)(double, double)>(std::remainder));
-  }), "remainder");
-  engine.add(chaiscript::fun([](const Measurement& left, const Measurement& right) {
-    return SameDimensionMath(left, right, static_cast<double (*)(double, double)>(std::fmin));
-  }), "fmin");
-  engine.add(chaiscript::fun([](const Measurement& left, const Measurement& right) {
-    return SameDimensionMath(left, right, static_cast<double (*)(double, double)>(std::fmax));
-  }), "fmax");
-  engine.add(chaiscript::fun([](const Measurement& left, const Measurement& right) {
-    return SameDimensionMath(left, right, static_cast<double (*)(double, double)>(std::fdim));
-  }), "fdim");
-  engine.add(chaiscript::fun([](const Measurement& left, const Measurement& right) {
-    return SameDimensionMath(left, right, static_cast<double (*)(double, double)>(std::nextafter));
-  }), "nextafter");
+  engine.add(
+      chaiscript::fun([](const Measurement& left, const Measurement& right) {
+        return SameDimensionMath(
+            left, right, static_cast<double (*)(double, double)>(std::fmod));
+      }),
+      "fmod");
+  engine.add(
+      chaiscript::fun([](const Measurement& left, const Measurement& right) {
+        return SameDimensionMath(
+            left, right,
+            static_cast<double (*)(double, double)>(std::remainder));
+      }),
+      "remainder");
+  engine.add(
+      chaiscript::fun([](const Measurement& left, const Measurement& right) {
+        return SameDimensionMath(
+            left, right, static_cast<double (*)(double, double)>(std::fmin));
+      }),
+      "fmin");
+  engine.add(
+      chaiscript::fun([](const Measurement& left, const Measurement& right) {
+        return SameDimensionMath(
+            left, right, static_cast<double (*)(double, double)>(std::fmax));
+      }),
+      "fmax");
+  engine.add(
+      chaiscript::fun([](const Measurement& left, const Measurement& right) {
+        return SameDimensionMath(
+            left, right, static_cast<double (*)(double, double)>(std::fdim));
+      }),
+      "fdim");
+  engine.add(
+      chaiscript::fun([](const Measurement& left, const Measurement& right) {
+        return SameDimensionMath(
+            left, right,
+            static_cast<double (*)(double, double)>(std::nextafter));
+      }),
+      "nextafter");
   engine.add(chaiscript::fun(&NextToward), "nexttoward");
   engine.add(chaiscript::fun([](const Measurement& value, int exponent) {
-    return ScalePowerOfTwo(value, exponent);
-  }), "ldexp");
+               return ScalePowerOfTwo(value, exponent);
+             }),
+             "ldexp");
   engine.add(chaiscript::fun([](const Measurement& value, int exponent) {
-    return ScalePowerOfTwo(value, exponent);
-  }), "scalbn");
+               return ScalePowerOfTwo(value, exponent);
+             }),
+             "scalbn");
+  // NOLINTNEXTLINE(runtime/int)
   engine.add(chaiscript::fun([](const Measurement& value, long exponent) {
-    return ScalePowerOfTwoLong(value, exponent);
-  }), "scalbln");
+               return ScalePowerOfTwoLong(value, exponent);
+             }),
+             "scalbln");
   engine.add(chaiscript::fun(&CopySign), "copysign");
   engine.add(chaiscript::fun(&MathFma), "fma");
   engine.add(chaiscript::fun(&MathPower), "pow");
   engine.add(chaiscript::fun([](const Measurement& value, double exponent) {
-    return MathPower(value, Measurement{exponent, units::precise::one});
-  }), "pow");
+               return MathPower(value,
+                                Measurement{exponent, units::precise::one});
+             }),
+             "pow");
   engine.add(chaiscript::fun(&IsFinite), "isfinite");
   engine.add(chaiscript::fun(&IsInf), "isinf");
   engine.add(chaiscript::fun(&IsNan), "isnan");
@@ -411,45 +448,76 @@ void ConfigureQuantityBindings(chaiscript::ChaiScript& engine) {
   engine.add(chaiscript::fun(&IsGreaterEqual), "isgreaterequal");
   engine.add(chaiscript::fun(&IsLess), "isless");
   engine.add(chaiscript::fun(&IsLessEqual), "islessequal");
-  engine.add(chaiscript::fun([](const Measurement& left, const Measurement& right) {
-    RequireComparable(left, right);
-    return std::islessgreater(SiValue(left), SiValue(right));
-  }), "islessgreater");
-  engine.add(chaiscript::fun([](const Measurement& left, const Measurement& right) {
-    RequireComparable(left, right);
-    return std::isunordered(SiValue(left), SiValue(right));
-  }), "isunordered");
+  engine.add(
+      chaiscript::fun([](const Measurement& left, const Measurement& right) {
+        RequireComparable(left, right);
+        return std::islessgreater(SiValue(left), SiValue(right));
+      }),
+      "islessgreater");
+  engine.add(
+      chaiscript::fun([](const Measurement& left, const Measurement& right) {
+        RequireComparable(left, right);
+        return std::isunordered(SiValue(left), SiValue(right));
+      }),
+      "isunordered");
   engine.add(chaiscript::fun(&Classify), "fpclassify");
   engine.add(chaiscript::fun([](const Measurement& value) {
-    return LongRounding(value, static_cast<long (*)(double)>(std::lrint));
-  }), "lrint");
+               return LongRounding(value,
+                                   // NOLINTNEXTLINE(runtime/int)
+                                   static_cast<long (*)(double)>(std::lrint));
+             }),
+             "lrint");
   engine.add(chaiscript::fun([](const Measurement& value) {
-    return LongRounding(value, static_cast<long (*)(double)>(std::lround));
-  }), "lround");
+               return LongRounding(value,
+                                   // NOLINTNEXTLINE(runtime/int)
+                                   static_cast<long (*)(double)>(std::lround));
+             }),
+             "lround");
   engine.add(chaiscript::fun([](const Measurement& value) {
-    return IntegerRounding(value, static_cast<long long (*)(double)>(std::llrint));
-  }), "llrint");
+               return IntegerRounding(
+                   // NOLINTNEXTLINE(runtime/int)
+                   value, static_cast<long long (*)(double)>(std::llrint));
+             }),
+             "llrint");
   engine.add(chaiscript::fun([](const Measurement& value) {
-    return IntegerRounding(value, static_cast<long long (*)(double)>(std::llround));
-  }), "llround");
-  engine.add(chaiscript::fun(&BindTrig<static_cast<double (*)(double)>(std::sin), false>), "sin");
-  engine.add(chaiscript::fun(&BindTrig<static_cast<double (*)(double)>(std::cos), false>), "cos");
-  engine.add(chaiscript::fun(&BindTrig<static_cast<double (*)(double)>(std::tan), false>), "tan");
-  engine.add(chaiscript::fun(&BindTrig<static_cast<double (*)(double)>(std::asin), true>), "asin");
-  engine.add(chaiscript::fun(&BindTrig<static_cast<double (*)(double)>(std::acos), true>), "acos");
-  engine.add(chaiscript::fun(&BindTrig<static_cast<double (*)(double)>(std::atan), true>), "atan");
+               return IntegerRounding(
+                   // NOLINTNEXTLINE(runtime/int)
+                   value, static_cast<long long (*)(double)>(std::llround));
+             }),
+             "llround");
+  engine.add(chaiscript::fun(
+                 &BindTrig<static_cast<double (*)(double)>(std::sin), false>),
+             "sin");
+  engine.add(chaiscript::fun(
+                 &BindTrig<static_cast<double (*)(double)>(std::cos), false>),
+             "cos");
+  engine.add(chaiscript::fun(
+                 &BindTrig<static_cast<double (*)(double)>(std::tan), false>),
+             "tan");
+  engine.add(chaiscript::fun(
+                 &BindTrig<static_cast<double (*)(double)>(std::asin), true>),
+             "asin");
+  engine.add(chaiscript::fun(
+                 &BindTrig<static_cast<double (*)(double)>(std::acos), true>),
+             "acos");
+  engine.add(chaiscript::fun(
+                 &BindTrig<static_cast<double (*)(double)>(std::atan), true>),
+             "atan");
   engine.add(chaiscript::fun([](double value, const Measurement& quantity) {
-    return quantity * value;
-  }), "*");
+               return quantity * value;
+             }),
+             "*");
   engine.add(chaiscript::fun([](const Measurement& quantity, double value) {
-    return quantity * value;
-  }), "*");
+               return quantity * value;
+             }),
+             "*");
   engine.add(chaiscript::fun([](const Measurement& quantity, double value) {
-    if (value == 0.0) {
-      throw std::domain_error("division by zero");
-    }
-    return quantity / value;
-  }), "/");
+               if (value == 0.0) {
+                 throw std::domain_error("division by zero");
+               }
+               return quantity / value;
+             }),
+             "/");
 #undef BIND_MEASUREMENT_OPERATOR
 }
 

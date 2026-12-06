@@ -148,4 +148,3 @@ trigger kinds override the `automaticCompletion` setting when present.
 
 The stateless `POST /api/v1/projects/{projectId}/expression-completion` endpoint
 is also available, but is not the editor's transport and does not speak LSP.
-

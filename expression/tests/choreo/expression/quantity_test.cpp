@@ -1,3 +1,5 @@
+// Copyright (c) Choreo contributors
+
 #include <cmath>
 #include <iostream>
 #include <numbers>
