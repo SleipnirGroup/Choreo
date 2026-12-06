@@ -54,6 +54,7 @@ struct DeclaredType {
 };
 
 DeclaredType GetDeclaredType(const VariableValue& value);
+void ValidateGeometry(const VariableValue& value);
 
 struct VariableRecord {
   VariableValue value;

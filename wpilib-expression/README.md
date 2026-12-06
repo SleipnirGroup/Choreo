@@ -49,6 +49,12 @@ if (meters) {
 
 Contexts register scalar and native WPILib geometry values with `SetVariable`. Translation arrays can be registered as `std::vector<wpi::math::Translation2d>` and indexed with `[index]`; they also work with `Nearest`. A variable's first value establishes its declared type: quantities are fixed to their base dimension, and geometry values to their concrete geometry type. Replacing a value through `SetVariable`, `SetSetupVariables`, or `SetVariables` must preserve that type; a rejected update leaves the prior context value intact. Namespace members follow the same rule by their qualified name. `Evaluate` returns an LLNL `units::precise_measurement` and can check an expected LLNL base unit; `EvaluateBoolean` evaluates comparisons. Typed evaluation methods return WPILib poses, translations, rotations, transforms, twists, rectangles, and ellipses.
 
+Geometry values must have finite components, including all polygon vertices.
+Non-finite geometry is rejected when stored or returned by typed evaluation;
+non-finite scalar quantities remain supported. Root namespace names cannot
+shadow units, constants, functions, or geometry constructors; nested namespace
+members may use those names.
+
 ### Regular polygons
 
 `Inscribed(center, radius, vertices)` creates a regular

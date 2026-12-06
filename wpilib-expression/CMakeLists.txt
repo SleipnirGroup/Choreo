@@ -158,6 +158,8 @@ if(WPILIB_EXPRESSION_BUILD_TESTS)
             builtin_pi_variable_definition
             project_variable_cannot_override_builtin_pi
             namespace_cannot_override_builtin_pi
+            namespace_roots_reject_language_globals
+            nested_namespaces_allow_reserved_names
             expression_metadata_readable_geometry_types
             expression_metadata_aliased_overloads
             draft_analysis_geometry
@@ -210,6 +212,10 @@ if(WPILIB_EXPRESSION_BUILD_TESTS)
             identifiers
             measurement_math
             geometry_constructors
+            nonfinite_planar_geometry_rejected
+            nonfinite_shapes_rejected
+            typed_geometry_evaluation_rejects_overflow
+            nonfinite_geometry_definition_rejected
             geometry_operations
             shapes
     )

@@ -2,7 +2,9 @@
 
 #include "expression_engine.hpp"
 
+#include <algorithm>
 #include <cctype>
+#include <cmath>
 #include <memory>
 #include <set>
 #include <stdexcept>
@@ -16,6 +18,43 @@
 
 namespace wpilib::expression::detail {
 namespace {
+
+bool IsFinite(const Translation& value) {
+  return std::isfinite(value.X().value()) && std::isfinite(value.Y().value());
+}
+
+bool IsFinite(const Rotation& value) {
+  return std::isfinite(value.Cos()) && std::isfinite(value.Sin());
+}
+
+bool IsFinite(const Pose& value) {
+  return IsFinite(value.Translation()) && IsFinite(value.Rotation());
+}
+
+bool IsFinite(const Transform& value) {
+  return IsFinite(value.Translation()) && IsFinite(value.Rotation());
+}
+
+bool IsFinite(const Twist& value) {
+  return std::isfinite(value.dx.value()) && std::isfinite(value.dy.value()) &&
+         std::isfinite(value.dtheta.value());
+}
+
+bool IsFinite(const Rectangle& value) {
+  return IsFinite(value.Center()) && std::isfinite(value.XWidth().value()) &&
+         std::isfinite(value.YWidth().value());
+}
+
+bool IsFinite(const Ellipse& value) {
+  return IsFinite(value.Center()) && std::isfinite(value.XSemiAxis().value()) &&
+         std::isfinite(value.YSemiAxis().value());
+}
+
+bool IsFinite(const Polygon& value) {
+  return std::all_of(
+      value.Vertices().begin(), value.Vertices().end(),
+      [](const Translation& vertex) { return IsFinite(vertex); });
+}
 
 void ValidateVariableName(std::string_view name, bool allowReservedName) {
   if (name.empty() ||
@@ -63,6 +102,7 @@ void ValidateVariableName(std::string_view name, bool allowReservedName) {
                                                    "fabs",
                                                    "fdim",
                                                    "floor",
+                                                   "fpclassify",
                                                    "fmax",
                                                    "fmin",
                                                    "fmod",
@@ -81,6 +121,8 @@ void ValidateVariableName(std::string_view name, bool allowReservedName) {
                                                    "isunordered",
                                                    "ldexp",
                                                    "lgamma",
+                                                   "llrint",
+                                                   "llround",
                                                    "log",
                                                    "log10",
                                                    "log1p",
@@ -142,7 +184,10 @@ void ValidateVariableName(std::string_view name, bool allowReservedName) {
                                                    "SquaredNorm",
                                                    "Dot",
                                                    "Cross",
-                                                   "Angle"};
+                                                   "Angle",
+                                                   "Size",
+                                                   "true",
+                                                   "false"};
   if (!allowReservedName &&
       (choreo::expression::UnitRegistry().contains(std::string(name)) ||
        choreo::expression::ConstantRegistry().contains(std::string(name)) ||
@@ -154,6 +199,20 @@ void ValidateVariableName(std::string_view name, bool allowReservedName) {
 }
 
 }  // namespace
+
+void ValidateGeometry(const VariableValue& value) {
+  std::visit(
+      [](const auto& variable) {
+        using Value = std::decay_t<decltype(variable)>;
+        if constexpr (!std::is_same_v<Value, units::precise_measurement> &&
+                      !std::is_same_v<Value, NamespacePtr>) {
+          if (!IsFinite(variable)) {
+            throw std::invalid_argument("geometry components must be finite");
+          }
+        }
+      },
+      value);
+}
 
 DeclaredType GetDeclaredType(const VariableValue& value) {
   return std::visit(
@@ -213,6 +272,7 @@ void StoreVariable(Variables& variables, std::string name, VariableValue value,
                    const VariableRecord* existing, std::string id,
                    std::string expression, bool allowReservedName) {
   ValidateVariableName(name, allowReservedName);
+  ValidateGeometry(value);
   auto declaredType =
       existing ? existing->declaredType
                : std::make_shared<const DeclaredType>(GetDeclaredType(value));

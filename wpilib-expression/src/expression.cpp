@@ -287,12 +287,8 @@ void CollectDeclaredPaths(const std::vector<VariableDefinition>& definitions,
       if (part.empty()) {
         throw std::invalid_argument("invalid namespace path");
       }
-      if (start == 0 && choreo::expression::ConstantRegistry().contains(part)) {
-        throw std::invalid_argument(
-            "namespace name is reserved by the expression language: " + part);
-      }
       detail::StoreVariable(identifiers, part, units::precise_measurement{},
-                            nullptr, {}, {}, true);
+                            nullptr, {}, {}, start != 0);
       identifiers.clear();
       path = path.empty() ? part : path + "." + part;
       namespacePrefixes.insert(path);
@@ -944,6 +940,7 @@ Result EvaluateResult(Cache& engineCache, const detail::Variables& variables,
           return chaiscript::boxed_cast<bool>(boxed);
         }
         auto value = UnboxVariableValue(cache.engine, boxed, "expression");
+        detail::ValidateGeometry(value);
         return std::visit(
             [](auto&& item) -> Result {
               using T = std::decay_t<decltype(item)>;
@@ -961,6 +958,13 @@ Result EvaluateResult(Cache& engineCache, const detail::Variables& variables,
       throw SyntaxError(error);
     }
   }();
+  if constexpr (std::is_constructible_v<detail::VariableValue, Result> &&
+                !std::is_same_v<Result, units::precise_measurement> &&
+                !std::is_same_v<Result, bool>) {
+    detail::VariableValue geometry{std::move(result)};
+    detail::ValidateGeometry(geometry);
+    return std::get<Result>(std::move(geometry));
+  }
   return result;
 }
 
@@ -1287,7 +1291,7 @@ void EvaluationContext::SetVariables(
     }
     auto value = std::make_shared<detail::NamespaceValues>();
     detail::StoreVariable(*members, name, detail::NamespacePtr{value}, nullptr,
-                          {}, {}, true);
+                          {}, {}, !parentPath.empty());
     namespaces.emplace(path, std::move(value));
   };
   for (const auto& definition : definitions) {

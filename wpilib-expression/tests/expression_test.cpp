@@ -16,6 +16,7 @@
 #include <string>
 #include <string_view>
 #include <thread>
+#include <type_traits>
 #include <utility>
 #include <vector>
 
@@ -1515,6 +1516,36 @@ int TestNamespaceCannotOverrideBuiltinPi() {
   return 1;
 }
 
+int TestNamespaceRootsCannotOverrideLanguageGlobals() {
+  EvaluationContext context;
+  context.SetVariables({Variable("existing-id", "field", "length", "2 m")});
+  for (const auto* name :
+       {"m", "sin", "Pose", "llround", "fpclassify", "Size", "true", "false"}) {
+    bool rejected = false;
+    try {
+      context.SetVariables({Variable("bad-id", name, "length", "3 m")});
+    } catch (const std::invalid_argument&) {
+      rejected = true;
+    }
+    if (!rejected || !EvaluatesTo(context, "field.length", 2.0, "m") ||
+        !EvaluatesTo(context, "sin(90 deg)", 1.0, "") ||
+        std::abs(context.EvaluatePose("Pose(1 m, 0 m, 0 rad)").X().value() -
+                 1.0) > 1e-10) {
+      std::println(stderr, "Reserved namespace root '{}' was not rejected",
+                   name);
+      return 1;
+    }
+  }
+  return 0;
+}
+
+int TestNestedNamespacesMayUseReservedNames() {
+  EvaluationContext context;
+  context.SetVariables(
+      {Variable("nested-id", "field.m.sin.Pose", "length", "3 m")});
+  return !EvaluatesTo(context, "field.m.sin.Pose.length", 3.0, "m");
+}
+
 int TestExpressionMetadataUsesRegisteredOverloads() {
   EvaluationContext context;
   context.SetVariables({Variable("width-id", "", "width", "2 m")});
@@ -2950,14 +2981,10 @@ int TestGeometryConstructors() {
       "nonfiniteLength",
       units::precise_measurement{std::numeric_limits<double>::infinity(),
                                  units::precise::m});
-  context.SetVariable(
-      "nonfinitePose",
-      Pose{wpi::units::meter_t{std::numeric_limits<double>::infinity()},
-           wpi::units::meter_t{0.0}, wpi::math::Rotation2d{}});
   for (const char* expression :
        {"Translation(1 s, 2 m).X()", "Translation(nonfiniteLength, 2 m).X()",
-        "nonfinitePose.X()", "Rotation(1 s).Radians()",
-        "Transform(1 m, 2 m, 3 s).X()", "Twist(1 m, 2 m, 3 s).dtheta()"}) {
+        "Rotation(1 s).Radians()", "Transform(1 m, 2 m, 3 s).X()",
+        "Twist(1 m, 2 m, 3 s).dtheta()"}) {
     bool rejected = false;
     try {
       context.Evaluate(expression);
@@ -2972,6 +2999,156 @@ int TestGeometryConstructors() {
     }
   }
   return 0;
+}
+
+template <typename Geometry>
+bool RejectsNonFiniteComponents(
+    const Geometry& initial, const std::vector<Geometry>& invalidValues,
+    Geometry (EvaluationContext::*evaluate)(std::string_view) const) {
+  EvaluationContext context;
+  context.SetVariable("shape", initial);
+  for (std::size_t index = 0; index < invalidValues.size(); ++index) {
+    bool rejected = false;
+    try {
+      context.SetVariable("shape", invalidValues[index]);
+    } catch (const std::invalid_argument&) {
+      rejected = true;
+    }
+    const auto actual = (context.*evaluate)("shape");
+    bool unchanged;
+    if constexpr (std::is_same_v<Geometry, wpi::math::Polygon2d>) {
+      unchanged = actual.Vertices() == initial.Vertices();
+    } else {
+      unchanged = actual == initial;
+    }
+    if (!rejected || !unchanged) {
+      std::println(stderr,
+                   "Non-finite geometry case {} was accepted or changed "
+                   "the previous value",
+                   index);
+      return false;
+    }
+  }
+  return true;
+}
+
+int TestNonFinitePlanarGeometryIsRejected() {
+  using wpi::math::Rotation2d;
+  using wpi::math::Transform2d;
+  using wpi::math::Translation2d;
+  using wpi::math::Twist2d;
+  using wpi::units::meter_t;
+  using wpi::units::radian_t;
+  for (double bad : {std::numeric_limits<double>::quiet_NaN(),
+                     std::numeric_limits<double>::infinity()}) {
+    const meter_t invalid{bad};
+    const meter_t zero{0.0};
+    const Rotation2d invalidRotation{radian_t{bad}};
+    if (!RejectsNonFiniteComponents(Translation2d{},
+                                    std::vector{Translation2d{invalid, zero},
+                                                Translation2d{zero, invalid}},
+                                    &EvaluationContext::EvaluateTranslation) ||
+        !RejectsNonFiniteComponents(Rotation2d{}, std::vector{invalidRotation},
+                                    &EvaluationContext::EvaluateRotation) ||
+        !RejectsNonFiniteComponents(
+            Pose{},
+            std::vector{Pose{invalid, zero, Rotation2d{}},
+                        Pose{zero, invalid, Rotation2d{}},
+                        Pose{zero, zero, invalidRotation}},
+            &EvaluationContext::EvaluatePose) ||
+        !RejectsNonFiniteComponents(
+            Transform2d{},
+            std::vector{Transform2d{invalid, zero, Rotation2d{}},
+                        Transform2d{zero, invalid, Rotation2d{}},
+                        Transform2d{zero, zero, invalidRotation}},
+            &EvaluationContext::EvaluateTransform) ||
+        !RejectsNonFiniteComponents(
+            Twist2d{},
+            std::vector{Twist2d{invalid, zero, radian_t{0.0}},
+                        Twist2d{zero, invalid, radian_t{0.0}},
+                        Twist2d{zero, zero, radian_t{bad}}},
+            &EvaluationContext::EvaluateTwist)) {
+      return 1;
+    }
+  }
+  return 0;
+}
+
+int TestNonFiniteShapesAreRejected() {
+  using wpi::math::Ellipse2d;
+  using wpi::math::Polygon2d;
+  using wpi::math::Rectangle2d;
+  using wpi::math::Rotation2d;
+  using wpi::math::Translation2d;
+  using wpi::units::meter_t;
+  using wpi::units::radian_t;
+  const meter_t zero{0.0};
+  const meter_t one{1.0};
+  for (double bad : {std::numeric_limits<double>::quiet_NaN(),
+                     std::numeric_limits<double>::infinity()}) {
+    const meter_t invalid{bad};
+    const std::array centers{Pose{invalid, zero, Rotation2d{}},
+                             Pose{zero, invalid, Rotation2d{}},
+                             Pose{zero, zero, Rotation2d{radian_t{bad}}}};
+    std::vector<Rectangle2d> rectangles;
+    std::vector<Ellipse2d> ellipses;
+    for (const auto& center : centers) {
+      rectangles.emplace_back(center, one, one);
+      ellipses.emplace_back(center, one, one);
+    }
+    rectangles.emplace_back(Pose{}, invalid, one);
+    rectangles.emplace_back(Pose{}, one, invalid);
+    ellipses.emplace_back(Pose{}, invalid, one);
+    ellipses.emplace_back(Pose{}, one, invalid);
+    if (!RejectsNonFiniteComponents(Rectangle2d{Pose{}, one, one}, rectangles,
+                                    &EvaluationContext::EvaluateRectangle) ||
+        !RejectsNonFiniteComponents(Ellipse2d{Pose{}, one, one}, ellipses,
+                                    &EvaluationContext::EvaluateEllipse) ||
+        !RejectsNonFiniteComponents(
+            Polygon2d{std::vector{Translation2d{zero, zero}}},
+            std::vector{Polygon2d{std::vector{Translation2d{zero, zero},
+                                              Translation2d{invalid, zero}}},
+                        Polygon2d{std::vector{Translation2d{zero, zero},
+                                              Translation2d{zero, invalid}}}},
+            &EvaluationContext::EvaluatePolygon)) {
+      return 1;
+    }
+  }
+  return 0;
+}
+
+int TestTypedGeometryEvaluationRejectsOverflow() {
+  EvaluationContext context;
+  for (const auto* source : {"Translation(1e308 m, 1 m) * 2",
+                             "(Translation(1e308 m, 1 m) * 2) - "
+                             "(Translation(1e308 m, 1 m) * 2)"}) {
+    bool rejected = false;
+    try {
+      context.EvaluateTranslation(source);
+    } catch (const std::invalid_argument&) {
+      rejected = true;
+    }
+    const auto analysis = context.Analyze(source);
+    if (!rejected || !analysis.diagnostic || analysis.value) {
+      std::println(stderr, "Typed evaluation or analysis accepted '{}'",
+                   source);
+      return 1;
+    }
+  }
+  return 0;
+}
+
+int TestNonFiniteGeometryDefinitionsAreRejectedAtomically() {
+  EvaluationContext context;
+  context.SetVariables({Variable("existing-id", "", "distance", "2 m")});
+  try {
+    context.SetVariables(
+        {Variable("bad-id", "", "shape", "Translation(1e308 m, 1 m) * 2")});
+  } catch (const wpilib::expression::VariableEvaluationError&) {
+    return !EvaluatesTo(context, "distance", 2.0, "m");
+  }
+  std::println(stderr, "Non-finite geometry definition was accepted");
+  return 1;
 }
 
 int TestGeometryOperations() {
@@ -3459,6 +3636,10 @@ constexpr TestCase tests[]{
      TestProjectVariableCannotOverrideBuiltinPi},
     {"namespace_cannot_override_builtin_pi",
      TestNamespaceCannotOverrideBuiltinPi},
+    {"namespace_roots_reject_language_globals",
+     TestNamespaceRootsCannotOverrideLanguageGlobals},
+    {"nested_namespaces_allow_reserved_names",
+     TestNestedNamespacesMayUseReservedNames},
     {"expression_metadata_readable_geometry_types",
      TestExpressionMetadataUsesReadableGeometryTypes},
     {"expression_metadata_aliased_overloads",
@@ -3542,6 +3723,13 @@ constexpr TestCase tests[]{
     {"identifiers", TestIdentifiers},
     {"measurement_math", TestMeasurementMath},
     {"geometry_constructors", TestGeometryConstructors},
+    {"nonfinite_planar_geometry_rejected",
+     TestNonFinitePlanarGeometryIsRejected},
+    {"nonfinite_shapes_rejected", TestNonFiniteShapesAreRejected},
+    {"typed_geometry_evaluation_rejects_overflow",
+     TestTypedGeometryEvaluationRejectsOverflow},
+    {"nonfinite_geometry_definition_rejected",
+     TestNonFiniteGeometryDefinitionsAreRejectedAtomically},
     {"geometry_operations", TestGeometryOperations},
     {"shapes", TestShapes},
 };
