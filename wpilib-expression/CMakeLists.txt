@@ -99,11 +99,6 @@ if(WPILIB_EXPRESSION_BUILD_TESTS)
             variable_definition_dependency_order
             method_argument_dependencies
             method_argument_rename
-            literal_waypoint_pose_edits
-            variable_waypoint_pose_edit_rejected
-            waypoint_pose_edit_preserves_variable
-            waypoint_pose_edit_preserves_other_components
-            invalid_waypoint_pose_edit_rejected
             rectangle_geometry_edit_preserves_variable
             geometry_offset_variable_plus_literal
             geometry_offset_literal_plus_variable
@@ -149,7 +144,6 @@ if(WPILIB_EXPRESSION_BUILD_TESTS)
             planar_heading_shorthand_geometry_edits
             planar_translation_shorthand_geometry_edits
             planar_translation_angle_geometry_edit
-            twist_geometry_edit
             invalid_geometry_edits_rejected
             draft_analysis_value_dependencies
             draft_analysis_incomplete
@@ -168,7 +162,7 @@ if(WPILIB_EXPRESSION_BUILD_TESTS)
             draft_analysis_dimension_error
             draft_analysis_incomplete_call
             draft_analysis_incomplete_array
-            setup_variable_expression_kinds
+            variable_definition_expression_kinds
             namespaced_geometry_definitions
             variable_definition_replacement_is_atomic
             quantity_dimension_is_preserved
@@ -178,23 +172,11 @@ if(WPILIB_EXPRESSION_BUILD_TESTS)
             reserved_variable_names_are_rejected
             geometry_method_names_cannot_be_variables
             variable_set_replacement_removes_old_variables
-            unordered_setup
             variable_reference_rename_preserves_source
             variable_rename_rejects_incomplete
             qualified_variable_rename_rejects_incomplete
             variable_rename_rejects_invalid_syntax
             variable_reference_rename_rejects_invalid_names
-            setup_variable_dependency_graph_tracks_updates
-            setup_variable_rename_preserves_dependents
-            setup_variable_rename_rejects_collisions
-            setup_variables_reject_cycles
-            setup_variables_reject_unknown_references
-            setup_variables_reject_reserved_names
-            setup_variables_reject_unsupported_values
-            setup_variables_reject_duplicate_ids
-            setup_variables_reject_duplicate_names
-            setup_variable_dimension_error_identifies_expression
-            empty_setup_clears_context_copy
             variable_references_and_rename
             variable_dependency_graph_refreshes
             quantity_dimension_persists

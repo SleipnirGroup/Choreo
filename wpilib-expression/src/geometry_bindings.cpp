@@ -14,7 +14,6 @@
 #include <wpi/math/geometry/Rotation2d.hpp>
 #include <wpi/math/geometry/Transform2d.hpp>
 #include <wpi/math/geometry/Translation2d.hpp>
-#include <wpi/math/geometry/Twist2d.hpp>
 #include <wpi/math/shape/Ellipse2d.hpp>
 #include <wpi/math/shape/Rectangle2d.hpp>
 
@@ -27,7 +26,6 @@ using Pose = wpi::math::Pose2d;
 using Translation = wpi::math::Translation2d;
 using Rotation = wpi::math::Rotation2d;
 using Transform = wpi::math::Transform2d;
-using Twist = wpi::math::Twist2d;
 using Ellipse = wpi::math::Ellipse2d;
 using Rectangle = wpi::math::Rectangle2d;
 using Polygon = wpi::math::Polygon2d;
@@ -192,7 +190,6 @@ void ConfigureGeometryBindings(chaiscript::ChaiScript& engine) {
   engine.add(chaiscript::user_type<Translation>(), "Translation");
   engine.add(chaiscript::user_type<Rotation>(), "Rotation");
   engine.add(chaiscript::user_type<Transform>(), "Transform");
-  engine.add(chaiscript::user_type<Twist>(), "Twist");
   engine.add(chaiscript::user_type<Rectangle>(), "Rectangle");
   engine.add(chaiscript::user_type<Ellipse>(), "Ellipse");
   engine.add(chaiscript::user_type<wpi::util::array<Translation, 2>>(),
@@ -366,27 +363,11 @@ void ConfigureGeometryBindings(chaiscript::ChaiScript& engine) {
   BIND_COPY_METHOD(Transform, Translation);
   BIND_COPY_METHOD(Transform, Rotation);
   BIND_METHOD(Transform, Inverse);
-  BIND_METHOD(Transform, Log);
   BIND_LAMBDA(+, [](const Transform& left, const Transform& right) {
     return left + right;
   });
   BIND_EQUALITY(Transform);
   BIND_SCALING(Transform);
-
-  BIND_CONSTRUCTOR(Twist, meter_t, meter_t, radian_t);
-  BIND_CONSTRUCTOR(Twist);
-  BIND_COPY_ACCESS(Twist, dx);
-  BIND_COPY_ACCESS(Twist, dy);
-  BIND_COPY_ACCESS(Twist, dtheta);
-  BIND_METHOD(Twist, Exp);
-  BIND_EQUALITY(Twist);
-  BIND_LAMBDA(*, [](const Twist& twist, double scalar) {
-    return twist * GeometryScalar(scalar);
-  });
-  BIND_LAMBDA(*,
-              [](const Twist& twist, const units::precise_measurement& scalar) {
-                return twist * GeometryScalar(scalar);
-              });
 
   BIND_CONSTRUCTOR(Rectangle, const Pose&, meter_t, meter_t);
   BIND_CONSTRUCTOR(Rectangle, const Translation&, const Translation&);

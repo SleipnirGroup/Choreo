@@ -77,19 +77,6 @@ std::vector<VariableDefinition> Definitions(const EvaluationContext& context) {
   return result;
 }
 
-std::vector<wpilib::expression::SetupVariable> DependencySetupVariables() {
-  return {{"total-id", "total", "base + offset"},
-          {"offset-id", "offset", "pose.X()"},
-          {"pose-id", "pose", "Pose(base, 0 m, 0 deg)"},
-          {"base-id", "base", "2 m "}};
-}
-
-EvaluationContext MakeDependencySetupContext() {
-  EvaluationContext context;
-  context.SetSetupVariables(DependencySetupVariables());
-  return context;
-}
-
 EvaluationContext MakeNamespaceContext() {
   EvaluationContext setup;
   setup.SetVariable("target",
@@ -283,98 +270,6 @@ int TestMethodArgumentRename() {
       "point.Distance(other)", "other", "target");
   if (renamed != "point.Distance(target)") {
     std::println(stderr, "method argument was not renamed: {}", renamed);
-    return 1;
-  }
-  return 0;
-}
-
-int TestLiteralWaypointPoseEdits() {
-  EvaluationContext context;
-  const std::string source = "Pose((3 + 1) ft, 2/3 m, 90 deg)";
-  const auto edited = context.EditWaypointPose(source, {2.0, 3.0, 0.25});
-  if (!edited) {
-    std::println(stderr, "literal pose edit failed: {}",
-                 edited.error().message);
-    return 1;
-  }
-  const auto pose = context.EvaluatePose(*edited);
-  if (std::abs(pose.X().value() - 2.0) > 1e-10 ||
-      std::abs(pose.Y().value() - 3.0) > 1e-10 ||
-      std::abs(pose.Rotation().Radians().value() - 0.25) > 1e-10) {
-    std::println(stderr, "edited pose did not preserve requested SI values: {}",
-                 *edited);
-    return 1;
-  }
-  return 0;
-}
-
-int TestVariableWaypointPoseEditIsRejected() {
-  EvaluationContext context;
-  context.SetVariable("width", From(2.0, units::precise::m));
-  const auto result =
-      context.EditWaypointPose("Pose(1 m, width, 0 rad)", {.y = 3.0});
-  if (result ||
-      result.error().code !=
-          wpilib::expression::WaypointPoseEditError::Code::NotLiteral) {
-    std::println(stderr, "variable-dependent component was not rejected");
-    return 1;
-  }
-  return 0;
-}
-
-int TestWaypointPoseEditPreservesVariableComponent() {
-  EvaluationContext context;
-  context.SetVariable("width", From(2.0, units::precise::m));
-  const std::string source = "Pose(1 m, width , 90 deg)";
-  const auto editable = context.AnalyzeWaypointPose(source);
-  if (!editable || !editable->x || editable->y || !editable->heading) {
-    std::println(stderr, "pose component editability was not identified");
-    return 1;
-  }
-  const auto result = context.EditWaypointPose(source, {.x = 3.0});
-  if (!result || result->find("width ") == std::string::npos) {
-    std::println(stderr, "editing x did not preserve the variable-dependent y");
-    return 1;
-  }
-  const auto pose = context.EvaluatePose(*result);
-  if (std::abs(pose.X().value() - 3.0) > 1e-10 ||
-      std::abs(pose.Y().value() - 2.0) > 1e-10) {
-    std::println(stderr, "editing x changed the evaluated y");
-    return 1;
-  }
-  return 0;
-}
-
-int TestWaypointPoseEditPreservesOtherComponents() {
-  EvaluationContext context;
-  const std::string source = "Pose((1 + 1) ft, 3 m , 90 deg)";
-  const auto edited = context.EditWaypointPose(source, {4.0});
-  if (!edited || edited->find("3 m ") == std::string::npos ||
-      edited->find("90 deg") == std::string::npos) {
-    std::println(stderr, "partial waypoint edit changed untouched components");
-    return 1;
-  }
-  const auto pose = context.EvaluatePose(*edited);
-  if (std::abs(pose.X().value() - 4.0) > 1e-10 ||
-      std::abs(pose.Y().value() - 3.0) > 1e-10 ||
-      std::abs(pose.Rotation().Radians().value() - std::numbers::pi / 2.0) >
-          1e-10) {
-    std::println(stderr,
-                 "partial waypoint edit changed an untouched pose value");
-    return 1;
-  }
-  return 0;
-}
-
-int TestInvalidWaypointPoseEditIsRejected() {
-  EvaluationContext context;
-  const auto invalid = context.EditWaypointPose("Pose(1 m, 2 m,");
-  const auto nonfinite = context.EditWaypointPose(
-      "Pose(1 m, 2 m, 0 rad)", {std::numeric_limits<double>::infinity()});
-  if (invalid || nonfinite ||
-      nonfinite.error().code !=
-          wpilib::expression::WaypointPoseEditError::Code::NonFinite) {
-    std::println(stderr, "invalid or non-finite waypoint edit was accepted");
     return 1;
   }
   return 0;
@@ -1392,19 +1287,6 @@ int TestNestedPoseGeometryHeadingEdit() {
   return 0;
 }
 
-int TestTwistGeometryEdit() {
-  EvaluationContext context;
-  const std::string source = "Twist(1 m, 2 m, 90 deg)";
-  const std::array edits{wpilib::expression::GeometryComponentEdit{"y", 3.0}};
-  const auto edited = context.EditGeometryHandles(source, edits);
-  if (!edited || edited->find("90 deg") == std::string::npos ||
-      context.EvaluateTwist(*edited).dy.value() != 3.0) {
-    std::println(stderr, "twist edit changed an untouched component");
-    return 1;
-  }
-  return 0;
-}
-
 int TestInvalidGeometryEditsAreRejected() {
   EvaluationContext context;
   const std::string source = "Ellipse(Pose(), 2 m, 1 m)";
@@ -1723,39 +1605,34 @@ int TestIncompleteArrayDraftAnalysis() {
   return 0;
 }
 
-int TestSetupVariablesEvaluateExpressionKinds() {
-  EvaluationContext scriptSetup;
-  using wpilib::expression::SetupVariable;
-  scriptSetup.SetSetupVariables(std::vector<SetupVariable>{
-      {"script-base-id", "base", "2 m"},
-      {"script-offset-id", "offset", "3 ft"},
-      {"script-total-id", "total", "base + offset"},
-      {"script-pose-id", "pose", "Pose(3 m, 4 m, 90 deg)"},
-      {"script-gain-id", "gain", "2"},
-      {"script-scaled-id", "scaled", "ldexp(1.0, gain)"},
-      {"script-heading-id", "heading", "pose.Rotation().Degrees()"},
-      {"script-target-x-id", "targetX", "pose.X()"},
-      {"script-shared-id", "shared", "4 m"},
-      {"script-extra-id", "extra", "1 m"},
-      {"script-combined-id", "combined", "total + extra"},
-      {"script-target-points-id", "target_points",
-       "[Translation(0 m, 0 m), Translation(3 m, 4 m)]"},
-      {"script-magnitude-id", "magnitude", "abs(-2 m)"},
-      {"script-shorter-id", "shorter", "min(3 m, 2 m)"},
-      {"script-longer-id", "longer", "max(3 m, 2 m)"},
-      {"script-root-id", "root", "sqrt(9 m^2)"},
+int TestVariableDefinitionsEvaluateExpressionKinds() {
+  EvaluationContext context;
+  context.SetVariables({
+      Variable("script-base-id", "", "base", "2 m"),
+      Variable("script-offset-id", "", "offset", "3 ft"),
+      Variable("script-total-id", "", "total", "base + offset"),
+      Variable("script-pose-id", "", "pose", "Pose(3 m, 4 m, 90 deg)"),
+      Variable("script-heading-id", "", "heading", "pose.Rotation().Degrees()"),
+      Variable("script-target-x-id", "", "targetX", "pose.X()"),
+      Variable("script-shared-id", "", "shared", "4 m"),
+      Variable("script-extra-id", "", "extra", "1 m"),
+      Variable("script-combined-id", "", "combined", "total + extra"),
+      Variable("script-target-points-id", "", "target_points",
+               "[Translation(0 m, 0 m), Translation(3 m, 4 m)]"),
+      Variable("script-magnitude-id", "", "magnitude", "abs(-2 m)"),
+      Variable("script-shorter-id", "", "shorter", "min(3 m, 2 m)"),
+      Variable("script-longer-id", "", "longer", "max(3 m, 2 m)"),
+      Variable("script-root-id", "", "root", "sqrt(9 m^2)"),
   });
-  if (!EvaluatesTo(scriptSetup, "base + offset", 2.9144, "m") ||
-      !EvaluatesTo(scriptSetup, "target_points[1].Y()", 4.0, "m") ||
-      !EvaluatesTo(scriptSetup,
-                   "Translation(2 m, 4 m).Nearest(target_points).X()", 3.0,
-                   "m") ||
-      !EvaluatesTo(scriptSetup, "magnitude", 2.0, "m") ||
-      !EvaluatesTo(scriptSetup, "shorter", 2.0, "m") ||
-      !EvaluatesTo(scriptSetup, "longer", 3.0, "m") ||
-      !EvaluatesTo(scriptSetup, "scaled", 4.0, "") ||
-      !EvaluatesTo(scriptSetup, "root", 3.0, "m")) {
-    std::println(stderr, "setup variables returned incorrect values");
+  if (!EvaluatesTo(context, "base + offset", 2.9144, "m") ||
+      !EvaluatesTo(context, "target_points[1].Y()", 4.0, "m") ||
+      !EvaluatesTo(context, "Translation(2 m, 4 m).Nearest(target_points).X()",
+                   3.0, "m") ||
+      !EvaluatesTo(context, "magnitude", 2.0, "m") ||
+      !EvaluatesTo(context, "shorter", 2.0, "m") ||
+      !EvaluatesTo(context, "longer", 3.0, "m") ||
+      !EvaluatesTo(context, "root", 3.0, "m")) {
+    std::println(stderr, "variable definitions returned incorrect values");
     return 1;
   }
   return 0;
@@ -2081,247 +1958,6 @@ int TestVariableReferenceRenameRejectsInvalidNames() {
                    invalidName);
       return 1;
     }
-  }
-  return 0;
-}
-
-int TestSetupVariableDependencyGraphTracksUpdates() {
-  using wpilib::expression::SetupVariable;
-  const std::vector<SetupVariable> variables{
-      {"total-id", "total", "base + offset"},
-      {"offset-id", "offset", "pose.X()"},
-      {"pose-id", "pose", "Pose(base, 0 m, 0 deg)"},
-      {"base-id", "base", "2 m "}};
-  auto renamed =
-      wpilib::expression::RenameSetupVariable(variables, "base-id", "width");
-  EvaluationContext context;
-  context.SetSetupVariables(renamed);
-  auto references = context.FindReferences("base-id");
-  if (references.size() != 2 ||
-      std::find(references.begin(), references.end(), "total-id") ==
-          references.end() ||
-      std::find(references.begin(), references.end(), "pose-id") ==
-          references.end()) {
-    std::println(stderr,
-                 "setup dependency graph did not resolve UUID references");
-    return 1;
-  }
-
-  renamed[0].initializer = "4 m";
-  context.SetSetupVariables(renamed);
-  references = context.FindReferences("base-id");
-  if (references.size() != 1 || references.front() != "pose-id") {
-    std::println(stderr, "setup dependency graph retained stale UUID edges");
-    return 1;
-  }
-  return 0;
-}
-
-int TestSetupVariableRenamePreservesDependentExpressions() {
-  using wpilib::expression::SetupVariable;
-  const std::vector<SetupVariable> variables{
-      {"total-id", "total", "base + offset"},
-      {"offset-id", "offset", "pose.X()"},
-      {"pose-id", "pose", "Pose(base, 0 m, 0 deg)"},
-      {"base-id", "base", "2 m "}};
-  EvaluationContext originalContext;
-  originalContext.SetSetupVariables(variables);
-  auto renamed =
-      wpilib::expression::RenameSetupVariable(variables, "base-id", "width");
-  EvaluationContext renamedContext;
-  renamedContext.SetSetupVariables(renamed);
-  if (!EvaluatesTo(renamedContext, "total", 4.0, "m") ||
-      !EvaluatesTo(renamedContext, "width", 2.0, "m") ||
-      renamed[2].initializer != "Pose(width, 0 m, 0 deg)") {
-    std::println(stderr,
-                 "setup variable rename did not update dependent initializers");
-    return 1;
-  }
-
-  std::vector<std::string> firstTree{"base * 2", "total - base"};
-  std::vector<std::string> secondTree{"base + 1 m", "pose.X() + base"};
-  for (auto* tree : {&firstTree, &secondTree}) {
-    for (auto& treeExpression : *tree) {
-      treeExpression = wpilib::expression::RenameVariableReferences(
-          treeExpression, "base", "width");
-    }
-  }
-  if (!EvaluatesTo(renamedContext, firstTree[0], 4.0, "m") ||
-      !EvaluatesTo(renamedContext, firstTree[1], 2.0, "m") ||
-      !EvaluatesTo(renamedContext, secondTree[0], 3.0, "m") ||
-      !EvaluatesTo(renamedContext, secondTree[1], 4.0, "m")) {
-    std::println(stderr,
-                 "renamed expressions in both trees returned the wrong values");
-    return 1;
-  }
-
-  renamed[3].initializer = "3 m";
-  renamedContext.SetSetupVariables(renamed);
-  if (!EvaluatesTo(renamedContext, "total", 6.0, "m") ||
-      !EvaluatesTo(originalContext, "total", 4.0, "m")) {
-    std::println(stderr,
-                 "setup initializer replacement changed an older context");
-    return 1;
-  }
-  return 0;
-}
-
-int TestSetupVariableRenameRejectsNameCollisions() {
-  using wpilib::expression::SetupVariable;
-  const std::vector<SetupVariable> variables{
-      {"total-id", "total", "base + offset"},
-      {"offset-id", "offset", "pose.X()"},
-      {"pose-id", "pose", "Pose(base, 0 m, 0 deg)"},
-      {"base-id", "base", "2 m"}};
-  bool collisionRejected = false;
-  try {
-    wpilib::expression::RenameSetupVariable(variables, "base-id", "total");
-  } catch (const std::invalid_argument&) {
-    collisionRejected = true;
-  }
-  if (!collisionRejected) {
-    std::println(stderr, "setup variable rename accepted a name collision");
-    return 1;
-  }
-  return 0;
-}
-
-int TestUnorderedSetup() {
-  EvaluationContext context;
-  const auto variables = DependencySetupVariables();
-  context.SetSetupVariables(variables);
-  if (!EvaluatesTo(context, "total", 4.0, "m")) {
-    std::println(stderr, "unordered setup returned the wrong value");
-    return 1;
-  }
-
-  return 0;
-}
-
-bool SetupUpdateRejectedWithoutChangingContext(
-    EvaluationContext& context,
-    const std::vector<wpilib::expression::SetupVariable>& variables) {
-  try {
-    context.SetSetupVariables(variables);
-  } catch (const std::invalid_argument&) {
-    return EvaluatesTo(context, "total", 4.0, "m");
-  }
-  return false;
-}
-
-int TestSetupVariablesRejectCycles() {
-  using wpilib::expression::SetupVariable;
-  auto context = MakeDependencySetupContext();
-  const std::vector<std::vector<SetupVariable>> cyclicInputs{
-      {{"cycle-a", "a", "b"}, {"cycle-b", "b", "a"}},
-      {{"self-id", "value", "value"}}};
-  for (const auto& variables : cyclicInputs) {
-    if (!SetupUpdateRejectedWithoutChangingContext(context, variables)) {
-      std::println(stderr,
-                   "cyclic setup was accepted or changed the existing context");
-      return 1;
-    }
-  }
-  return 0;
-}
-
-int TestSetupVariablesRejectUnknownReferencesAndStatements() {
-  using wpilib::expression::SetupVariable;
-  auto context = MakeDependencySetupContext();
-  const std::vector<std::vector<SetupVariable>> invalidInputs{
-      {{"missing-id", "value", "missing + 1 m"}},
-      {{"invalid-id", "value", "1 m; value = 2 m"}}};
-  for (const auto& variables : invalidInputs) {
-    if (!SetupUpdateRejectedWithoutChangingContext(context, variables)) {
-      std::println(stderr, "invalid setup reference or statement was accepted");
-      return 1;
-    }
-  }
-  return 0;
-}
-
-int TestSetupVariablesRejectReservedNames() {
-  using wpilib::expression::SetupVariable;
-  auto context = MakeDependencySetupContext();
-  if (!SetupUpdateRejectedWithoutChangingContext(
-          context, std::vector<SetupVariable>{{"unit-id", "m", "1 m"}})) {
-    std::println(stderr, "reserved setup variable name was accepted");
-    return 1;
-  }
-  return 0;
-}
-
-int TestSetupVariablesRejectUnsupportedValues() {
-  using wpilib::expression::SetupVariable;
-  auto context = MakeDependencySetupContext();
-  if (!SetupUpdateRejectedWithoutChangingContext(
-          context,
-          std::vector<SetupVariable>{{"array-id", "value", "[1, 2]"}})) {
-    std::println(stderr, "unsupported setup value was accepted");
-    return 1;
-  }
-  return 0;
-}
-
-int TestSetupVariablesRejectDuplicateIds() {
-  using wpilib::expression::SetupVariable;
-  auto context = MakeDependencySetupContext();
-  if (!SetupUpdateRejectedWithoutChangingContext(
-          context,
-          std::vector<SetupVariable>{{"duplicate-id", "first", "1 m"},
-                                     {"duplicate-id", "second", "2 m"}})) {
-    std::println(stderr, "duplicate setup UUID was accepted");
-    return 1;
-  }
-  return 0;
-}
-
-int TestSetupVariablesRejectDuplicateNames() {
-  using wpilib::expression::SetupVariable;
-  auto context = MakeDependencySetupContext();
-  if (!SetupUpdateRejectedWithoutChangingContext(
-          context, std::vector<SetupVariable>{{"first-id", "value", "1 m"},
-                                              {"second-id", "value", "2 m"}})) {
-    std::println(stderr, "duplicate setup variable name was accepted");
-    return 1;
-  }
-  return 0;
-}
-
-int TestSetupVariableDimensionErrorIdentifiesExpression() {
-  using wpilib::expression::SetupVariable;
-  using wpilib::expression::SetupVariableError;
-  auto context = MakeDependencySetupContext();
-  bool rejected = false;
-  try {
-    context.SetSetupVariables(std::vector<SetupVariable>{
-        {"good-id", "good", "1 m"}, {"bad-id", "bad", "good + 1 s"}});
-  } catch (const SetupVariableError& error) {
-    rejected = error.Id() == "bad-id";
-  }
-  if (!rejected || !EvaluatesTo(context, "total", 4.0, "m")) {
-    std::println(
-        stderr,
-        "invalid setup initializer was not attributed or changed context");
-    return 1;
-  }
-  return 0;
-}
-
-int TestEmptySetupClearsContextWithoutAffectingCopy() {
-  auto snapshot = MakeDependencySetupContext();
-  EvaluationContext context = snapshot;
-  context.SetSetupVariables({});
-  bool removed = false;
-  try {
-    context.Evaluate("total");
-  } catch (const std::invalid_argument&) {
-    removed = true;
-  }
-  if (!removed || !EvaluatesTo(snapshot, "total", 4.0, "m")) {
-    std::println(stderr,
-                 "empty setup did not clear context or preserve its copy");
-    return 1;
   }
   return 0;
 }
@@ -2953,9 +2589,6 @@ int TestGeometryConstructors() {
   if (!EvaluatesTo(context, "Rotation(90 deg).Radians()", 90.0, "deg") ||
       !EvaluatesTo(context, "Transform(3 ft, 4 m, 90 deg).X()", 0.9144, "m") ||
       !EvaluatesTo(context, "Transform(3 ft, 4 m, 90 deg).Y()", 4.0, "m") ||
-      !EvaluatesTo(context, "Twist(3 m, 4 m, 90 deg).dx()", 3.0, "m") ||
-      !EvaluatesTo(context, "Twist(3 m, 4 m, 90 deg).dy()", 4.0, "m") ||
-      !EvaluatesTo(context, "Twist(3 m, 4 m, 90 deg).dtheta()", 90.0, "deg") ||
       !EvaluatesTo(context, "pose.X() + pose.Y()", 7.0, "m") ||
       !context.EvaluateBoolean("pose.X() == 3 m")) {
     std::println(stderr, "typed geometry conversion returned the wrong value");
@@ -2984,7 +2617,7 @@ int TestGeometryConstructors() {
   for (const char* expression :
        {"Translation(1 s, 2 m).X()", "Translation(nonfiniteLength, 2 m).X()",
         "Rotation(1 s).Radians()", "Transform(1 m, 2 m, 3 s).X()",
-        "Twist(1 m, 2 m, 3 s).dtheta()"}) {
+        "Transform().Log()", "Twist(1 m, 2 m, 0 deg).dx()"}) {
     bool rejected = false;
     try {
       context.Evaluate(expression);
@@ -3036,7 +2669,6 @@ int TestNonFinitePlanarGeometryIsRejected() {
   using wpi::math::Rotation2d;
   using wpi::math::Transform2d;
   using wpi::math::Translation2d;
-  using wpi::math::Twist2d;
   using wpi::units::meter_t;
   using wpi::units::radian_t;
   for (double bad : {std::numeric_limits<double>::quiet_NaN(),
@@ -3061,13 +2693,7 @@ int TestNonFinitePlanarGeometryIsRejected() {
             std::vector{Transform2d{invalid, zero, Rotation2d{}},
                         Transform2d{zero, invalid, Rotation2d{}},
                         Transform2d{zero, zero, invalidRotation}},
-            &EvaluationContext::EvaluateTransform) ||
-        !RejectsNonFiniteComponents(
-            Twist2d{},
-            std::vector{Twist2d{invalid, zero, radian_t{0.0}},
-                        Twist2d{zero, invalid, radian_t{0.0}},
-                        Twist2d{zero, zero, radian_t{bad}}},
-            &EvaluationContext::EvaluateTwist)) {
+            &EvaluationContext::EvaluateTransform)) {
       return 1;
     }
   }
@@ -3278,20 +2904,13 @@ int TestGeometryOperations() {
           context,
           "(Transform(2 m, 0 m, 0 deg) + Transform(1 m, 0 m, 0 deg)).X()", 3.0,
           "m") ||
-      !EvaluatesTo(context, "(Twist(2 m, 0 m, 0 deg) * factor).dx()", 4.0,
-                   "m") ||
       !context.EvaluateBoolean(
           "Translation(1 m, 2 m) == Translation(1 m, 2 m)") ||
       !context.EvaluateBoolean("Rotation(0 deg) != Rotation(90 deg)") ||
       !context.EvaluateBoolean("Pose() == Pose()") ||
       !context.EvaluateBoolean("Transform() == Transform()") ||
-      !context.EvaluateBoolean(
-          "Twist(0 m, 0 m, 0 deg) == Twist(0 m, 0 m, 0 deg)") ||
       !context.EvaluateBoolean("Pose() != Pose(1 m, 0 m, 0 deg)") ||
       !context.EvaluateBoolean("Transform() != Transform(1 m, 0 m, 0 deg)") ||
-      !context.EvaluateBoolean(
-          "Twist(0 m, 0 m, 0 deg) != Twist(1 m, 0 m, 0 deg)") ||
-      !context.EvaluateBoolean("Twist() == Twist(0 m, 0 m, 0 deg)") ||
       !EvaluatesTo(context, "Pose(1 m, 2 m, rotation).Rotation().Degrees()",
                    90.0, "deg") ||
       !EvaluatesTo(context,
@@ -3476,8 +3095,8 @@ int TestShapes() {
 
 int TestImplicitMultiplication() {
   EvaluationContext context;
-  context.SetSetupVariables(std::vector<wpilib::expression::SetupVariable>{
-      {"scale-id", "scale", "2"}, {"width-id", "width", "3"}});
+  context.SetVariables({Variable("scale-id", "", "scale", "2"),
+                        Variable("width-id", "", "width", "3")});
   return !(EvaluatesTo(context, "scale width", 6.0, "") &&
            EvaluatesTo(context, "2width", 6.0, "") &&
            EvaluatesTo(context, "(scale + 1) width", 9.0, "") &&
@@ -3488,8 +3107,8 @@ int TestImplicitMultiplication() {
 
 int TestImplicitMultiplicationPrecedence() {
   EvaluationContext context;
-  context.SetSetupVariables(std::vector<wpilib::expression::SetupVariable>{
-      {"scale-id", "scale", "2"}, {"width-id", "width", "3"}});
+  context.SetVariables({Variable("scale-id", "", "scale", "2"),
+                        Variable("width-id", "", "width", "3")});
   return !(EvaluatesTo(context, "scale/3 m", 2.0 / 3.0, "1/m") &&
            EvaluatesTo(context, "2/3 m", 2.0 / 3.0, "m") &&
            EvaluatesTo(context, "-2/3 m", -2.0 / 3.0, "m") &&
@@ -3500,8 +3119,7 @@ int TestImplicitMultiplicationPrecedence() {
 
 int TestImplicitMultiplicationUnits() {
   EvaluationContext context;
-  context.SetSetupVariables(std::vector<wpilib::expression::SetupVariable>{
-      {"scale-id", "scale", "2"}});
+  context.SetVariables({Variable("scale-id", "", "scale", "2")});
   return !(
       EvaluatesTo(context, "Pose(scale m, 4.719 m, 0 rad).X()", 2.0, "m") &&
       EvaluatesTo(context, "scale m/s^2", 2.0, "m/s^2") &&
@@ -3509,20 +3127,16 @@ int TestImplicitMultiplicationUnits() {
 }
 
 int TestImplicitMultiplicationRename() {
-  using wpilib::expression::RenameSetupVariable;
-  using wpilib::expression::SetupVariable;
-  const std::vector<SetupVariable> variables{
-      {"area-id", "area", "2width m * width m"},
-      {"width-id", "width", "3"},
-  };
-  auto renamed = RenameSetupVariable(variables, "width-id", "e3");
-  if (renamed[0].initializer != "2 e3 m * e3 m") {
+  const auto renamed = wpilib::expression::RenameVariableReferences(
+      "2width m * width m", "width", "e3");
+  if (renamed != "2 e3 m * e3 m") {
     std::println(stderr, "renaming a multiplied variable produced '{}'",
-                 renamed[0].initializer);
+                 renamed);
     return 1;
   }
   EvaluationContext context;
-  context.SetSetupVariables(renamed);
+  context.SetVariables({Variable("area-id", "", "area", renamed),
+                        Variable("width-id", "", "e3", "3")});
   return !EvaluatesTo(context, "area", 18.0, "m^2");
 }
 
@@ -3543,15 +3157,6 @@ constexpr TestCase tests[]{
      TestVariableDefinitionsEvaluateInDependencyOrder},
     {"method_argument_dependencies", TestMethodArgumentDependencies},
     {"method_argument_rename", TestMethodArgumentRename},
-    {"literal_waypoint_pose_edits", TestLiteralWaypointPoseEdits},
-    {"variable_waypoint_pose_edit_rejected",
-     TestVariableWaypointPoseEditIsRejected},
-    {"waypoint_pose_edit_preserves_variable",
-     TestWaypointPoseEditPreservesVariableComponent},
-    {"waypoint_pose_edit_preserves_other_components",
-     TestWaypointPoseEditPreservesOtherComponents},
-    {"invalid_waypoint_pose_edit_rejected",
-     TestInvalidWaypointPoseEditIsRejected},
     {"rectangle_geometry_edit_preserves_variable",
      TestRectangleGeometryEditPreservesVariable},
     {"geometry_offset_variable_plus_literal", TestVariablePlusLiteralOffset},
@@ -3623,7 +3228,6 @@ constexpr TestCase tests[]{
      TestPlanarTranslationShorthandGeometryEdits},
     {"planar_translation_angle_geometry_edit",
      TestPlanarTranslationAngleGeometryEdit},
-    {"twist_geometry_edit", TestTwistGeometryEdit},
     {"invalid_geometry_edits_rejected", TestInvalidGeometryEditsAreRejected},
     {"draft_analysis_value_dependencies",
      TestDraftAnalysisReportsValueAndDependencies},
@@ -3650,8 +3254,8 @@ constexpr TestCase tests[]{
     {"draft_analysis_dimension_error", TestDraftAnalysisReportsDimensionError},
     {"draft_analysis_incomplete_call", TestIncompleteCallDraftAnalysis},
     {"draft_analysis_incomplete_array", TestIncompleteArrayDraftAnalysis},
-    {"setup_variable_expression_kinds",
-     TestSetupVariablesEvaluateExpressionKinds},
+    {"variable_definition_expression_kinds",
+     TestVariableDefinitionsEvaluateExpressionKinds},
     {"namespaced_geometry_definitions", TestNamespacedGeometryDefinitions},
     {"variable_definition_replacement_is_atomic",
      TestVariableDefinitionReplacementIsAtomic},
@@ -3669,7 +3273,6 @@ constexpr TestCase tests[]{
      TestGeometryMethodNamesCannotBeVariables},
     {"variable_set_replacement_removes_old_variables",
      TestVariableSetReplacementRemovesPreviousVariables},
-    {"unordered_setup", TestUnorderedSetup},
     {"variable_reference_rename_preserves_source",
      TestVariableReferenceRenamePreservesSource},
     {"variable_rename_rejects_incomplete",
@@ -3680,27 +3283,6 @@ constexpr TestCase tests[]{
      TestVariableRenameRejectsInvalidSyntax},
     {"variable_reference_rename_rejects_invalid_names",
      TestVariableReferenceRenameRejectsInvalidNames},
-    {"setup_variable_dependency_graph_tracks_updates",
-     TestSetupVariableDependencyGraphTracksUpdates},
-    {"setup_variable_rename_preserves_dependents",
-     TestSetupVariableRenamePreservesDependentExpressions},
-    {"setup_variable_rename_rejects_collisions",
-     TestSetupVariableRenameRejectsNameCollisions},
-    {"setup_variables_reject_cycles", TestSetupVariablesRejectCycles},
-    {"setup_variables_reject_unknown_references",
-     TestSetupVariablesRejectUnknownReferencesAndStatements},
-    {"setup_variables_reject_reserved_names",
-     TestSetupVariablesRejectReservedNames},
-    {"setup_variables_reject_unsupported_values",
-     TestSetupVariablesRejectUnsupportedValues},
-    {"setup_variables_reject_duplicate_ids",
-     TestSetupVariablesRejectDuplicateIds},
-    {"setup_variables_reject_duplicate_names",
-     TestSetupVariablesRejectDuplicateNames},
-    {"setup_variable_dimension_error_identifies_expression",
-     TestSetupVariableDimensionErrorIdentifiesExpression},
-    {"empty_setup_clears_context_copy",
-     TestEmptySetupClearsContextWithoutAffectingCopy},
     {"variable_references_and_rename", TestVariableReferencesAndRename},
     {"variable_dependency_graph_refreshes",
      TestVariableDependencyGraphRefreshesOnDefinitionUpdate},

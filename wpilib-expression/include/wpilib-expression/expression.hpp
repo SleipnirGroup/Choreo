@@ -20,7 +20,6 @@
 #include <wpi/math/geometry/Rotation2d.hpp>
 #include <wpi/math/geometry/Transform2d.hpp>
 #include <wpi/math/geometry/Translation2d.hpp>
-#include <wpi/math/geometry/Twist2d.hpp>
 #include <wpi/math/shape/Ellipse2d.hpp>
 #include <wpi/math/shape/Rectangle2d.hpp>
 
@@ -28,32 +27,12 @@
 
 namespace wpilib::expression {
 
-struct SetupVariable {
-  std::string id;
-  std::string name;
-  std::string initializer;
-};
-
 std::string RenameVariableReferences(std::string_view source,
                                      std::string_view oldName,
                                      std::string_view newName);
 std::string RenameQualifiedVariableReferences(std::string_view source,
                                               std::string_view qualifiedName,
                                               std::string_view newName);
-std::vector<SetupVariable> RenameSetupVariable(
-    std::span<const SetupVariable> variables, std::string_view id,
-    std::string_view newName);
-
-class SetupVariableError : public std::invalid_argument {
- public:
-  SetupVariableError(std::string id, std::string message)
-      : std::invalid_argument("setup variable '" + id + "': " + message),
-        id_(std::move(id)) {}
-  const std::string& Id() const noexcept { return id_; }
-
- private:
-  std::string id_;
-};
 
 class VariableEvaluationError : public std::invalid_argument {
  public:
@@ -72,15 +51,15 @@ enum class VariableType {
   Polygon,
   Rotation,
   Transform,
-  Twist,
   Rectangle,
   Ellipse
 };
 
-using VariableValue = std::variant<
-    units::precise_measurement, wpi::math::Pose2d, wpi::math::Translation2d,
-    wpi::math::Polygon2d, wpi::math::Rotation2d, wpi::math::Transform2d,
-    wpi::math::Twist2d, wpi::math::Rectangle2d, wpi::math::Ellipse2d>;
+using VariableValue =
+    std::variant<units::precise_measurement, wpi::math::Pose2d,
+                 wpi::math::Translation2d, wpi::math::Polygon2d,
+                 wpi::math::Rotation2d, wpi::math::Transform2d,
+                 wpi::math::Rectangle2d, wpi::math::Ellipse2d>;
 
 struct VariableDefinition {
   std::string id;
@@ -130,24 +109,6 @@ struct ExpressionMetadata {
   std::vector<FunctionSignature> functions;
 };
 
-struct WaypointPoseEdit {
-  std::optional<double> x;
-  std::optional<double> y;
-  std::optional<double> heading;
-};
-
-struct WaypointPoseEditability {
-  bool x;
-  bool y;
-  bool heading;
-};
-
-struct WaypointPoseEditError {
-  enum class Code { InvalidExpression, NotLiteral, NonFinite };
-  Code code;
-  std::string message;
-};
-
 struct GeometryComponent {
   std::string id;
   double value;
@@ -182,7 +143,6 @@ class EvaluationContext {
   EvaluationContext& operator=(const EvaluationContext&) = default;
   EvaluationContext(EvaluationContext&& other) noexcept;
   EvaluationContext& operator=(EvaluationContext&& other) noexcept;
-  void SetSetupVariables(std::span<const SetupVariable> variables);
   void SetVariables(std::vector<VariableDefinition> variables);
   std::vector<VariableInfo> GetVariables() const;
   std::vector<std::string> FindReferences(std::string_view variableId) const;
@@ -195,7 +155,6 @@ class EvaluationContext {
   void SetVariable(std::string name, wpi::math::Polygon2d value);
   void SetVariable(std::string name, wpi::math::Rotation2d value);
   void SetVariable(std::string name, wpi::math::Transform2d value);
-  void SetVariable(std::string name, wpi::math::Twist2d value);
   void SetVariable(std::string name, wpi::math::Rectangle2d value);
   void SetVariable(std::string name, wpi::math::Ellipse2d value);
   units::precise_measurement Evaluate(
@@ -208,23 +167,8 @@ class EvaluationContext {
   wpi::math::Polygon2d EvaluatePolygon(std::string_view source) const;
   wpi::math::Rotation2d EvaluateRotation(std::string_view source) const;
   wpi::math::Transform2d EvaluateTransform(std::string_view source) const;
-  wpi::math::Twist2d EvaluateTwist(std::string_view source) const;
   wpi::math::Rectangle2d EvaluateRectangle(std::string_view source) const;
   wpi::math::Ellipse2d EvaluateEllipse(std::string_view source) const;
-
-  /// Evaluates a three-argument Pose source and reports which components are
-  /// literal unit expressions. Variable-dependent components are not editable.
-  /// Returns a structured error for unsupported, invalid, or non-finite poses.
-  std::expected<WaypointPoseEditability, WaypointPoseEditError>
-  AnalyzeWaypointPose(std::string_view source) const;
-
-  /// Replaces the selected literal components of a three-argument Pose source.
-  /// Edit values are meters for x/y and radians for heading; omitted values are
-  /// unchanged. Untouched source, including variable references, is preserved.
-  /// Returns rewritten source or a structured error for invalid/non-finite
-  /// input or a requested component that is not editable.
-  std::expected<std::string, WaypointPoseEditError> EditWaypointPose(
-      std::string_view source, const WaypointPoseEdit& edit = {}) const;
 
   /// Evaluates geometry source and reports component IDs, SI values (meters and
   /// radians), editability, representation, and polygon insertion availability.
@@ -261,7 +205,6 @@ class EvaluationContext {
   struct Impl;
   struct EngineCache;
   Impl& MutableImpl();
-  void SetSetupVariablesImpl(std::span<const SetupVariable> ordered);
   std::shared_ptr<Impl> impl_;
   std::shared_ptr<EngineCache> engineCache_;
 };

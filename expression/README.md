@@ -71,4 +71,5 @@ override constants.
 The WPILib binding's `EvaluationContext` supplies evaluation diagnostics,
 dependency discovery, incomplete-draft analysis, and type, dimension, unit,
 and function metadata. These binding-specific operations are separate from
-the generic syntax tree API.
+the generic syntax tree API. For geometry component locking and offset editing,
+see [Geometry handles](../wpilib-expression/README.md#geometry-handles).

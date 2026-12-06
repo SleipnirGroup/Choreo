@@ -30,7 +30,6 @@ using Rectangle = wpi::math::Rectangle2d;
 using Rotation = wpi::math::Rotation2d;
 using Transform = wpi::math::Transform2d;
 using Translation = wpi::math::Translation2d;
-using Twist = wpi::math::Twist2d;
 
 bool IsLiteralComponent(const chaiscript::AST_Node& node) {
   using Type = chaiscript::AST_Node_Type;
@@ -66,32 +65,12 @@ bool IsLiteralComponent(const chaiscript::AST_Node& node) {
   return true;
 }
 
-std::vector<std::reference_wrapper<chaiscript::AST_Node>> PoseArguments(
-    const choreo::expression::SyntaxTree& tree) {
-  using Type = chaiscript::AST_Node_Type;
-  const auto roots = tree.Root().get_children();
-  if (roots.size() != 1 || roots[0].get().identifier != Type::Fun_Call) {
-    return {};
-  }
-  const auto call = roots[0].get().get_children();
-  if (call.size() != 2 || call[0].get().identifier != Type::Id ||
-      call[0].get().text != "Pose" ||
-      call[1].get().identifier != Type::Arg_List) {
-    return {};
-  }
-  auto arguments = call[1].get().get_children();
-  if (arguments.size() != 3) {
-    return {};
-  }
-  return arguments;
-}
-
 std::string FormatComponent(double value, std::string_view unit) {
   std::array<char, 64> buffer;
   const auto result =
       std::to_chars(buffer.data(), buffer.data() + buffer.size(), value);
   if (result.ec != std::errc{}) {
-    throw std::runtime_error("could not format waypoint component");
+    throw std::runtime_error("could not format geometry component");
   }
   return std::string(buffer.data(), result.ptr) +
          (unit.empty() ? "" : " " + std::string(unit));
@@ -317,15 +296,6 @@ GeometryNodes FindGeometryNodes(
     case VariableType::Transform:
       pose(root, "Transform", "");
       break;
-    case VariableType::Twist: {
-      const auto args = GeometryCall(root, "Twist");
-      if (args.size() == 3) {
-        add("x", args[0].get());
-        add("y", args[1].get());
-        add("heading", args[2].get());
-      }
-      break;
-    }
     case VariableType::Rectangle:
     case VariableType::Ellipse: {
       const auto args = GeometryCall(
@@ -418,91 +388,6 @@ std::expected<void, std::string> CheckPolygonRewrite(
 
 }  // namespace
 
-std::expected<WaypointPoseEditability, WaypointPoseEditError>
-EvaluationContext::AnalyzeWaypointPose(std::string_view source) const {
-  using Code = WaypointPoseEditError::Code;
-  try {
-    auto tree = choreo::expression::SyntaxTree::Parse(
-        std::string(source), choreo::expression::QuantityParseOptions());
-    const auto arguments = PoseArguments(tree);
-    if (arguments.empty()) {
-      return std::unexpected(WaypointPoseEditError{
-          Code::NotLiteral,
-          "waypoint pose must be a three-component Pose constructor"});
-    }
-    const auto pose = EvaluatePose(source);
-    if (!std::isfinite(pose.X().value()) || !std::isfinite(pose.Y().value()) ||
-        !std::isfinite(pose.Rotation().Radians().value())) {
-      return std::unexpected(WaypointPoseEditError{
-          Code::NonFinite, "waypoint pose must be finite"});
-    }
-    return WaypointPoseEditability{IsLiteralComponent(arguments[0].get()),
-                                   IsLiteralComponent(arguments[1].get()),
-                                   IsLiteralComponent(arguments[2].get())};
-  } catch (const chaiscript::exception::eval_error& error) {
-    return std::unexpected(
-        WaypointPoseEditError{Code::InvalidExpression, error.reason});
-  } catch (const chaiscript::exception::bad_boxed_cast& error) {
-    return std::unexpected(
-        WaypointPoseEditError{Code::InvalidExpression, error.what()});
-  } catch (const std::invalid_argument& error) {
-    return std::unexpected(
-        WaypointPoseEditError{Code::InvalidExpression, error.what()});
-  }
-}
-
-std::expected<std::string, WaypointPoseEditError>
-EvaluationContext::EditWaypointPose(std::string_view source,
-                                    const WaypointPoseEdit& edit) const {
-  using Code = WaypointPoseEditError::Code;
-  const std::array values{edit.x, edit.y, edit.heading};
-  for (const auto& value : values) {
-    if (value && !std::isfinite(*value)) {
-      return std::unexpected(WaypointPoseEditError{
-          Code::NonFinite, "waypoint value must be finite"});
-    }
-  }
-  const auto editable = AnalyzeWaypointPose(source);
-  if (!editable) {
-    return std::unexpected(editable.error());
-  }
-  const std::array allowed{editable->x, editable->y, editable->heading};
-  if ((!allowed[0] && !allowed[1] && !allowed[2]) || (edit.x && !allowed[0]) ||
-      (edit.y && !allowed[1]) || (edit.heading && !allowed[2])) {
-    return std::unexpected(WaypointPoseEditError{
-        Code::NotLiteral,
-        "requested waypoint component is not a literal unit expression"});
-  }
-  try {
-    auto tree = choreo::expression::SyntaxTree::Parse(
-        std::string(source), choreo::expression::QuantityParseOptions());
-    constexpr std::array<std::string_view, 3> units{"m", "m", "rad"};
-    for (std::size_t index = 0; index < values.size(); ++index) {
-      if (values[index]) {
-        const auto arguments = PoseArguments(tree);
-        tree = tree.Replace(arguments[index].get(),
-                            FormatComponent(*values[index], units[index]));
-      }
-    }
-    const auto pose = EvaluatePose(tree.Print());
-    if (!std::isfinite(pose.X().value()) || !std::isfinite(pose.Y().value()) ||
-        !std::isfinite(pose.Rotation().Radians().value())) {
-      return std::unexpected(WaypointPoseEditError{
-          Code::NonFinite, "waypoint pose must be finite"});
-    }
-    return tree.Print();
-  } catch (const chaiscript::exception::eval_error& error) {
-    return std::unexpected(
-        WaypointPoseEditError{Code::InvalidExpression, error.reason});
-  } catch (const chaiscript::exception::bad_boxed_cast& error) {
-    return std::unexpected(
-        WaypointPoseEditError{Code::InvalidExpression, error.what()});
-  } catch (const std::invalid_argument& error) {
-    return std::unexpected(
-        WaypointPoseEditError{Code::InvalidExpression, error.what()});
-  }
-}
-
 std::expected<GeometryHandles, std::string>
 EvaluationContext::AnalyzeGeometryHandles(std::string_view source) const {
   const auto analyzed = Analyze(source);
@@ -551,13 +436,6 @@ EvaluationContext::AnalyzeGeometryHandles(std::string_view source) const {
         add("x", v.X().value());
         add("y", v.Y().value());
         add("heading", v.Rotation().Radians().value());
-        break;
-      }
-      case VariableType::Twist: {
-        const auto& v = std::get<Twist>(value);
-        add("x", v.dx.value());
-        add("y", v.dy.value());
-        add("heading", v.dtheta.value());
         break;
       }
       case VariableType::Rectangle: {

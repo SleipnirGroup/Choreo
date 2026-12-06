@@ -14,7 +14,6 @@
 #include <wpi/math/geometry/Rotation2d.hpp>
 #include <wpi/math/geometry/Transform2d.hpp>
 #include <wpi/math/geometry/Translation2d.hpp>
-#include <wpi/math/geometry/Twist2d.hpp>
 #include <wpi/math/shape/Ellipse2d.hpp>
 #include <wpi/math/shape/Rectangle2d.hpp>
 
@@ -26,7 +25,6 @@ using Pose = wpi::math::Pose2d;
 using Translation = wpi::math::Translation2d;
 using Rotation = wpi::math::Rotation2d;
 using Transform = wpi::math::Transform2d;
-using Twist = wpi::math::Twist2d;
 using Rectangle = wpi::math::Rectangle2d;
 using Ellipse = wpi::math::Ellipse2d;
 struct NamespaceValues;
@@ -34,7 +32,7 @@ using NamespacePtr = std::shared_ptr<const NamespaceValues>;
 using Polygon = wpi::math::Polygon2d;
 using VariableValue =
     std::variant<units::precise_measurement, Pose, Translation, Polygon,
-                 Rotation, Transform, Twist, Rectangle, Ellipse, NamespacePtr>;
+                 Rotation, Transform, Rectangle, Ellipse, NamespacePtr>;
 enum class VariableType {
   Quantity,
   Pose,
@@ -42,7 +40,6 @@ enum class VariableType {
   Polygon,
   Rotation,
   Transform,
-  Twist,
   Rectangle,
   Ellipse,
   Namespace

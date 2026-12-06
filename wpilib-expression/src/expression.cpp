@@ -41,7 +41,6 @@ using detail::Rectangle;
 using detail::Rotation;
 using detail::Transform;
 using detail::Translation;
-using detail::Twist;
 
 using ExpressionParser =
     chaiscript::parser::ChaiScript_Parser<chaiscript::eval::Noop_Tracer,
@@ -142,21 +141,6 @@ chaiscript::Boxed_Value EvaluateAst(chaiscript::ChaiScript& engine,
     throw SyntaxError(
         chaiscript::boxed_cast<const chaiscript::exception::eval_error&>(
             error));
-  }
-}
-
-void CollectVariableReferences(
-    const chaiscript::AST_Node& node,
-    const std::map<std::string, std::size_t>& declarationIndices,
-    std::set<std::size_t>& dependencies) {
-  if (node.identifier == chaiscript::AST_Node_Type::Id) {
-    if (auto found = declarationIndices.find(node.text);
-        found != declarationIndices.end()) {
-      dependencies.insert(found->second);
-    }
-  }
-  for (const auto& child : node.get_children()) {
-    CollectVariableReferences(child.get(), declarationIndices, dependencies);
   }
 }
 
@@ -449,9 +433,6 @@ detail::VariableValue UnboxVariableValue(chaiscript::ChaiScript& engine,
   if (type.bare_equal(chaiscript::user_type<Transform>())) {
     return chaiscript::boxed_cast<Transform>(value);
   }
-  if (type.bare_equal(chaiscript::user_type<Twist>())) {
-    return chaiscript::boxed_cast<Twist>(value);
-  }
   if (type.bare_equal(chaiscript::user_type<Rectangle>())) {
     return chaiscript::boxed_cast<Rectangle>(value);
   }
@@ -554,7 +535,6 @@ const std::set<std::string_view>& SafeFunctions() {
                                                         "Translation",
                                                         "Rotation",
                                                         "Transform",
-                                                        "Twist",
                                                         "Rectangle",
                                                         "Ellipse",
                                                         "Inscribed",
@@ -572,11 +552,6 @@ const std::set<std::string_view>& SafeFunctions() {
                                                         "Sin",
                                                         "Tan",
                                                         "Inverse",
-                                                        "Log",
-                                                        "dx",
-                                                        "dy",
-                                                        "dtheta",
-                                                        "Exp",
                                                         "Center",
                                                         "XWidth",
                                                         "YWidth",
@@ -669,8 +644,6 @@ std::vector<std::string> ExpressionParameterNames(
     if (matches({"double", "double"})) {
       return {"cos", "sin"};
     }
-  } else if (name == "Twist" && matches({"Length", "Length", "Angle"})) {
-    return {"dx", "dy", "dtheta"};
   } else if (name == "Rectangle") {
     if (matches({"Pose", "Length", "Length"})) {
       return {"center", "width", "height"};
@@ -995,8 +968,8 @@ EvaluationContext& EvaluationContext::operator=(
   return *this;
 }
 
-static void ValidateSetupRename(std::string_view oldName,
-                                std::string_view newName) {
+static void ValidateVariableRename(std::string_view oldName,
+                                   std::string_view newName) {
   static const std::set<std::string> reservedNames = [] {
     CachedEngine engine;
     std::set<std::string> names;
@@ -1011,7 +984,7 @@ static void ValidateSetupRename(std::string_view oldName,
                           units::precise_measurement{});
     if (!chaiscript::Name_Validator::valid_object_name(name) ||
         reservedNames.contains(std::string(name))) {
-      throw std::invalid_argument("invalid setup variable name: " +
+      throw std::invalid_argument("invalid variable name: " +
                                   std::string(name));
     }
   }
@@ -1020,181 +993,8 @@ static void ValidateSetupRename(std::string_view oldName,
 std::string RenameVariableReferences(std::string_view source,
                                      std::string_view oldName,
                                      std::string_view newName) {
-  ValidateSetupRename(oldName, newName);
+  ValidateVariableRename(oldName, newName);
   return RenameReferencesWithAst(source, oldName, newName);
-}
-
-std::vector<SetupVariable> RenameSetupVariable(
-    std::span<const SetupVariable> variables, std::string_view id,
-    std::string_view newName) {
-  std::set<std::string> ids;
-  std::set<std::string> names;
-  const SetupVariable* target = nullptr;
-  for (const auto& variable : variables) {
-    if (variable.id.empty() || !ids.insert(variable.id).second) {
-      throw SetupVariableError(variable.id,
-                               "empty or duplicate setup variable ID");
-    }
-    if (!names.insert(variable.name).second) {
-      throw SetupVariableError(variable.id, "duplicate setup variable name");
-    }
-    if (variable.id == id) {
-      target = &variable;
-    }
-  }
-  if (!target) {
-    throw std::invalid_argument("unknown setup variable ID: " +
-                                std::string(id));
-  }
-  if (target->name != newName && names.contains(std::string(newName))) {
-    throw SetupVariableError(
-        target->id, "duplicate setup variable name: " + std::string(newName));
-  }
-  try {
-    ValidateSetupRename(target->name, newName);
-  } catch (const std::invalid_argument& error) {
-    throw SetupVariableError(target->id, error.what());
-  }
-  std::vector<SetupVariable> result(variables.begin(), variables.end());
-  for (auto& variable : result) {
-    variable.initializer =
-        RenameVariableReferences(variable.initializer, target->name, newName);
-    if (variable.id == id) {
-      variable.name = newName;
-    }
-  }
-  return result;
-}
-
-void EvaluationContext::SetSetupVariables(
-    std::span<const SetupVariable> variables) {
-  if (variables.empty()) {
-    impl_ = std::make_shared<Impl>();
-    return;
-  }
-  chaiscript::ChaiScript engine{{},
-                                {},
-                                {chaiscript::Options::No_Load_Modules,
-                                 chaiscript::Options::No_External_Scripts},
-                                {chaiscript::Library_Options::No_IO}};
-  detail::ConfigureEngine(engine, {});
-  const auto initialObjects = engine.get_scripting_objects();
-  detail::Variables names;
-  std::map<std::string, std::size_t> indices;
-  std::set<std::string> ids;
-  for (std::size_t index = 0; index < variables.size(); ++index) {
-    const auto& variable = variables[index];
-    try {
-      if (variable.id.empty() || !ids.insert(variable.id).second) {
-        throw std::invalid_argument("empty or duplicate setup variable ID");
-      }
-      if (indices.contains(variable.name) ||
-          initialObjects.contains(variable.name)) {
-        throw std::invalid_argument(
-            "invalid or duplicate setup variable name: " + variable.name);
-      }
-      detail::StoreVariable(names, variable.name, units::precise_measurement{});
-      indices.emplace(variable.name, index);
-    } catch (const chaiscript::exception::eval_error& error) {
-      throw SetupVariableError(variable.id, SyntaxError(error).what());
-    } catch (const std::exception& error) {
-      throw SetupVariableError(variable.id, error.what());
-    }
-  }
-
-  std::set<std::string> declaredNames;
-  for (const auto& [name, _] : names) {
-    declaredNames.insert(name);
-  }
-  std::vector<std::vector<std::size_t>> dependencies(variables.size());
-  auto parser = MakeExpressionParser();
-  for (std::size_t index = 0; index < variables.size(); ++index) {
-    const auto& variable = variables[index];
-    try {
-      auto parsed = parser.parse(variable.initializer, "expression");
-      ValidateExpression(*parsed, names, {}, declaredNames);
-      std::set<std::size_t> referencedVariables;
-      CollectVariableReferences(*parsed, indices, referencedVariables);
-      dependencies[index].assign(referencedVariables.begin(),
-                                 referencedVariables.end());
-    } catch (const chaiscript::exception::eval_error& error) {
-      throw SetupVariableError(variable.id, SyntaxError(error).what());
-    } catch (const std::exception& error) {
-      throw SetupVariableError(variable.id, error.what());
-    }
-  }
-
-  std::vector<int> state(variables.size());
-  std::vector<std::size_t> order;
-  std::function<void(std::size_t)> visit = [&](std::size_t index) {
-    if (state[index] == 1) {
-      throw SetupVariableError(variables[index].id, "dependency cycle");
-    }
-    if (state[index] == 2) {
-      return;
-    }
-    state[index] = 1;
-    for (auto dependency : dependencies[index]) {
-      visit(dependency);
-    }
-    state[index] = 2;
-    order.push_back(index);
-  };
-  for (std::size_t index = 0; index < variables.size(); ++index) {
-    visit(index);
-  }
-
-  std::vector<SetupVariable> ordered;
-  ordered.reserve(order.size());
-  for (auto index : order) {
-    ordered.push_back(variables[index]);
-  }
-  ExpressionDependencyGraph dependencyGraph;
-  for (const auto& variable : variables) {
-    dependencyGraph.AddNode(variable.id);
-  }
-  for (std::size_t index = 0; index < variables.size(); ++index) {
-    ExpressionDependencyGraph::Names dependencyIds;
-    for (auto dependency : dependencies[index]) {
-      dependencyIds.insert(variables[dependency].id);
-    }
-    dependencyGraph.SetDependencies(variables[index].id,
-                                    std::move(dependencyIds));
-  }
-  SetSetupVariablesImpl(ordered);
-  impl_->dependencyGraph = std::move(dependencyGraph);
-}
-
-void EvaluationContext::SetSetupVariablesImpl(
-    std::span<const SetupVariable> ordered) {
-  chaiscript::ChaiScript engine{{},
-                                {},
-                                {chaiscript::Options::No_Load_Modules,
-                                 chaiscript::Options::No_External_Scripts},
-                                {chaiscript::Library_Options::No_IO}};
-  detail::ConfigureEngine(engine, {});
-  auto parser = MakeExpressionParser();
-  auto replacement = std::make_shared<Impl>();
-  static const detail::Variables emptyVariables;
-  const auto& previousVariables = impl_ ? impl_->variables : emptyVariables;
-  for (const auto& variable : ordered) {
-    try {
-      auto parsed = parser.parse(variable.initializer, "expression");
-      auto boxed = EvaluateAst(engine, *parsed);
-      auto value = UnboxVariableValue(engine, boxed, variable.name);
-      const auto* existing =
-          FindVariableRecord(previousVariables, variable.name);
-      detail::StoreVariable(replacement->variables, variable.name,
-                            std::move(value), existing, variable.id,
-                            variable.initializer);
-      engine.set_global(boxed, variable.name);
-    } catch (const chaiscript::exception::eval_error& error) {
-      throw SetupVariableError(variable.id, SyntaxError(error).what());
-    } catch (const std::exception& error) {
-      throw SetupVariableError(variable.id, error.what());
-    }
-  }
-  impl_ = std::move(replacement);
 }
 
 void EvaluationContext::SetVariables(
@@ -1633,14 +1433,6 @@ void EvaluationContext::SetVariable(std::string name, Transform value) {
       existing == variables.end() ? nullptr : &existing->second);
 }
 
-void EvaluationContext::SetVariable(std::string name, Twist value) {
-  auto& variables = MutableImpl().variables;
-  auto existing = variables.find(name);
-  detail::StoreVariable(
-      variables, std::move(name), std::move(value),
-      existing == variables.end() ? nullptr : &existing->second);
-}
-
 void EvaluationContext::SetVariable(std::string name, Rectangle value) {
   auto& variables = MutableImpl().variables;
   auto existing = variables.find(name);
@@ -1705,12 +1497,6 @@ Rotation EvaluationContext::EvaluateRotation(std::string_view source) const {
 Transform EvaluationContext::EvaluateTransform(std::string_view source) const {
   static const detail::Variables emptyVariables;
   return EvaluateResult<Transform>(
-      *engineCache_, impl_ ? impl_->variables : emptyVariables, source);
-}
-
-Twist EvaluationContext::EvaluateTwist(std::string_view source) const {
-  static const detail::Variables emptyVariables;
-  return EvaluateResult<Twist>(
       *engineCache_, impl_ ? impl_->variables : emptyVariables, source);
 }
 

@@ -35,11 +35,6 @@ bool IsFinite(const Transform& value) {
   return IsFinite(value.Translation()) && IsFinite(value.Rotation());
 }
 
-bool IsFinite(const Twist& value) {
-  return std::isfinite(value.dx.value()) && std::isfinite(value.dy.value()) &&
-         std::isfinite(value.dtheta.value());
-}
-
 bool IsFinite(const Rectangle& value) {
   return IsFinite(value.Center()) && std::isfinite(value.XWidth().value()) &&
          std::isfinite(value.YWidth().value());
@@ -75,7 +70,6 @@ void ValidateVariableName(std::string_view name, bool allowReservedName) {
                                                    "Polygon",
                                                    "Rotation",
                                                    "Transform",
-                                                   "Twist",
                                                    "Rectangle",
                                                    "Ellipse",
                                                    "EllipseFocalPoints",
@@ -165,7 +159,6 @@ void ValidateVariableName(std::string_view name, bool allowReservedName) {
                                                    "Sin",
                                                    "Tan",
                                                    "Inverse",
-                                                   "Log",
                                                    "dx",
                                                    "dy",
                                                    "dtheta",
@@ -230,8 +223,6 @@ DeclaredType GetDeclaredType(const VariableValue& value) {
           return {VariableType::Rotation, units::precise::one};
         } else if constexpr (std::is_same_v<Value, Transform>) {
           return {VariableType::Transform, units::precise::one};
-        } else if constexpr (std::is_same_v<Value, Twist>) {
-          return {VariableType::Twist, units::precise::one};
         } else if constexpr (std::is_same_v<Value, Rectangle>) {
           return {VariableType::Rectangle, units::precise::one};
         } else if constexpr (std::is_same_v<Value, Ellipse>) {
