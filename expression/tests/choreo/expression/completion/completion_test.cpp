@@ -402,6 +402,27 @@ int main(int argc, char** argv) {
                   result.items.front().label == "Translation(x, y)",
               "Duplicate type signatures must appear once, preferring named "
               "parameter metadata");
+    } else if (test == "candidate-constructor-order") {
+      auto catalog = Catalog();
+      catalog.variables.emplace("Position", completion::Type{"Pose", {}});
+      catalog.types.emplace("PoseAlias", completion::Type{"Pose", {}});
+      const auto result = completion::CompleteExpression(
+          {"Pos", 3, true, completion::Type{"PoseAlias", {}}}, catalog);
+      Require(result.items.size() > 2 && result.items[0].label == "Position" &&
+                  result.items[1].label == "Pose(x, y, heading)" &&
+                  result.items[2].label == "Pose(x, y, rotation)",
+              "Compatible variables must precede constructor overloads, "
+              "which must retain their preferred order");
+    } else if (test == "existing-call-edit") {
+      const std::string source = "Pos(0 m, 0 m, 0 rad)";
+      const auto result =
+          completion::CompleteExpression({source, 3, true}, Catalog());
+      const auto& item = Item(result, "Pose");
+      Require(item.label == "Pose" && item.edit.start == 0 &&
+                  item.edit.end == 3 && item.edit.text == "Pose" &&
+                  item.edit.cursor == 4 && !item.edit.snippetText,
+              "Completion before an existing call must replace only the name "
+              "without inserting another call or snippet");
     } else if (test == "namespace-edit") {
       const auto result = Complete("field . ori");
       const auto& edit = Item(result, "field.origin").edit;

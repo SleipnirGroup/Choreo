@@ -104,7 +104,14 @@ struct Result {
   std::optional<std::string> receiver;
 };
 
-// Uses only the parser and the supplied catalog. Never executes expressions.
+/// Compute completion items, signature help, and static diagnostics without
+/// evaluating the expression.
+///
+/// @param request Expression, UTF-16 cursor position, and completion options.
+/// @param catalog Declarations and overloads available for completion.
+/// @return Completion results and any syntax or argument diagnostic.
+/// @throws std::invalid_argument If the cursor is outside the expression or
+///         splits a UTF-16 surrogate pair.
 Result CompleteExpression(const Request& request, const Catalog& catalog);
 
 }  // namespace choreo::expression::completion

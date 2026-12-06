@@ -78,6 +78,11 @@ add_library(
     choreo_expression_completion
     STATIC
     src/choreo/expression/completion/completion.cpp
+    src/choreo/expression/completion/candidates.cpp
+    src/choreo/expression/completion/context.cpp
+    src/choreo/expression/completion/format.cpp
+    src/choreo/expression/completion/types.cpp
+    src/choreo/expression/completion/utf.cpp
 )
 add_library(choreo::expression_completion ALIAS choreo_expression_completion)
 target_link_libraries(
@@ -219,6 +224,8 @@ if(CHOREO_EXPRESSION_BUILD_TESTS)
             constructor-colliding-labels
             constructor-missing-names
             constructor-duplicate-signatures
+            candidate-constructor-order
+            existing-call-edit
     )
         add_test(
             NAME choreo_expression.completion_${completion_case}
