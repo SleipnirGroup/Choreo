@@ -8,20 +8,20 @@
 #include <string>
 #include <vector>
 
-#include "wpilib-expression/expression.hpp"
+#include "wpilib/expression/expression.hpp"
 
 using wpilib::expression::EvaluationContext;
-using wpilib::expression::From;
-using wpilib::expression::In;
+using wpilib::expression::from;
+using wpilib::expression::in;
 using wpilib::expression::VariableDefinition;
 
 namespace {
 
-std::vector<VariableDefinition> MakeVariables(std::size_t expressionCount,
-                                              int offset) {
+std::vector<VariableDefinition> make_variables(std::size_t expression_count,
+                                               int offset) {
   std::vector<VariableDefinition> variables;
-  variables.reserve(expressionCount);
-  for (std::size_t i = 0; i < expressionCount; ++i) {
+  variables.reserve(expression_count);
+  for (std::size_t i = 0; i < expression_count; ++i) {
     auto name = "value" + std::to_string(i);
     variables.push_back(
         {name, "", name, std::to_string(offset + static_cast<int>(i)) + " m"});
@@ -29,43 +29,43 @@ std::vector<VariableDefinition> MakeVariables(std::size_t expressionCount,
   return variables;
 }
 
-void Benchmark(std::size_t expressionCount) {
+void Benchmark(std::size_t expression_count) {
   constexpr int rounds = 3;
   EvaluationContext context;
   std::vector<std::string> expressions;
-  expressions.reserve(expressionCount);
-  for (std::size_t i = 0; i < expressionCount; ++i) {
+  expressions.reserve(expression_count);
+  for (std::size_t i = 0; i < expression_count; ++i) {
     expressions.push_back("value" + std::to_string(i));
   }
-  const auto length = From(1.0, units::precise::m).units();
+  const auto length = from(1.0, units::precise::m).units();
 
-  auto setupTime = std::chrono::steady_clock::duration::zero();
-  auto evaluationTime = std::chrono::steady_clock::duration::zero();
+  auto setup_time = std::chrono::steady_clock::duration::zero();
+  auto evaluation_time = std::chrono::steady_clock::duration::zero();
   double checksum = 0.0;
   for (int round = 0; round < rounds; ++round) {
     auto start = std::chrono::steady_clock::now();
-    context.SetVariables(MakeVariables(
-        expressionCount, round * static_cast<int>(expressionCount)));
-    setupTime += std::chrono::steady_clock::now() - start;
+    context.set_variables(make_variables(
+        expression_count, round * static_cast<int>(expression_count)));
+    setup_time += std::chrono::steady_clock::now() - start;
 
     start = std::chrono::steady_clock::now();
     for (const auto& expression : expressions) {
-      auto result = In(context.Evaluate(expression, length), units::precise::m);
+      auto result = in(context.evaluate(expression, length), units::precise::m);
       if (!result) {
         throw std::runtime_error(
             "benchmark expression returned an incompatible dimension");
       }
       checksum += *result;
     }
-    evaluationTime += std::chrono::steady_clock::now() - start;
+    evaluation_time += std::chrono::steady_clock::now() - start;
   }
 
   const auto milliseconds = [](auto duration) {
     return std::chrono::duration<double, std::milli>(duration).count();
   };
-  std::cout << expressionCount << " expressions, " << rounds
-            << " setup replacements: setup " << milliseconds(setupTime)
-            << " ms, evaluation " << milliseconds(evaluationTime)
+  std::cout << expression_count << " expressions, " << rounds
+            << " setup replacements: setup " << milliseconds(setup_time)
+            << " ms, evaluation " << milliseconds(evaluation_time)
             << " ms, checksum " << checksum << '\n';
 }
 
@@ -73,9 +73,9 @@ void Benchmark(std::size_t expressionCount) {
 
 int main() {
   try {
-    constexpr std::array expressionCounts{100, 500, 1000};
-    for (const auto expressionCount : expressionCounts) {
-      Benchmark(expressionCount);
+    constexpr std::array expression_counts{100, 500, 1000};
+    for (const auto expression_count : expression_counts) {
+      Benchmark(expression_count);
     }
   } catch (const std::exception& error) {
     std::cerr << "Benchmark failed: " << error.what() << '\n';

@@ -17,7 +17,7 @@
 #include <wpi/math/shape/Ellipse2d.hpp>
 #include <wpi/math/shape/Rectangle2d.hpp>
 
-#include "wpilib-expression/expression.hpp"
+#include "wpilib/expression/expression.hpp"
 
 namespace wpilib::expression::detail {
 namespace {
@@ -32,71 +32,73 @@ using Polygon = wpi::math::Polygon2d;
 using wpi::units::meter_t;
 using wpi::units::radian_t;
 
-template <typename UnitValue>
-void RegisterMeasurementConversion(chaiscript::ChaiScript& engine,
-                                   const units::precise_unit& unit) {
-  engine.add(chaiscript::type_conversion<units::precise_measurement, UnitValue>(
-      [](const units::precise_measurement& value) {
-        if (!std::isfinite(SiValue(value))) {
-          throw chaiscript::exception::bad_boxed_cast(
-              chaiscript::user_type<units::precise_measurement>(),
-              typeid(UnitValue), "geometry quantity must be finite");
-        }
-        auto converted = TryAs<UnitValue>(value);
-        if (!converted) {
-          throw chaiscript::exception::bad_boxed_cast(
-              chaiscript::user_type<units::precise_measurement>(),
-              typeid(UnitValue), "quantity has an incompatible dimension");
-        }
-        return *converted;
-      }));
-  engine.add(chaiscript::type_conversion<UnitValue, units::precise_measurement>(
-      [unit](const UnitValue& value) {
-        if (!std::isfinite(value.value())) {
-          throw chaiscript::exception::bad_boxed_cast(
-              chaiscript::user_type<UnitValue>(),
-              typeid(units::precise_measurement),
-              "geometry result must be finite");
-        }
-        try {
-          return From(value.value(), unit);
-        } catch (const std::domain_error&) {
-          throw chaiscript::exception::bad_boxed_cast(
-              chaiscript::user_type<UnitValue>(),
-              typeid(units::precise_measurement),
-              "unit value cannot be converted to a quantity");
-        }
-      }));
+template <typename unit_value>
+void register_measurement_conversion(chaiscript::ChaiScript& engine,
+                                     const units::precise_unit& unit) {
+  engine.add(
+      chaiscript::type_conversion<units::precise_measurement, unit_value>(
+          [](const units::precise_measurement& value) {
+            if (!std::isfinite(si_value(value))) {
+              throw chaiscript::exception::bad_boxed_cast(
+                  chaiscript::user_type<units::precise_measurement>(),
+                  typeid(unit_value), "geometry quantity must be finite");
+            }
+            auto converted = try_as<unit_value>(value);
+            if (!converted) {
+              throw chaiscript::exception::bad_boxed_cast(
+                  chaiscript::user_type<units::precise_measurement>(),
+                  typeid(unit_value), "quantity has an incompatible dimension");
+            }
+            return *converted;
+          }));
+  engine.add(
+      chaiscript::type_conversion<unit_value, units::precise_measurement>(
+          [unit](const unit_value& value) {
+            if (!std::isfinite(value.value())) {
+              throw chaiscript::exception::bad_boxed_cast(
+                  chaiscript::user_type<unit_value>(),
+                  typeid(units::precise_measurement),
+                  "geometry result must be finite");
+            }
+            try {
+              return from(value.value(), unit);
+            } catch (const std::domain_error&) {
+              throw chaiscript::exception::bad_boxed_cast(
+                  chaiscript::user_type<unit_value>(),
+                  typeid(units::precise_measurement),
+                  "unit value cannot be converted to a quantity");
+            }
+          }));
 }
 
-double GeometryScalar(double value) {
+double geometry_scalar(double value) {
   if (!std::isfinite(value)) {
     throw std::domain_error("geometry scalar must be finite");
   }
   return value;
 }
 
-double GeometryScalar(const units::precise_measurement& value) {
+double geometry_scalar(const units::precise_measurement& value) {
   if (value.units().base_units() != units::precise::one.base_units()) {
     throw std::invalid_argument("geometry scalar must be dimensionless");
   }
-  return GeometryScalar(wpilib::expression::detail::SiValue(value));
+  return geometry_scalar(wpilib::expression::detail::si_value(value));
 }
 
-double GeometryDivisor(double value) {
-  if (GeometryScalar(value) == 0.0) {
+double geometry_divisor(double value) {
+  if (geometry_scalar(value) == 0.0) {
     throw std::domain_error("division by zero");
   }
   return value;
 }
 
-double GeometryDivisor(const units::precise_measurement& value) {
-  return GeometryDivisor(GeometryScalar(value));
+double geometry_divisor(const units::precise_measurement& value) {
+  return geometry_divisor(geometry_scalar(value));
 }
 
 template <typename Geometry>
-Geometry NearestGeometry(const Geometry& origin,
-                         const std::vector<chaiscript::Boxed_Value>& values) {
+Geometry nearest_geometry(const Geometry& origin,
+                          const std::vector<chaiscript::Boxed_Value>& values) {
   if (values.empty()) {
     throw std::invalid_argument("nearest requires a non-empty collection");
   }
@@ -108,14 +110,14 @@ Geometry NearestGeometry(const Geometry& origin,
   return origin.Nearest(std::span<const Geometry>{candidates});
 }
 
-Translation NearestPolygon(const Translation& origin, const Polygon& polygon) {
-  return polygon.Nearest(origin);
+Translation nearest_polygon(const Translation& origin, const Polygon& polygon) {
+  return polygon.nearest(origin);
 }
 
-Polygon RegularPolygon(const Pose& center, meter_t radius,
-                       const units::precise_measurement& count,
-                       bool inscribedCircle) {
-  const auto vertices = GeometryScalar(count);
+Polygon regular_polygon(const Pose& center, meter_t radius,
+                        const units::precise_measurement& count,
+                        bool inscribed_circle) {
+  const auto vertices = geometry_scalar(count);
   if (vertices < 3 || vertices > 4096 || std::floor(vertices) != vertices) {
     throw std::invalid_argument(
         "regular polygon vertex count must be an integer from 3 to 4096");
@@ -124,9 +126,9 @@ Polygon RegularPolygon(const Pose& center, meter_t radius,
     throw std::invalid_argument(
         "regular polygon radius must be positive and finite");
   }
-  const auto halfAngle = std::numbers::pi / vertices;
+  const auto half_angle = std::numbers::pi / vertices;
   const auto circumradius =
-      inscribedCircle ? radius.value() / std::cos(halfAngle) : radius.value();
+      inscribed_circle ? radius.value() / std::cos(half_angle) : radius.value();
   if (!std::isfinite(center.X().value()) ||
       !std::isfinite(center.Y().value()) ||
       !std::isfinite(center.Rotation().Radians().value()) ||
@@ -137,7 +139,7 @@ Polygon RegularPolygon(const Pose& center, meter_t radius,
   points.reserve(static_cast<std::size_t>(vertices));
   for (int i = 0; i < static_cast<int>(vertices); ++i) {
     const auto angle = center.Rotation().Radians().value() +
-                       (inscribedCircle ? halfAngle : 0) +
+                       (inscribed_circle ? half_angle : 0) +
                        2 * std::numbers::pi * i / vertices;
     const auto x = center.X() + meter_t{circumradius * std::cos(angle)};
     const auto y = center.Y() + meter_t{circumradius * std::sin(angle)};
@@ -151,7 +153,7 @@ Polygon RegularPolygon(const Pose& center, meter_t radius,
 
 }  // namespace
 
-void ConfigureGeometryBindings(chaiscript::ChaiScript& engine) {
+void configure_geometry_bindings(chaiscript::ChaiScript& engine) {
 #define BIND_METHOD(type, method) \
   engine.add(chaiscript::fun(&type::method), #method)
 #define BIND_CONSTRUCTOR(type, ...) \
@@ -172,18 +174,18 @@ void ConfigureGeometryBindings(chaiscript::ChaiScript& engine) {
       !=, [](const type& left, const type& right) { return left != right; })
 #define BIND_SCALING(type)                                                  \
   BIND_LAMBDA(*, [](const type& object, double scalar) {                    \
-    return object * GeometryScalar(scalar);                                 \
+    return object * geometry_scalar(scalar);                                \
   });                                                                       \
   BIND_LAMBDA(*, [](const type& object,                                     \
                     const units::precise_measurement& scalar) {             \
-    return object * GeometryScalar(scalar);                                 \
+    return object * geometry_scalar(scalar);                                \
   });                                                                       \
   BIND_LAMBDA(/, [](const type& object, double scalar) {                    \
-    return object / GeometryDivisor(scalar);                                \
+    return object / geometry_divisor(scalar);                               \
   });                                                                       \
   BIND_LAMBDA(                                                              \
       /, [](const type& object, const units::precise_measurement& scalar) { \
-          return object / GeometryDivisor(scalar);                          \
+          return object / geometry_divisor(scalar);                         \
         })
 
   engine.add(chaiscript::user_type<Pose>(), "Pose");
@@ -197,42 +199,45 @@ void ConfigureGeometryBindings(chaiscript::ChaiScript& engine) {
   engine.add(chaiscript::user_type<Polygon>(), "Polygon");
   BIND_LAMBDA(Inscribed, [](const Pose& center, meter_t radius,
                             const units::precise_measurement& vertices) {
-    return RegularPolygon(center, radius, vertices, true);
+    return regular_polygon(center, radius, vertices, true);
   });
   BIND_LAMBDA(Circumscribed, [](const Pose& center, meter_t radius,
                                 const units::precise_measurement& vertices) {
-    return RegularPolygon(center, radius, vertices, false);
+    return regular_polygon(center, radius, vertices, false);
   });
   BIND_LAMBDA(Inscribed,
               [](meter_t x, meter_t y, radian_t heading, meter_t radius,
                  const units::precise_measurement& vertices) {
-                return RegularPolygon(Pose{x, y, Rotation{heading}}, radius,
-                                      vertices, true);
+                return regular_polygon(Pose{x, y, Rotation{heading}}, radius,
+                                       vertices, true);
               });
   BIND_LAMBDA(Circumscribed,
               [](meter_t x, meter_t y, radian_t heading, meter_t radius,
                  const units::precise_measurement& vertices) {
-                return RegularPolygon(Pose{x, y, Rotation{heading}}, radius,
-                                      vertices, false);
+                return regular_polygon(Pose{x, y, Rotation{heading}}, radius,
+                                       vertices, false);
               });
-  BIND_METHOD(Polygon, Nearest);
+  BIND_LAMBDA(Nearest, [](const Polygon& polygon, const Translation& point) {
+    return polygon.nearest(point);
+  });
   BIND_LAMBDA(Size, [](const Polygon& polygon) {
-    return static_cast<int>(polygon.Size());
+    return static_cast<int>(polygon.size());
   });
   BIND_LAMBDA([], [](const Polygon& polygon, int index) {
     if (index < 0) {
       throw std::out_of_range("polygon vertex index is out of range");
     }
-    return polygon.At(static_cast<std::size_t>(index));
+    return polygon.at(static_cast<std::size_t>(index));
   });
 
-  RegisterMeasurementConversion<wpi::units::meter_t>(engine, units::precise::m);
-  RegisterMeasurementConversion<wpi::units::radian_t>(engine,
-                                                      units::precise::rad);
-  RegisterMeasurementConversion<wpi::units::degree_t>(
+  register_measurement_conversion<wpi::units::meter_t>(engine,
+                                                       units::precise::m);
+  register_measurement_conversion<wpi::units::radian_t>(engine,
+                                                        units::precise::rad);
+  register_measurement_conversion<wpi::units::degree_t>(
       engine,
       units::precise_unit(std::numbers::pi / 180.0, units::precise::rad));
-  RegisterMeasurementConversion<wpi::units::square_meter_t>(
+  register_measurement_conversion<wpi::units::square_meter_t>(
       engine, units::precise::m.pow(2));
 
   BIND_LAMBDA(Pose, [](radian_t angle) {
@@ -267,7 +272,7 @@ void ConfigureGeometryBindings(chaiscript::ChaiScript& engine) {
   BIND_METHOD(Pose, RotateAround);
   BIND_METHOD(Pose, RelativeTo);
   BIND_METHOD(Pose, TransformBy);
-  BIND_LAMBDA(Nearest, &NearestGeometry<Pose>);
+  BIND_LAMBDA(Nearest, &nearest_geometry<Pose>);
   BIND_LAMBDA(+, [](const Pose& pose, const Transform& transform) {
     return pose + transform;
   });
@@ -292,8 +297,8 @@ void ConfigureGeometryBindings(chaiscript::ChaiScript& engine) {
   BIND_METHOD(Translation, SquaredNorm);
   BIND_METHOD(Translation, Dot);
   BIND_METHOD(Translation, Cross);
-  BIND_LAMBDA(Nearest, &NearestGeometry<Translation>);
-  BIND_LAMBDA(Nearest, &NearestPolygon);
+  BIND_LAMBDA(Nearest, &nearest_geometry<Translation>);
+  BIND_LAMBDA(Nearest, &nearest_polygon);
   BIND_LAMBDA([], [](const std::vector<Translation>& values, int index) {
     if (index < 0 || static_cast<std::size_t>(index) >= values.size()) {
       throw std::out_of_range("translation array index is out of range");
@@ -404,13 +409,13 @@ void ConfigureGeometryBindings(chaiscript::ChaiScript& engine) {
   BIND_LAMBDA(Ellipse, [](meter_t x, meter_t y, meter_t radius) {
     return Ellipse{Translation{x, y}, radius.value()};
   });
-  BIND_LAMBDA(Ellipse,
-              [](meter_t x, meter_t y, meter_t xSemiAxis, meter_t ySemiAxis) {
-                return Ellipse{Pose{x, y, Rotation{}}, xSemiAxis, ySemiAxis};
-              });
+  BIND_LAMBDA(Ellipse, [](meter_t x, meter_t y, meter_t x_semi_axis,
+                          meter_t y_semi_axis) {
+    return Ellipse{Pose{x, y, Rotation{}}, x_semi_axis, y_semi_axis};
+  });
   BIND_LAMBDA(Ellipse, [](meter_t x, meter_t y, radian_t heading,
-                          meter_t xSemiAxis, meter_t ySemiAxis) {
-    return Ellipse{Pose{x, y, Rotation{heading}}, xSemiAxis, ySemiAxis};
+                          meter_t x_semi_axis, meter_t y_semi_axis) {
+    return Ellipse{Pose{x, y, Rotation{heading}}, x_semi_axis, y_semi_axis};
   });
   BIND_COPY_METHOD(Ellipse, Center);
   BIND_COPY_METHOD(Ellipse, Rotation);

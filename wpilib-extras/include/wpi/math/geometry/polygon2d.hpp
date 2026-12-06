@@ -20,37 +20,37 @@ class Polygon2d final {
  public:
   Polygon2d() = default;
   explicit Polygon2d(std::vector<Translation2d> vertices)
-      : vertices_{std::move(vertices)} {}
+      : m_vertices{std::move(vertices)} {}
 
-  const std::vector<Translation2d>& Vertices() const noexcept {
-    return vertices_;
+  const std::vector<Translation2d>& vertices() const noexcept {
+    return m_vertices;
   }
-  std::size_t Size() const noexcept { return vertices_.size(); }
-  bool Empty() const noexcept { return vertices_.empty(); }
-  Translation2d At(std::size_t index) const { return vertices_.at(index); }
+  std::size_t size() const noexcept { return m_vertices.size(); }
+  bool empty() const noexcept { return m_vertices.empty(); }
+  Translation2d at(std::size_t index) const { return m_vertices.at(index); }
 
   /** Returns the nearest vertex to the given point. */
-  Translation2d Nearest(const Translation2d& point) const {
-    if (vertices_.empty()) {
+  Translation2d nearest(const Translation2d& point) const {
+    if (m_vertices.empty()) {
       throw std::invalid_argument("nearest requires a non-empty polygon");
     }
-    return point.Nearest(std::span<const Translation2d>{vertices_});
+    return point.Nearest(std::span<const Translation2d>{m_vertices});
   }
 
  private:
-  std::vector<Translation2d> vertices_;
+  std::vector<Translation2d> m_vertices;
 };
 
 inline void to_json(wpi::util::json& json, const Polygon2d& polygon) {
   json.set_object();
-  json["vertices"] = wpi::util::json{polygon.Vertices()};
+  json["vertices"] = wpi::util::json{polygon.vertices()};
 }
 
 inline void from_json(const wpi::util::json& json, Polygon2d& polygon) {
   std::vector<Translation2d> vertices;
-  const auto& serializedVertices = json.at("vertices").get_array();
-  vertices.reserve(serializedVertices.size());
-  for (const auto& vertex : serializedVertices) {
+  const auto& serialized_vertices = json.at("vertices").get_array();
+  vertices.reserve(serialized_vertices.size());
+  for (const auto& vertex : serialized_vertices) {
     vertices.push_back(vertex.get<Translation2d>());
   }
   polygon = Polygon2d{std::move(vertices)};

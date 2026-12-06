@@ -10,10 +10,10 @@
 
 namespace choreo::expression {
 
-const std::map<std::string, Dimension>& UnitRegistry();
-const std::map<std::string, std::string>& QuantityFunctionAliases();
-ParseOptions QuantityParseOptions();
-void ConfigureQuantityBindings(chaiscript::ChaiScript& engine);
-void ConfigureQuantityGlobals(chaiscript::ChaiScript& engine);
+const std::map<std::string, Dimension>& unit_registry();
+const std::map<std::string, std::string>& quantity_function_aliases();
+ParseOptions quantity_parse_options();
+void configure_quantity_bindings(chaiscript::ChaiScript& engine);
+void configure_quantity_globals(chaiscript::ChaiScript& engine);
 
 }  // namespace choreo::expression

@@ -8,7 +8,8 @@
 
 namespace wpilib::expression::detail {
 
-inline bool GetMemberPath(const chaiscript::AST_Node& node, std::string& path) {
+inline bool get_member_path(const chaiscript::AST_Node& node,
+                            std::string& path) {
   using Type = chaiscript::AST_Node_Type;
   if (node.identifier == Type::Id) {
     path = node.text;
@@ -17,7 +18,7 @@ inline bool GetMemberPath(const chaiscript::AST_Node& node, std::string& path) {
   const auto children = node.get_children();
   if (node.identifier != Type::Dot_Access || children.size() != 2 ||
       children[1].get().identifier != Type::Id ||
-      !GetMemberPath(children[0].get(), path)) {
+      !get_member_path(children[0].get(), path)) {
     return false;
   }
   path += "." + children[1].get().text;

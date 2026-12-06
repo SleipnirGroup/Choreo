@@ -8,7 +8,7 @@
 
 namespace choreo::expression {
 
-const std::map<std::string, units::precise_unit>& UnitRegistry() {
+const std::map<std::string, units::precise_unit>& unit_registry() {
   static const std::map<std::string, units::precise_unit> units = [] {
     const std::map<std::string, std::string> definitions{
         {"m", "m"},       {"meter", "m"},    {"mm", "mm"},   {"cm", "cm"},
@@ -33,32 +33,32 @@ const std::map<std::string, units::precise_unit>& UnitRegistry() {
   return units;
 }
 
-const std::map<std::string, Quantity>& ConstantRegistry() {
+const std::map<std::string, Quantity>& constant_registry() {
   static const std::map<std::string, Quantity> constants{
       {"pi", Quantity{std::numbers::pi, units::precise::one}}};
   return constants;
 }
 
-const std::map<std::string, std::string>& QuantityFunctionAliases() {
+const std::map<std::string, std::string>& quantity_function_aliases() {
   static const std::map<std::string, std::string> aliases{{"min", "minimum"},
                                                           {"max", "maximum"}};
   return aliases;
 }
 
-ParseOptions QuantityParseOptions() {
+ParseOptions quantity_parse_options() {
   ParseOptions options;
-  options.isUnit = [](std::string_view name) {
-    return UnitRegistry().contains(std::string{name});
+  options.is_unit = [](std::string_view name) {
+    return unit_registry().contains(std::string{name});
   };
-  options.functionAliases = QuantityFunctionAliases();
+  options.function_aliases = quantity_function_aliases();
   return options;
 }
 
-void ConfigureQuantityGlobals(chaiscript::ChaiScript& engine) {
-  for (const auto& [name, unit] : UnitRegistry()) {
+void configure_quantity_globals(chaiscript::ChaiScript& engine) {
+  for (const auto& [name, unit] : unit_registry()) {
     engine.set_global(chaiscript::var(Quantity{1.0, unit}), name);
   }
-  for (const auto& [name, value] : ConstantRegistry()) {
+  for (const auto& [name, value] : constant_registry()) {
     engine.set_global(chaiscript::const_var(value), name);
   }
 }

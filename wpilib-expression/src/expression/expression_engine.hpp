@@ -17,7 +17,7 @@
 #include <wpi/math/shape/Ellipse2d.hpp>
 #include <wpi/math/shape/Rectangle2d.hpp>
 
-#include "wpilib-expression/expression.hpp"
+#include "wpilib/expression/expression.hpp"
 
 namespace wpilib::expression::detail {
 
@@ -34,15 +34,15 @@ using VariableValue =
     std::variant<units::precise_measurement, Pose, Translation, Polygon,
                  Rotation, Transform, Rectangle, Ellipse, NamespacePtr>;
 enum class VariableType {
-  Quantity,
-  Pose,
-  Translation,
-  Polygon,
-  Rotation,
-  Transform,
-  Rectangle,
-  Ellipse,
-  Namespace
+  quantity,
+  pose,
+  translation,
+  polygon,
+  rotation,
+  transform,
+  rectangle,
+  ellipse,
+  name_space
 };
 
 struct DeclaredType {
@@ -50,12 +50,12 @@ struct DeclaredType {
   units::precise_unit dimension;
 };
 
-DeclaredType GetDeclaredType(const VariableValue& value);
-void ValidateGeometry(const VariableValue& value);
+DeclaredType get_declared_type(const VariableValue& value);
+void validate_geometry(const VariableValue& value);
 
 struct VariableRecord {
   VariableValue value;
-  std::shared_ptr<const DeclaredType> declaredType;
+  std::shared_ptr<const DeclaredType> declared_type;
   std::string id;
   std::string expression;
 };
@@ -66,13 +66,13 @@ struct NamespaceValues {
   Variables members;
 };
 
-void StoreVariable(Variables& variables, std::string name, VariableValue value,
-                   const VariableRecord* existing = nullptr,
-                   std::string id = {}, std::string expression = {},
-                   bool allowReservedName = false);
-void ConfigureEngine(chaiscript::ChaiScript& engine,
-                     const Variables& variables);
-void ConfigureGlobals(chaiscript::ChaiScript& engine,
+void store_variable(Variables& variables, std::string name, VariableValue value,
+                    const VariableRecord* existing = nullptr,
+                    std::string id = {}, std::string expression = {},
+                    bool allow_reserved_name = false);
+void configure_engine(chaiscript::ChaiScript& engine,
                       const Variables& variables);
+void configure_globals(chaiscript::ChaiScript& engine,
+                       const Variables& variables);
 
 }  // namespace wpilib::expression::detail

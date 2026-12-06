@@ -17,13 +17,13 @@
 #include <choreo/expression/quantity_bindings.hpp>
 #include <choreo/expression/syntax.hpp>
 
-#include "expression_ast.hpp"
-#include "wpilib-expression/expression.hpp"
+#include "../expression/expression_ast.hpp"
+#include "wpilib/expression/expression.hpp"
 
 namespace wpilib::expression {
 namespace {
 
-using detail::GetMemberPath;
+using detail::get_member_path;
 using Ellipse = wpi::math::Ellipse2d;
 using Pose = wpi::math::Pose2d;
 using Rectangle = wpi::math::Rectangle2d;
@@ -31,13 +31,13 @@ using Rotation = wpi::math::Rotation2d;
 using Transform = wpi::math::Transform2d;
 using Translation = wpi::math::Translation2d;
 
-bool IsLiteralComponent(const chaiscript::AST_Node& node) {
+bool is_literal_component(const chaiscript::AST_Node& node) {
   using Type = chaiscript::AST_Node_Type;
   switch (node.identifier) {
     case Type::Constant:
       return true;
     case Type::Id:
-      return choreo::expression::UnitRegistry().contains(node.text);
+      return choreo::expression::unit_registry().contains(node.text);
     case Type::Prefix:
       if (node.text != "+" && node.text != "-") {
         return false;
@@ -58,14 +58,14 @@ bool IsLiteralComponent(const chaiscript::AST_Node& node) {
       return false;
   }
   for (const auto& child : node.get_children()) {
-    if (!IsLiteralComponent(child.get())) {
+    if (!is_literal_component(child.get())) {
       return false;
     }
   }
   return true;
 }
 
-std::string FormatComponent(double value, std::string_view unit) {
+std::string format_component(double value, std::string_view unit) {
   std::array<char, 64> buffer;
   const auto result =
       std::to_chars(buffer.data(), buffer.data() + buffer.size(), value);
@@ -80,26 +80,26 @@ struct GeometryNode {
   const chaiscript::AST_Node* node;
   // Zero denotes a whole literal component; otherwise this is the offset's
   // sign.
-  int offsetSign;
-  const chaiscript::AST_Node* rightOffsetExpression;
+  int offset_sign;
+  const chaiscript::AST_Node* right_offset_expression;
 };
 
 using GeometryNodes = std::map<std::string, GeometryNode>;
 
-const chaiscript::AST_Node& UnwrapGeometryNode(
+const chaiscript::AST_Node& unwrap_geometry_node(
     const chaiscript::AST_Node& node) {
   const auto children = node.get_children();
   if (node.identifier == chaiscript::AST_Node_Type::Parenthesized &&
       children.size() == 1) {
-    return UnwrapGeometryNode(children[0].get());
+    return unwrap_geometry_node(children[0].get());
   }
   return node;
 }
 
-std::vector<std::reference_wrapper<chaiscript::AST_Node>> GeometryCall(
+std::vector<std::reference_wrapper<chaiscript::AST_Node>> geometry_call(
     const chaiscript::AST_Node& node, std::string_view name) {
   using Type = chaiscript::AST_Node_Type;
-  const auto& unwrapped = UnwrapGeometryNode(node);
+  const auto& unwrapped = unwrap_geometry_node(node);
   const auto children = unwrapped.get_children();
   if (unwrapped.identifier != Type::Fun_Call || children.size() != 2 ||
       children[0].get().identifier != Type::Id ||
@@ -110,14 +110,14 @@ std::vector<std::reference_wrapper<chaiscript::AST_Node>> GeometryCall(
   return children[1].get().get_children();
 }
 
-std::vector<std::reference_wrapper<chaiscript::AST_Node>> InlinePolygonVertices(
-    const choreo::expression::SyntaxTree& tree) {
+std::vector<std::reference_wrapper<chaiscript::AST_Node>>
+inline_polygon_vertices(const choreo::expression::SyntaxTree& tree) {
   using Type = chaiscript::AST_Node_Type;
-  const auto roots = tree.Root().get_children();
+  const auto roots = tree.root().get_children();
   if (roots.size() != 1) {
     return {};
   }
-  const auto& array = UnwrapGeometryNode(roots[0].get());
+  const auto& array = unwrap_geometry_node(roots[0].get());
   const auto children = array.get_children();
   if (array.identifier != Type::Inline_Array || children.size() != 1 ||
       children[0].get().identifier != Type::Arg_List) {
@@ -128,42 +128,43 @@ std::vector<std::reference_wrapper<chaiscript::AST_Node>> InlinePolygonVertices(
 
 struct RegularPolygonCall {
   std::vector<std::reference_wrapper<chaiscript::AST_Node>> arguments;
-  GeometryRepresentation representation = GeometryRepresentation::Standard;
-  bool scalarCenter = false;
+  GeometryRepresentation representation = GeometryRepresentation::standard;
+  bool scalar_center = false;
 };
 
-RegularPolygonCall FindRegularPolygonCall(const chaiscript::AST_Node& node) {
-  auto arguments = GeometryCall(node, "Inscribed");
+RegularPolygonCall find_regular_polygon_call(const chaiscript::AST_Node& node) {
+  auto arguments = geometry_call(node, "Inscribed");
   if (arguments.size() == 3) {
     return {std::move(arguments),
-            GeometryRepresentation::RegularPolygonInscribedCircle, false};
+            GeometryRepresentation::regular_polygon_inscribed_circle, false};
   }
   if (arguments.size() == 5) {
     return {std::move(arguments),
-            GeometryRepresentation::RegularPolygonInscribedCircle, true};
+            GeometryRepresentation::regular_polygon_inscribed_circle, true};
   }
-  arguments = GeometryCall(node, "Circumscribed");
+  arguments = geometry_call(node, "Circumscribed");
   if (arguments.size() == 3) {
     return {std::move(arguments),
-            GeometryRepresentation::RegularPolygonCircumscribedCircle, false};
+            GeometryRepresentation::regular_polygon_circumscribed_circle,
+            false};
   }
   if (arguments.size() == 5) {
     return {std::move(arguments),
-            GeometryRepresentation::RegularPolygonCircumscribedCircle, true};
+            GeometryRepresentation::regular_polygon_circumscribed_circle, true};
   }
   return {};
 }
 
-const units::precise_unit& GeometryComponentUnit(std::string_view id) {
+const units::precise_unit& geometry_component_unit(std::string_view id) {
   if (id == "vertexCount") {
     return units::precise::one;
   }
   return id.ends_with("heading") ? units::precise::rad : units::precise::m;
 }
 
-std::optional<std::size_t> SourceSeparator(std::string_view source,
-                                           std::size_t begin, std::size_t end,
-                                           char token) {
+std::optional<std::size_t> source_separator(std::string_view source,
+                                            std::size_t begin, std::size_t end,
+                                            char token) {
   std::optional<std::size_t> separator;
   for (auto i = begin; i < end;) {
     if (std::isspace(static_cast<unsigned char>(source[i]))) {
@@ -177,67 +178,67 @@ std::optional<std::size_t> SourceSeparator(std::string_view source,
   return separator;
 }
 
-GeometryNodes FindGeometryNodes(
+GeometryNodes find_geometry_nodes(
     const choreo::expression::SyntaxTree& tree, VariableType type,
     const EvaluationContext& context,
-    const std::function<bool(std::string_view)>& hasVariable) {
+    const std::function<bool(std::string_view)>& has_variable) {
   GeometryNodes result;
-  const auto roots = tree.Root().get_children();
+  const auto roots = tree.root().get_children();
   if (roots.size() != 1) {
     return result;
   }
   auto add = [&](std::string id, const chaiscript::AST_Node& node) {
-    if (IsLiteralComponent(node)) {
+    if (is_literal_component(node)) {
       result.emplace(std::move(id), GeometryNode{&node, 0, nullptr});
       return;
     }
-    const auto& expression = UnwrapGeometryNode(node);
+    const auto& expression = unwrap_geometry_node(node);
     const auto children = expression.get_children();
     if (expression.identifier != chaiscript::AST_Node_Type::Binary ||
         (expression.text != "+" && expression.text != "-") ||
         children.size() != 2) {
       return;
     }
-    for (std::size_t offsetIndex = 0; offsetIndex < children.size();
-         ++offsetIndex) {
-      const auto& offset = children[offsetIndex].get();
+    for (std::size_t offset_index = 0; offset_index < children.size();
+         ++offset_index) {
+      const auto& offset = children[offset_index].get();
       const auto& reference =
-          UnwrapGeometryNode(children[1 - offsetIndex].get());
+          unwrap_geometry_node(children[1 - offset_index].get());
       std::string path;
-      if (!IsLiteralComponent(offset) || !GetMemberPath(reference, path) ||
-          !hasVariable(path)) {
+      if (!is_literal_component(offset) || !get_member_path(reference, path) ||
+          !has_variable(path)) {
         continue;
       }
-      const auto span = tree.Span(offset);
-      const auto offsetAnalysis =
-          context.Analyze(std::string_view{tree.Print()}.substr(
+      const auto span = tree.span(offset);
+      const auto offset_analysis =
+          context.analyze(std::string_view{tree.print()}.substr(
               span.begin, span.end - span.begin));
-      const auto& unit = GeometryComponentUnit(id);
-      if (!offsetAnalysis.value || !offsetAnalysis.dimension ||
-          offsetAnalysis.dimension->base_units() != unit.base_units()) {
+      const auto& unit = geometry_component_unit(id);
+      if (!offset_analysis.value || !offset_analysis.dimension ||
+          offset_analysis.dimension->base_units() != unit.base_units()) {
         return;
       }
-      const int sign = expression.text == "-" && offsetIndex == 1 ? -1 : 1;
+      const int sign = expression.text == "-" && offset_index == 1 ? -1 : 1;
       result.emplace(std::move(id),
                      GeometryNode{&offset, sign,
-                                  offsetIndex == 1 ? &expression : nullptr});
+                                  offset_index == 1 ? &expression : nullptr});
       return;
     }
   };
-  auto nodeType = [&](const chaiscript::AST_Node& node) {
-    const auto span = tree.Span(node);
-    return context.Analyze(std::string_view{tree.Print()}.substr(
+  auto node_type = [&](const chaiscript::AST_Node& node) {
+    const auto span = tree.span(node);
+    return context.analyze(std::string_view{tree.print()}.substr(
         span.begin, span.end - span.begin));
   };
   auto translation = [&](const chaiscript::AST_Node& node,
                          const std::string& prefix) {
-    const auto args = GeometryCall(node, "Translation");
+    const auto args = geometry_call(node, "Translation");
     if (args.size() != 2) {
       return;
     }
     // The second overload is polar; only a length-valued second argument is
     // Cartesian.
-    const auto second = nodeType(args[1].get());
+    const auto second = node_type(args[1].get());
     if (!second.dimension ||
         second.dimension->base_units() != units::precise::m.base_units()) {
       return;
@@ -246,13 +247,13 @@ GeometryNodes FindGeometryNodes(
     add(prefix + "y", args[1].get());
   };
   auto rotation = [&](const chaiscript::AST_Node& node, const std::string& id) {
-    const auto args = GeometryCall(node, "Rotation");
+    const auto args = geometry_call(node, "Rotation");
     if (args.size() == 1) {
       add(id, args[0].get());
     }
   };
   auto angle = [&](const chaiscript::AST_Node& node, const std::string& id) {
-    if (!GeometryCall(node, "Rotation").empty()) {
+    if (!geometry_call(node, "Rotation").empty()) {
       rotation(node, id);
     } else {
       add(id, node);
@@ -260,22 +261,22 @@ GeometryNodes FindGeometryNodes(
   };
   auto pose = [&](const chaiscript::AST_Node& node,
                   std::string_view constructor, const std::string& prefix) {
-    const auto args = GeometryCall(node, constructor);
+    const auto args = geometry_call(node, constructor);
     if (args.size() == 3) {
       add(prefix + "x", args[0].get());
       add(prefix + "y", args[1].get());
       angle(args[2].get(), prefix + "heading");
     } else if (args.size() == 2) {
-      const auto first = nodeType(args[0].get());
-      if (first.type == VariableType::Quantity) {
+      const auto first = node_type(args[0].get());
+      if (first.type == VariableType::quantity) {
         add(prefix + "x", args[0].get());
         add(prefix + "y", args[1].get());
-      } else if (first.type == VariableType::Translation) {
+      } else if (first.type == VariableType::translation) {
         translation(args[0].get(), prefix);
         angle(args[1].get(), prefix + "heading");
       }
     } else if (args.size() == 1) {
-      if (nodeType(args[0].get()).type == VariableType::Translation) {
+      if (node_type(args[0].get()).type == VariableType::translation) {
         translation(args[0].get(), prefix);
       } else {
         angle(args[0].get(), prefix + "heading");
@@ -284,25 +285,26 @@ GeometryNodes FindGeometryNodes(
   };
   const auto& root = roots[0].get();
   switch (type) {
-    case VariableType::Pose:
+    case VariableType::pose:
       pose(root, "Pose", "");
       break;
-    case VariableType::Translation:
+    case VariableType::translation:
       translation(root, "");
       break;
-    case VariableType::Rotation:
+    case VariableType::rotation:
       rotation(root, "heading");
       break;
-    case VariableType::Transform:
+    case VariableType::transform:
       pose(root, "Transform", "");
       break;
-    case VariableType::Rectangle:
-    case VariableType::Ellipse: {
-      const auto args = GeometryCall(
-          root, type == VariableType::Rectangle ? "Rectangle" : "Ellipse");
-      const auto scalarFirst = !args.empty() && nodeType(args[0].get()).type ==
-                                                    VariableType::Quantity;
-      if (type == VariableType::Ellipse && args.size() == 3 && scalarFirst) {
+    case VariableType::rectangle:
+    case VariableType::ellipse: {
+      const auto args = geometry_call(
+          root, type == VariableType::rectangle ? "Rectangle" : "Ellipse");
+      const auto scalar_first =
+          !args.empty() &&
+          node_type(args[0].get()).type == VariableType::quantity;
+      if (type == VariableType::ellipse && args.size() == 3 && scalar_first) {
         add("center.x", args[0].get());
         add("center.y", args[1].get());
         add("radius", args[2].get());
@@ -310,10 +312,10 @@ GeometryNodes FindGeometryNodes(
         pose(args[0].get(), "Pose", "center.");
         add("size.x", args[1].get());
         add("size.y", args[2].get());
-      } else if (type == VariableType::Rectangle && args.size() == 2) {
+      } else if (type == VariableType::rectangle && args.size() == 2) {
         translation(args[0].get(), "corner.0.");
         translation(args[1].get(), "corner.1.");
-      } else if (type == VariableType::Ellipse && args.size() == 2) {
+      } else if (type == VariableType::ellipse && args.size() == 2) {
         translation(args[0].get(), "center.");
         add("radius", args[1].get());
       } else if (args.size() == 4) {
@@ -330,10 +332,10 @@ GeometryNodes FindGeometryNodes(
       }
       break;
     }
-    case VariableType::Polygon: {
-      const auto regular = FindRegularPolygonCall(root);
+    case VariableType::polygon: {
+      const auto regular = find_regular_polygon_call(root);
       if (!regular.arguments.empty()) {
-        if (regular.scalarCenter) {
+        if (regular.scalar_center) {
           add("center.x", regular.arguments[0].get());
           add("center.y", regular.arguments[1].get());
           add("center.heading", regular.arguments[2].get());
@@ -346,41 +348,41 @@ GeometryNodes FindGeometryNodes(
         }
         break;
       }
-      const auto vertices = InlinePolygonVertices(tree);
+      const auto vertices = inline_polygon_vertices(tree);
       for (std::size_t i = 0; i < vertices.size(); ++i) {
         translation(vertices[i].get(), "vertex." + std::to_string(i) + ".");
       }
       break;
     }
-    case VariableType::Quantity:
+    case VariableType::quantity:
       break;
   }
   return result;
 }
 
-std::expected<void, std::string> CheckPolygonEditing(
+std::expected<void, std::string> check_polygon_editing(
     const EvaluationContext& context, std::string_view source,
     std::string_view action) {
-  const auto analysis = context.AnalyzeGeometryHandles(source);
+  const auto analysis = context.analyze_geometry_handles(source);
   if (!analysis) {
     return std::unexpected(analysis.error());
   }
-  if (analysis->type != VariableType::Polygon || !analysis->canInsertVertex) {
+  if (analysis->type != VariableType::polygon || !analysis->can_insert_vertex) {
     return std::unexpected("vertex " + std::string(action) +
                            " requires an inline translation array");
   }
   return {};
 }
 
-std::expected<void, std::string> CheckPolygonRewrite(
+std::expected<void, std::string> check_polygon_rewrite(
     const EvaluationContext& context, std::string_view source,
-    bool requireInsertion, std::string_view failure) {
-  const auto updated = context.AnalyzeGeometryHandles(source);
+    bool require_insertion, std::string_view failure) {
+  const auto updated = context.analyze_geometry_handles(source);
   if (!updated) {
     return std::unexpected(updated.error());
   }
-  if (updated->type != VariableType::Polygon ||
-      (requireInsertion && !updated->canInsertVertex)) {
+  if (updated->type != VariableType::polygon ||
+      (require_insertion && !updated->can_insert_vertex)) {
     return std::unexpected(std::string(failure));
   }
   return {};
@@ -389,19 +391,19 @@ std::expected<void, std::string> CheckPolygonRewrite(
 }  // namespace
 
 std::expected<GeometryHandles, std::string>
-EvaluationContext::AnalyzeGeometryHandles(std::string_view source) const {
-  const auto analyzed = Analyze(source);
+EvaluationContext::analyze_geometry_handles(std::string_view source) const {
+  const auto analyzed = analyze(source);
   if (!analyzed.type || !analyzed.value ||
-      *analyzed.type == VariableType::Quantity) {
+      *analyzed.type == VariableType::quantity) {
     return std::unexpected(analyzed.diagnostic ? analyzed.diagnostic->message
                                                : "expression is not geometry");
   }
   try {
-    const auto tree = choreo::expression::SyntaxTree::Parse(
-        std::string(source), choreo::expression::QuantityParseOptions());
-    const auto nodes = FindGeometryNodes(
+    const auto tree = choreo::expression::SyntaxTree::parse(
+        std::string(source), choreo::expression::quantity_parse_options());
+    const auto nodes = find_geometry_nodes(
         tree, *analyzed.type, *this,
-        [this](std::string_view path) { return HasGeometryVariable(path); });
+        [this](std::string_view path) { return has_geometry_variable(path); });
     GeometryHandles result{*analyzed.type, {}};
     auto add = [&](std::string id, double value) {
       if (!std::isfinite(value)) {
@@ -412,48 +414,48 @@ EvaluationContext::AnalyzeGeometryHandles(std::string_view source) const {
           {std::move(id), value, editable,
            editable ? "" : "component is computed or unsupported"});
     };
-    auto addPose = [&](const Pose& value, const std::string& prefix) {
+    auto add_pose = [&](const Pose& value, const std::string& prefix) {
       add(prefix + "x", value.X().value());
       add(prefix + "y", value.Y().value());
       add(prefix + "heading", value.Rotation().Radians().value());
     };
     const auto& value = std::get<VariableValue>(*analyzed.value);
     switch (*analyzed.type) {
-      case VariableType::Pose:
-        addPose(std::get<Pose>(value), "");
+      case VariableType::pose:
+        add_pose(std::get<Pose>(value), "");
         break;
-      case VariableType::Translation: {
+      case VariableType::translation: {
         const auto& v = std::get<Translation>(value);
         add("x", v.X().value());
         add("y", v.Y().value());
         break;
       }
-      case VariableType::Rotation:
+      case VariableType::rotation:
         add("heading", std::get<Rotation>(value).Radians().value());
         break;
-      case VariableType::Transform: {
+      case VariableType::transform: {
         const auto& v = std::get<Transform>(value);
         add("x", v.X().value());
         add("y", v.Y().value());
         add("heading", v.Rotation().Radians().value());
         break;
       }
-      case VariableType::Rectangle: {
+      case VariableType::rectangle: {
         const auto& v = std::get<Rectangle>(value);
-        addPose(v.Center(), "center.");
+        add_pose(v.Center(), "center.");
         add("size.x", v.XWidth().value());
         add("size.y", v.YWidth().value());
-        const auto roots = tree.Root().get_children();
+        const auto roots = tree.root().get_children();
         const auto args =
             roots.size() == 1
-                ? GeometryCall(roots[0].get(), "Rectangle")
+                ? geometry_call(roots[0].get(), "Rectangle")
                 : std::vector<std::reference_wrapper<chaiscript::AST_Node>>{};
         if (args.size() == 2) {
-          result.representation = GeometryRepresentation::RectangleCorners;
+          result.representation = GeometryRepresentation::rectangle_corners;
           for (std::size_t i = 0; i < args.size(); ++i) {
-            const auto span = tree.Span(args[i].get());
+            const auto span = tree.span(args[i].get());
             const auto corner =
-                EvaluateTranslation(std::string_view{tree.Print()}.substr(
+                evaluate_translation(std::string_view{tree.print()}.substr(
                     span.begin, span.end - span.begin));
             const auto prefix = "corner." + std::to_string(i) + ".";
             add(prefix + "x", corner.X().value());
@@ -462,26 +464,26 @@ EvaluationContext::AnalyzeGeometryHandles(std::string_view source) const {
         }
         break;
       }
-      case VariableType::Ellipse: {
+      case VariableType::ellipse: {
         const auto& v = std::get<Ellipse>(value);
         if (v.XSemiAxis().value() <= 0 || v.YSemiAxis().value() <= 0) {
           return std::unexpected("ellipse semi-axes must be positive");
         }
-        addPose(v.Center(), "center.");
-        const auto roots = tree.Root().get_children();
+        add_pose(v.Center(), "center.");
+        const auto roots = tree.root().get_children();
         const auto args =
             roots.size() == 1
-                ? GeometryCall(roots[0].get(), "Ellipse")
+                ? geometry_call(roots[0].get(), "Ellipse")
                 : std::vector<std::reference_wrapper<chaiscript::AST_Node>>{};
-        bool scalarCircle = false;
+        bool scalar_circle = false;
         if (args.size() == 3) {
-          const auto centerSpan = tree.Span(args[0].get());
-          const auto center = Analyze(std::string_view{tree.Print()}.substr(
-              centerSpan.begin, centerSpan.end - centerSpan.begin));
-          scalarCircle = center.type == VariableType::Quantity;
+          const auto center_span = tree.span(args[0].get());
+          const auto center = analyze(std::string_view{tree.print()}.substr(
+              center_span.begin, center_span.end - center_span.begin));
+          scalar_circle = center.type == VariableType::quantity;
         }
-        if (args.size() == 2 || scalarCircle) {
-          result.representation = GeometryRepresentation::Circle;
+        if (args.size() == 2 || scalar_circle) {
+          result.representation = GeometryRepresentation::circle;
           add("radius", v.XSemiAxis().value());
         } else {
           add("size.x", v.XSemiAxis().value());
@@ -489,61 +491,62 @@ EvaluationContext::AnalyzeGeometryHandles(std::string_view source) const {
         }
         break;
       }
-      case VariableType::Polygon: {
+      case VariableType::polygon: {
         const auto& v = std::get<wpi::math::Polygon2d>(value);
-        const auto roots = tree.Root().get_children();
+        const auto roots = tree.root().get_children();
         const auto regular = roots.size() == 1
-                                 ? FindRegularPolygonCall(roots[0].get())
+                                 ? find_regular_polygon_call(roots[0].get())
                                  : RegularPolygonCall{};
         if (!regular.arguments.empty()) {
           result.representation = regular.representation;
-          std::string centerSource;
-          std::size_t radiusIndex = 1;
-          if (regular.scalarCenter) {
-            const std::array centerSpans{tree.Span(regular.arguments[0].get()),
-                                         tree.Span(regular.arguments[1].get()),
-                                         tree.Span(regular.arguments[2].get())};
-            centerSource = "Pose(";
-            for (std::size_t i = 0; i < centerSpans.size(); ++i) {
+          std::string center_source;
+          std::size_t radius_index = 1;
+          if (regular.scalar_center) {
+            const std::array center_spans{
+                tree.span(regular.arguments[0].get()),
+                tree.span(regular.arguments[1].get()),
+                tree.span(regular.arguments[2].get())};
+            center_source = "Pose(";
+            for (std::size_t i = 0; i < center_spans.size(); ++i) {
               if (i > 0) {
-                centerSource += ", ";
+                center_source += ", ";
               }
-              centerSource += std::string_view{tree.Print()}.substr(
-                  centerSpans[i].begin,
-                  centerSpans[i].end - centerSpans[i].begin);
+              center_source += std::string_view{tree.print()}.substr(
+                  center_spans[i].begin,
+                  center_spans[i].end - center_spans[i].begin);
             }
-            centerSource += ")";
-            radiusIndex = 3;
+            center_source += ")";
+            radius_index = 3;
           } else {
-            const auto centerSpan = tree.Span(regular.arguments[0].get());
-            centerSource = std::string(std::string_view{tree.Print()}.substr(
-                centerSpan.begin, centerSpan.end - centerSpan.begin));
+            const auto center_span = tree.span(regular.arguments[0].get());
+            center_source = std::string(std::string_view{tree.print()}.substr(
+                center_span.begin, center_span.end - center_span.begin));
           }
-          addPose(EvaluatePose(centerSource), "center.");
-          const auto radiusSpan =
-              tree.Span(regular.arguments[radiusIndex].get());
-          const auto radius =
-              Evaluate(std::string_view{tree.Print()}.substr(
-                           radiusSpan.begin, radiusSpan.end - radiusSpan.begin),
-                       units::precise::m);
-          const auto converted = In(radius, units::precise::m);
+          add_pose(evaluate_pose(center_source), "center.");
+          const auto radius_span =
+              tree.span(regular.arguments[radius_index].get());
+          const auto radius = evaluate(
+              std::string_view{tree.print()}.substr(
+                  radius_span.begin, radius_span.end - radius_span.begin),
+              units::precise::m);
+          const auto converted = in(radius, units::precise::m);
           if (!converted) {
-            return std::unexpected(ErrorMessage(converted.error()));
+            return std::unexpected(error_message(converted.error()));
           }
           add("radius", *converted);
-          add("vertexCount", static_cast<double>(v.Size()));
+          add("vertexCount", static_cast<double>(v.size()));
           break;
         }
-        result.canInsertVertex =
-            v.Size() >= 2 && InlinePolygonVertices(tree).size() == v.Size();
-        for (std::size_t i = 0; i < v.Size(); ++i) {
+        result.can_insert_vertex =
+            v.size() >= 2 && inline_polygon_vertices(tree).size() == v.size();
+        for (std::size_t i = 0; i < v.size(); ++i) {
           const auto prefix = "vertex." + std::to_string(i) + ".";
-          add(prefix + "x", v.At(i).X().value());
-          add(prefix + "y", v.At(i).Y().value());
+          add(prefix + "x", v.at(i).X().value());
+          add(prefix + "y", v.at(i).Y().value());
         }
         break;
       }
-      case VariableType::Quantity:
+      case VariableType::quantity:
         break;
     }
     return result;
@@ -554,36 +557,37 @@ EvaluationContext::AnalyzeGeometryHandles(std::string_view source) const {
   }
 }
 
-std::expected<std::string, std::string> EvaluationContext::InsertPolygonVertex(
-    std::string_view source, std::size_t edgeIndex) const {
-  if (const auto valid = CheckPolygonEditing(*this, source, "insertion");
+std::expected<std::string, std::string>
+EvaluationContext::insert_polygon_vertex(std::string_view source,
+                                         std::size_t edge_index) const {
+  if (const auto valid = check_polygon_editing(*this, source, "insertion");
       !valid) {
     return std::unexpected(valid.error());
   }
   try {
-    const auto polygon = EvaluatePolygon(source);
-    if (edgeIndex >= polygon.Size()) {
+    const auto polygon = evaluate_polygon(source);
+    if (edge_index >= polygon.size()) {
       return std::unexpected("polygon edge index is out of range");
     }
-    const auto& first = polygon.At(edgeIndex);
-    const auto& second = polygon.At((edgeIndex + 1) % polygon.Size());
+    const auto& first = polygon.at(edge_index);
+    const auto& second = polygon.at((edge_index + 1) % polygon.size());
     const auto x = std::midpoint(first.X().value(), second.X().value());
     const auto y = std::midpoint(first.Y().value(), second.Y().value());
-    const auto inserted = "Translation(" + FormatComponent(x, "m") + ", " +
-                          FormatComponent(y, "m") + ")";
-    const auto tree = choreo::expression::SyntaxTree::Parse(
-        std::string(source), choreo::expression::QuantityParseOptions());
-    const auto vertices = InlinePolygonVertices(tree);
-    auto rewritten = tree.Print();
-    if (edgeIndex + 1 < vertices.size()) {
-      rewritten.insert(tree.Span(vertices[edgeIndex + 1].get()).begin,
+    const auto inserted = "Translation(" + format_component(x, "m") + ", " +
+                          format_component(y, "m") + ")";
+    const auto tree = choreo::expression::SyntaxTree::parse(
+        std::string(source), choreo::expression::quantity_parse_options());
+    const auto vertices = inline_polygon_vertices(tree);
+    auto rewritten = tree.print();
+    if (edge_index + 1 < vertices.size()) {
+      rewritten.insert(tree.span(vertices[edge_index + 1].get()).begin,
                        inserted + ", ");
     } else {
-      rewritten.insert(tree.Span(vertices.back().get()).end, ", " + inserted);
+      rewritten.insert(tree.span(vertices.back().get()).end, ", " + inserted);
     }
-    if (const auto valid =
-            CheckPolygonRewrite(*this, rewritten, true,
-                                "polygon insertion produced invalid geometry");
+    if (const auto valid = check_polygon_rewrite(
+            *this, rewritten, true,
+            "polygon insertion produced invalid geometry");
         !valid) {
       return std::unexpected(valid.error());
     }
@@ -595,39 +599,40 @@ std::expected<std::string, std::string> EvaluationContext::InsertPolygonVertex(
   }
 }
 
-std::expected<std::string, std::string> EvaluationContext::RemovePolygonVertex(
-    std::string_view source, std::size_t vertexIndex) const {
-  if (const auto valid = CheckPolygonEditing(*this, source, "removal");
+std::expected<std::string, std::string>
+EvaluationContext::remove_polygon_vertex(std::string_view source,
+                                         std::size_t vertex_index) const {
+  if (const auto valid = check_polygon_editing(*this, source, "removal");
       !valid) {
     return std::unexpected(valid.error());
   }
   try {
-    const auto tree = choreo::expression::SyntaxTree::Parse(
-        std::string(source), choreo::expression::QuantityParseOptions());
-    const auto vertices = InlinePolygonVertices(tree);
+    const auto tree = choreo::expression::SyntaxTree::parse(
+        std::string(source), choreo::expression::quantity_parse_options());
+    const auto vertices = inline_polygon_vertices(tree);
     if (vertices.size() <= 3) {
       return std::unexpected("a polygon must retain at least three vertices");
     }
-    if (vertexIndex >= vertices.size()) {
+    if (vertex_index >= vertices.size()) {
       return std::unexpected("polygon vertex index is out of range");
     }
-    const auto target = tree.Span(vertices[vertexIndex].get());
-    const bool last = vertexIndex + 1 == vertices.size();
+    const auto target = tree.span(vertices[vertex_index].get());
+    const bool last = vertex_index + 1 == vertices.size();
     const auto neighbor =
-        tree.Span(vertices[last ? vertexIndex - 1 : vertexIndex + 1].get());
+        tree.span(vertices[last ? vertex_index - 1 : vertex_index + 1].get());
     const auto separator =
-        SourceSeparator(tree.Print(), last ? neighbor.end : target.end,
-                        last ? target.begin : neighbor.begin, ',');
+        source_separator(tree.print(), last ? neighbor.end : target.end,
+                         last ? target.begin : neighbor.begin, ',');
     if (!separator) {
       return std::unexpected("could not identify polygon vertex separator");
     }
-    auto rewritten = tree.Print();
+    auto rewritten = tree.print();
     const auto begin = last ? *separator : target.begin;
     const auto end = last ? target.end : *separator + 1;
     rewritten.erase(begin, end - begin);
     if (const auto valid =
-            CheckPolygonRewrite(*this, rewritten, false,
-                                "polygon removal produced invalid geometry");
+            check_polygon_rewrite(*this, rewritten, false,
+                                  "polygon removal produced invalid geometry");
         !valid) {
       return std::unexpected(valid.error());
     }
@@ -639,10 +644,11 @@ std::expected<std::string, std::string> EvaluationContext::RemovePolygonVertex(
   }
 }
 
-std::expected<std::string, std::string> EvaluationContext::EditGeometryHandles(
+std::expected<std::string, std::string>
+EvaluationContext::edit_geometry_handles(
     std::string_view source,
     std::span<const GeometryComponentEdit> edits) const {
-  const auto analysis = AnalyzeGeometryHandles(source);
+  const auto analysis = analyze_geometry_handles(source);
   if (!analysis) {
     return std::unexpected(analysis.error());
   }
@@ -664,7 +670,7 @@ std::expected<std::string, std::string> EvaluationContext::EditGeometryHandles(
     }
     if ((edit.id == "radius" || edit.id.starts_with("size.")) &&
         (edit.value < 0 ||
-         ((analysis->type == VariableType::Ellipse || edit.id == "radius") &&
+         ((analysis->type == VariableType::ellipse || edit.id == "radius") &&
           edit.value == 0))) {
       return std::unexpected("invalid geometry size");
     }
@@ -675,11 +681,11 @@ std::expected<std::string, std::string> EvaluationContext::EditGeometryHandles(
     }
   }
   try {
-    const auto tree = choreo::expression::SyntaxTree::Parse(
-        std::string(source), choreo::expression::QuantityParseOptions());
-    const auto nodes = FindGeometryNodes(
+    const auto tree = choreo::expression::SyntaxTree::parse(
+        std::string(source), choreo::expression::quantity_parse_options());
+    const auto nodes = find_geometry_nodes(
         tree, analysis->type, *this,
-        [this](std::string_view path) { return HasGeometryVariable(path); });
+        [this](std::string_view path) { return has_geometry_variable(path); });
     struct Replacement {
       std::size_t begin;
       std::size_t end;
@@ -694,33 +700,33 @@ std::expected<std::string, std::string> EvaluationContext::EditGeometryHandles(
                                edit.id);
       }
       auto replacement = edit.value;
-      const auto unit = GeometryComponentUnit(edit.id);
-      if (node->second.offsetSign != 0) {
-        const auto span = tree.Span(*node->second.node);
-        const auto offset = Evaluate(std::string_view{tree.Print()}.substr(
+      const auto unit = geometry_component_unit(edit.id);
+      if (node->second.offset_sign != 0) {
+        const auto span = tree.span(*node->second.node);
+        const auto offset = evaluate(std::string_view{tree.print()}.substr(
                                          span.begin, span.end - span.begin),
                                      unit);
-        const auto converted = In(offset, unit);
+        const auto converted = in(offset, unit);
         if (!converted) {
-          return std::unexpected(ErrorMessage(converted.error()));
+          return std::unexpected(error_message(converted.error()));
         }
         replacement =
             *converted +
-            node->second.offsetSign *
+            node->second.offset_sign *
                 (edit.value - components.find(edit.id)->second->value);
         if (!std::isfinite(replacement)) {
           return std::unexpected("geometry offset must be finite");
         }
       }
-      const auto& target = UnwrapGeometryNode(*node->second.node);
-      const auto span = tree.Span(target);
-      if (std::signbit(replacement) && node->second.rightOffsetExpression) {
-        const auto& expression = *node->second.rightOffsetExpression;
+      const auto& target = unwrap_geometry_node(*node->second.node);
+      const auto span = tree.span(target);
+      if (std::signbit(replacement) && node->second.right_offset_expression) {
+        const auto& expression = *node->second.right_offset_expression;
         const auto children = expression.get_children();
-        const auto left = tree.Span(children[0].get());
-        const auto right = tree.Span(children[1].get());
-        const auto op = SourceSeparator(tree.Print(), left.end, right.begin,
-                                        expression.text[0]);
+        const auto left = tree.span(children[0].get());
+        const auto right = tree.span(children[1].get());
+        const auto op = source_separator(tree.print(), left.end, right.begin,
+                                         expression.text[0]);
         if (!op) {
           return std::unexpected("could not identify geometry offset operator");
         }
@@ -729,12 +735,12 @@ std::expected<std::string, std::string> EvaluationContext::EditGeometryHandles(
         replacement = -replacement;
       }
       auto text =
-          FormatComponent(replacement, edit.id == "vertexCount"       ? ""
-                                       : edit.id.ends_with("heading") ? "rad"
-                                                                      : "m");
+          format_component(replacement, edit.id == "vertexCount"       ? ""
+                                        : edit.id.ends_with("heading") ? "rad"
+                                                                       : "m");
       if (text.starts_with('-') && span.begin > 0 &&
-          (tree.Print()[span.begin - 1] == '+' ||
-           tree.Print()[span.begin - 1] == '-')) {
+          (tree.print()[span.begin - 1] == '+' ||
+           tree.print()[span.begin - 1] == '-')) {
         text.insert(0, " ");
       }
       replacements.push_back({span.begin, span.end, std::move(text)});
@@ -744,19 +750,19 @@ std::expected<std::string, std::string> EvaluationContext::EditGeometryHandles(
     std::sort(replacements.begin(), replacements.end(),
               [](const auto& a, const auto& b) { return a.begin < b.begin; });
     std::string rewritten;
-    rewritten.reserve(tree.Print().size());
+    rewritten.reserve(tree.print().size());
     std::size_t cursor = 0;
     for (const auto& replacement : replacements) {
       if (replacement.begin < cursor || replacement.end < replacement.begin ||
-          replacement.end > tree.Print().size()) {
+          replacement.end > tree.print().size()) {
         return std::unexpected("overlapping or invalid geometry edit spans");
       }
-      rewritten.append(tree.Print(), cursor, replacement.begin - cursor);
+      rewritten.append(tree.print(), cursor, replacement.begin - cursor);
       rewritten.append(replacement.text);
       cursor = replacement.end;
     }
-    rewritten.append(tree.Print(), cursor, std::string::npos);
-    const auto updated = AnalyzeGeometryHandles(rewritten);
+    rewritten.append(tree.print(), cursor, std::string::npos);
+    const auto updated = analyze_geometry_handles(rewritten);
     if (!updated || updated->type != analysis->type) {
       return std::unexpected(updated ? "geometry type changed"
                                      : updated.error());

@@ -8,18 +8,18 @@
 
 namespace wpilib::expression {
 
-struct IncompatibleDimensionError {};
-struct InvalidUnitError {
+struct incompatible_dimension_error {};
+struct invalid_unit_error {
   std::string expression;
 };
 
-using Error = std::variant<IncompatibleDimensionError, InvalidUnitError>;
+using Error = std::variant<incompatible_dimension_error, invalid_unit_error>;
 
-inline std::string ErrorMessage(const Error& error) {
+inline std::string error_message(const Error& error) {
   return std::visit(
       [](const auto& value) -> std::string {
         using Value = std::decay_t<decltype(value)>;
-        if constexpr (std::is_same_v<Value, IncompatibleDimensionError>) {
+        if constexpr (std::is_same_v<Value, incompatible_dimension_error>) {
           return "incompatible unit dimension";
         } else {
           return "unknown or malformed unit: " + value.expression;

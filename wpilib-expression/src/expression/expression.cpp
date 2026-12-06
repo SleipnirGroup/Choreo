@@ -1,6 +1,6 @@
 // Copyright (c) Choreo contributors
 
-#include "wpilib-expression/expression.hpp"
+#include "wpilib/expression/expression.hpp"
 
 #include <algorithm>
 #include <array>
@@ -35,7 +35,7 @@ namespace wpilib::expression {
 namespace {
 
 using detail::Ellipse;
-using detail::GetMemberPath;
+using detail::get_member_path;
 using detail::Pose;
 using detail::Rectangle;
 using detail::Rotation;
@@ -47,11 +47,11 @@ using ExpressionParser =
                                           chaiscript::optimizer::No_Optimizer,
                                           512, true, true>;
 
-ExpressionParser MakeExpressionParser() {
+ExpressionParser make_expression_parser() {
   ExpressionParser parser;
-  auto options = choreo::expression::QuantityParseOptions();
-  parser.set_expression_units(std::move(options.isUnit));
-  parser.set_expression_function_aliases(std::move(options.functionAliases));
+  auto options = choreo::expression::quantity_parse_options();
+  parser.set_expression_units(std::move(options.is_unit));
+  parser.set_expression_function_aliases(std::move(options.function_aliases));
   return parser;
 }
 
@@ -61,14 +61,14 @@ struct CachedEngine {
                                 {chaiscript::Options::No_Load_Modules,
                                  chaiscript::Options::No_External_Scripts},
                                 {chaiscript::Library_Options::No_IO}};
-  chaiscript::ChaiScript::State initialState;
-  std::map<std::string, chaiscript::Boxed_Value> initialLocals;
-  ExpressionParser parser = MakeExpressionParser();
+  chaiscript::ChaiScript::State initial_state;
+  std::map<std::string, chaiscript::Boxed_Value> initial_locals;
+  ExpressionParser parser = make_expression_parser();
 
   CachedEngine() {
-    detail::ConfigureEngine(engine, {});
-    initialState = engine.get_state();
-    initialLocals = engine.get_locals();
+    detail::configure_engine(engine, {});
+    initial_state = engine.get_state();
+    initial_locals = engine.get_locals();
   }
 };
 
@@ -77,37 +77,37 @@ using NamespacePaths = std::set<std::string>;
 struct ExpressionDependencyGraph {
   using Names = std::set<std::string>;
 
-  void AddNode(std::string_view name) {
+  void add_node(std::string_view name) {
     m_dependencies.try_emplace(std::string(name));
     m_dependents.try_emplace(std::string(name));
   }
 
-  void SetDependencies(std::string_view name, Names dependencies) {
+  void set_dependencies(std::string_view name, Names dependencies) {
     const std::string key{name};
-    AddNode(key);
+    add_node(key);
     auto& previous = m_dependencies[key];
     for (const auto& dependency : previous) {
       m_dependents[dependency].erase(key);
     }
     previous = std::move(dependencies);
     for (const auto& dependency : previous) {
-      AddNode(dependency);
+      add_node(dependency);
       m_dependents[dependency].insert(key);
     }
   }
 
-  const Names& DependenciesOf(std::string_view name) const {
+  const Names& dependencies_of(std::string_view name) const {
     auto found = m_dependencies.find(std::string(name));
-    return found == m_dependencies.end() ? EmptyNames() : found->second;
+    return found == m_dependencies.end() ? empty_names() : found->second;
   }
 
-  const Names& DependentsOf(std::string_view name) const {
+  const Names& dependents_of(std::string_view name) const {
     auto found = m_dependents.find(std::string(name));
-    return found == m_dependents.end() ? EmptyNames() : found->second;
+    return found == m_dependents.end() ? empty_names() : found->second;
   }
 
  private:
-  static const Names& EmptyNames() {
+  static const Names& empty_names() {
     static const Names empty;
     return empty;
   }
@@ -116,36 +116,36 @@ struct ExpressionDependencyGraph {
   std::map<std::string, Names> m_dependents;
 };
 
-std::invalid_argument SyntaxError(
+std::invalid_argument syntax_error(
     const chaiscript::exception::eval_error& error) {
-  constexpr std::string_view dispatchPrefix =
+  constexpr std::string_view dispatch_prefix =
       "Error with function dispatch for function '";
   std::string reason = error.reason;
-  if (reason.starts_with(dispatchPrefix)) {
-    auto end = reason.find('\'', dispatchPrefix.size());
+  if (reason.starts_with(dispatch_prefix)) {
+    auto end = reason.find('\'', dispatch_prefix.size());
     if (end != std::string::npos) {
       reason =
           "invalid arguments for '" +
-          reason.substr(dispatchPrefix.size(), end - dispatchPrefix.size()) +
+          reason.substr(dispatch_prefix.size(), end - dispatch_prefix.size()) +
           "'";
     }
   }
   return std::invalid_argument("Syntax error: " + reason);
 }
 
-chaiscript::Boxed_Value EvaluateAst(chaiscript::ChaiScript& engine,
-                                    const chaiscript::AST_Node& expression) {
+chaiscript::Boxed_Value evaluate_ast(chaiscript::ChaiScript& engine,
+                                     const chaiscript::AST_Node& expression) {
   try {
     return engine.eval(expression);
   } catch (const chaiscript::Boxed_Value& error) {
-    throw SyntaxError(
+    throw syntax_error(
         chaiscript::boxed_cast<const chaiscript::exception::eval_error&>(
             error));
   }
 }
 
-void CollectNamespacePaths(const detail::Variables& variables,
-                           const std::string& prefix, NamespacePaths& paths) {
+void collect_namespace_paths(const detail::Variables& variables,
+                             const std::string& prefix, NamespacePaths& paths) {
   // Record namespace roots and their members from the frozen context snapshot.
   for (const auto& [name, value] : variables) {
     auto path = prefix.empty() ? name : prefix + "." + name;
@@ -154,12 +154,12 @@ void CollectNamespacePaths(const detail::Variables& variables,
       paths.insert(path);
     }
     if (const auto* nested = std::get_if<detail::NamespacePtr>(&value.value)) {
-      CollectNamespacePaths((*nested)->members, path, paths);
+      collect_namespace_paths((*nested)->members, path, paths);
     }
   }
 }
 
-const detail::VariableRecord* FindVariableById(
+const detail::VariableRecord* find_variable_by_id(
     const detail::Variables& variables, std::string_view id) {
   for (const auto& [_, record] : variables) {
     if (record.id == id && !id.empty()) {
@@ -167,7 +167,7 @@ const detail::VariableRecord* FindVariableById(
     }
     if (const auto* nested = std::get_if<detail::NamespacePtr>(&record.value);
         nested != nullptr && *nested) {
-      if (auto* found = FindVariableById((*nested)->members, id)) {
+      if (auto* found = find_variable_by_id((*nested)->members, id)) {
         return found;
       }
     }
@@ -175,7 +175,7 @@ const detail::VariableRecord* FindVariableById(
   return nullptr;
 }
 
-const detail::VariableRecord* FindVariableRecord(
+const detail::VariableRecord* find_variable_record(
     const detail::Variables& variables, std::string_view path) {
   const detail::Variables* current = &variables;
   const detail::VariableRecord* record = nullptr;
@@ -203,27 +203,27 @@ const detail::VariableRecord* FindVariableRecord(
   return nullptr;
 }
 
-void CollectVariableInfo(const detail::Variables& variables,
-                         const std::string& namespacePath,
-                         std::vector<VariableInfo>& result) {
+void collect_variable_info(const detail::Variables& variables,
+                           const std::string& namespace_path,
+                           std::vector<VariableInfo>& result) {
   for (const auto& [name, record] : variables) {
     if (const auto* nested = std::get_if<detail::NamespacePtr>(&record.value);
         nested != nullptr && *nested) {
-      auto childPath =
-          namespacePath.empty() ? name : namespacePath + "." + name;
-      CollectVariableInfo((*nested)->members, childPath, result);
+      auto child_path =
+          namespace_path.empty() ? name : namespace_path + "." + name;
+      collect_variable_info((*nested)->members, child_path, result);
       continue;
     }
     if (record.id.empty()) {
       continue;
     }
     VariableInfo info;
-    info.definition = {record.id, namespacePath, name, record.expression};
-    info.type = static_cast<VariableType>(record.declaredType->type);
-    info.definition.expectedType = info.type;
-    if (record.declaredType->type == detail::VariableType::Quantity) {
-      info.dimension = record.declaredType->dimension;
-      info.definition.expectedDimension = info.dimension;
+    info.definition = {record.id, namespace_path, name, record.expression};
+    info.type = static_cast<VariableType>(record.declared_type->type);
+    info.definition.expected_type = info.type;
+    if (record.declared_type->type == detail::VariableType::quantity) {
+      info.dimension = record.declared_type->dimension;
+      info.definition.expected_dimension = info.dimension;
     }
     std::visit(
         [&](const auto& value) {
@@ -237,11 +237,11 @@ void CollectVariableInfo(const detail::Variables& variables,
   }
 }
 
-void CollectDeclaredPaths(const std::vector<VariableDefinition>& definitions,
-                          std::map<std::string, std::size_t>& indices,
-                          NamespacePaths& namespacePaths,
-                          std::set<std::string>& declaredVariables) {
-  std::set<std::string> namespacePrefixes;
+void collect_declared_paths(const std::vector<VariableDefinition>& definitions,
+                            std::map<std::string, std::size_t>& indices,
+                            NamespacePaths& namespace_paths,
+                            std::set<std::string>& declared_variables) {
+  std::set<std::string> namespace_prefixes;
   std::set<std::string> ids;
   detail::Variables identifiers;
   for (std::size_t index = 0; index < definitions.size(); ++index) {
@@ -254,73 +254,74 @@ void CollectDeclaredPaths(const std::vector<VariableDefinition>& definitions,
     if (!ids.insert(definition.id).second) {
       throw std::invalid_argument("duplicate variable id: " + definition.id);
     }
-    detail::StoreVariable(identifiers, definition.name,
-                          units::precise_measurement{}, nullptr, {}, {},
-                          !definition.namespacePath.empty());
+    detail::store_variable(identifiers, definition.name,
+                           units::precise_measurement{}, nullptr, {}, {},
+                           !definition.namespace_path.empty());
     identifiers.clear();
-    if (!definition.namespacePath.empty() &&
-        definition.namespacePath.back() == '.') {
+    if (!definition.namespace_path.empty() &&
+        definition.namespace_path.back() == '.') {
       throw std::invalid_argument("invalid namespace path");
     }
     std::string path;
     std::size_t start = 0;
-    while (start < definition.namespacePath.size()) {
-      auto end = definition.namespacePath.find('.', start);
-      auto part = definition.namespacePath.substr(
+    while (start < definition.namespace_path.size()) {
+      auto end = definition.namespace_path.find('.', start);
+      auto part = definition.namespace_path.substr(
           start, end == std::string::npos ? std::string::npos : end - start);
       if (part.empty()) {
         throw std::invalid_argument("invalid namespace path");
       }
-      detail::StoreVariable(identifiers, part, units::precise_measurement{},
-                            nullptr, {}, {}, start != 0);
+      detail::store_variable(identifiers, part, units::precise_measurement{},
+                             nullptr, {}, {}, start != 0);
       identifiers.clear();
       path = path.empty() ? part : path + "." + part;
-      namespacePrefixes.insert(path);
-      namespacePaths.insert(path);
+      namespace_prefixes.insert(path);
+      namespace_paths.insert(path);
       if (end == std::string::npos) {
         break;
       }
       start = end + 1;
     }
-    auto qualifiedName = definition.namespacePath.empty()
-                             ? definition.name
-                             : definition.namespacePath + "." + definition.name;
-    if (!indices.emplace(qualifiedName, index).second) {
-      throw std::invalid_argument("duplicate variable name: " + qualifiedName);
+    auto qualified_name =
+        definition.namespace_path.empty()
+            ? definition.name
+            : definition.namespace_path + "." + definition.name;
+    if (!indices.emplace(qualified_name, index).second) {
+      throw std::invalid_argument("duplicate variable name: " + qualified_name);
     }
-    namespacePaths.insert(qualifiedName);
-    if (definition.namespacePath.empty()) {
-      declaredVariables.insert(definition.name);
+    namespace_paths.insert(qualified_name);
+    if (definition.namespace_path.empty()) {
+      declared_variables.insert(definition.name);
     }
   }
   for (const auto& [path, index] : indices) {
-    if (namespacePrefixes.contains(path)) {
+    if (namespace_prefixes.contains(path)) {
       throw std::invalid_argument("variable conflicts with namespace: " + path);
     }
   }
 }
 
-void CollectReferences(const chaiscript::AST_Node& node,
-                       const std::map<std::string, std::size_t>& indices,
-                       std::set<std::size_t>& dependencies,
-                       bool callTarget = false) {
+void collect_references(const chaiscript::AST_Node& node,
+                        const std::map<std::string, std::size_t>& indices,
+                        std::set<std::size_t>& dependencies,
+                        bool call_target = false) {
   using Type = chaiscript::AST_Node_Type;
   auto children = node.get_children();
   if (node.identifier == Type::Dot_Access && children.size() == 2) {
     std::string path;
-    if (!callTarget && GetMemberPath(node, path)) {
+    if (!call_target && get_member_path(node, path)) {
       if (auto found = indices.find(path); found != indices.end()) {
         dependencies.insert(found->second);
       }
     }
-    CollectReferences(children[0].get(), indices, dependencies);
+    collect_references(children[0].get(), indices, dependencies);
     if (children[1].get().identifier != Type::Id) {
-      CollectReferences(children[1].get(), indices, dependencies);
+      collect_references(children[1].get(), indices, dependencies);
     }
     return;
   }
   if (node.identifier == Type::Id) {
-    if (callTarget) {
+    if (call_target) {
       return;
     }
     if (auto found = indices.find(node.text); found != indices.end()) {
@@ -328,16 +329,16 @@ void CollectReferences(const chaiscript::AST_Node& node,
     }
     return;
   }
-  const bool isCall = node.identifier == Type::Fun_Call ||
-                      node.identifier == Type::Unused_Return_Fun_Call;
+  const bool is_call = node.identifier == Type::Fun_Call ||
+                       node.identifier == Type::Unused_Return_Fun_Call;
   for (std::size_t index = 0; index < children.size(); ++index) {
-    CollectReferences(children[index].get(), indices, dependencies,
-                      isCall && index == 0);
+    collect_references(children[index].get(), indices, dependencies,
+                       is_call && index == 0);
   }
 }
 
-std::size_t SourceOffset(std::string_view source,
-                         const chaiscript::File_Position& position);
+std::size_t source_offset(std::string_view source,
+                          const chaiscript::File_Position& position);
 
 struct SourceEdit {
   std::size_t start;
@@ -346,10 +347,10 @@ struct SourceEdit {
   bool qualified;
 };
 
-void AddReferenceEdit(const chaiscript::AST_Node& node, std::string_view source,
-                      std::string_view replacement, bool qualified,
-                      std::vector<SourceEdit>& edits) {
-  auto start = SourceOffset(source, node.start());
+void add_reference_edit(const chaiscript::AST_Node& node,
+                        std::string_view source, std::string_view replacement,
+                        bool qualified, std::vector<SourceEdit>& edits) {
+  auto start = source_offset(source, node.start());
   if (source.substr(start, node.text.size()) != node.text) {
     throw std::invalid_argument(
         "AST source location does not match identifier");
@@ -358,44 +359,44 @@ void AddReferenceEdit(const chaiscript::AST_Node& node, std::string_view source,
       {start, node.text.size(), std::string(replacement), qualified});
 }
 
-void CollectReferenceEdits(const chaiscript::AST_Node& node,
-                           std::string_view source, std::string_view target,
-                           std::string_view replacement,
-                           std::vector<SourceEdit>& edits,
-                           bool callTarget = false) {
+void collect_reference_edits(const chaiscript::AST_Node& node,
+                             std::string_view source, std::string_view target,
+                             std::string_view replacement,
+                             std::vector<SourceEdit>& edits,
+                             bool call_target = false) {
   using Type = chaiscript::AST_Node_Type;
   auto children = node.get_children();
   if (node.identifier == Type::Dot_Access && children.size() == 2) {
     std::string path;
-    if (!callTarget && GetMemberPath(node, path) && path == target) {
-      AddReferenceEdit(children[1].get(), source, replacement, true, edits);
+    if (!call_target && get_member_path(node, path) && path == target) {
+      add_reference_edit(children[1].get(), source, replacement, true, edits);
     }
-    CollectReferenceEdits(children[0].get(), source, target, replacement,
-                          edits);
-    if (children[1].get().identifier != Type::Id) {
-      CollectReferenceEdits(children[1].get(), source, target, replacement,
+    collect_reference_edits(children[0].get(), source, target, replacement,
                             edits);
+    if (children[1].get().identifier != Type::Id) {
+      collect_reference_edits(children[1].get(), source, target, replacement,
+                              edits);
     }
     return;
   }
   if (node.identifier == Type::Id) {
-    if (!callTarget && node.text == target) {
-      AddReferenceEdit(node, source, replacement, false, edits);
+    if (!call_target && node.text == target) {
+      add_reference_edit(node, source, replacement, false, edits);
     }
     return;
   }
 
-  const bool isCall = node.identifier == Type::Fun_Call ||
-                      node.identifier == Type::Unused_Return_Fun_Call;
+  const bool is_call = node.identifier == Type::Fun_Call ||
+                       node.identifier == Type::Unused_Return_Fun_Call;
   for (std::size_t index = 0; index < children.size(); ++index) {
-    CollectReferenceEdits(children[index].get(), source, target, replacement,
-                          edits, isCall && index == 0);
+    collect_reference_edits(children[index].get(), source, target, replacement,
+                            edits, is_call && index == 0);
   }
 }
 
-detail::VariableValue UnboxVariableValue(chaiscript::ChaiScript& engine,
-                                         const chaiscript::Boxed_Value& value,
-                                         std::string_view name) {
+detail::VariableValue unbox_variable_value(chaiscript::ChaiScript& engine,
+                                           const chaiscript::Boxed_Value& value,
+                                           std::string_view name) {
   auto type = value.get_type_info();
   if (type.bare_equal(chaiscript::user_type<units::precise_measurement>())) {
     return chaiscript::boxed_cast<units::precise_measurement>(value);
@@ -459,120 +460,120 @@ detail::VariableValue UnboxVariableValue(chaiscript::ChaiScript& engine,
   }
 }
 
-const std::set<std::string_view>& SafeFunctions() {
-  static const std::set<std::string_view> safeFunctions{"quantity",
-                                                        "abs",
-                                                        "acos",
-                                                        "acosh",
-                                                        "asin",
-                                                        "asinh",
-                                                        "atan",
-                                                        "atan2",
-                                                        "atanh",
-                                                        "cbrt",
-                                                        "ceil",
-                                                        "copysign",
-                                                        "cos",
-                                                        "cosh",
-                                                        "erf",
-                                                        "erfc",
-                                                        "exp",
-                                                        "exp2",
-                                                        "expm1",
-                                                        "fabs",
-                                                        "fdim",
-                                                        "fma",
-                                                        "floor",
-                                                        "fmax",
-                                                        "fmin",
-                                                        "fmod",
-                                                        "hypot",
-                                                        "ilogb",
-                                                        "isfinite",
-                                                        "isgreater",
-                                                        "isgreaterequal",
-                                                        "isinf",
-                                                        "isless",
-                                                        "islessequal",
-                                                        "islessgreater",
-                                                        "isnan",
-                                                        "isnormal",
-                                                        "isunordered",
-                                                        "ldexp",
-                                                        "lgamma",
-                                                        "llrint",
-                                                        "llround",
-                                                        "log",
-                                                        "log10",
-                                                        "log1p",
-                                                        "log2",
-                                                        "logb",
-                                                        "lrint",
-                                                        "lround",
-                                                        "max",
-                                                        "maximum",
-                                                        "min",
-                                                        "minimum",
-                                                        "nearbyint",
-                                                        "nextafter",
-                                                        "nexttoward",
-                                                        "pow",
-                                                        "remainder",
-                                                        "remquo",
-                                                        "rint",
-                                                        "round",
-                                                        "scalbln",
-                                                        "scalbn",
-                                                        "signbit",
-                                                        "sin",
-                                                        "sinh",
-                                                        "sqrt",
-                                                        "tan",
-                                                        "tanh",
-                                                        "tgamma",
-                                                        "trunc",
-                                                        "Pose",
-                                                        "Translation",
-                                                        "Rotation",
-                                                        "Transform",
-                                                        "Rectangle",
-                                                        "Ellipse",
-                                                        "Inscribed",
-                                                        "Circumscribed",
-                                                        "X",
-                                                        "Y",
-                                                        "RotateBy",
-                                                        "RelativeTo",
-                                                        "TransformBy",
-                                                        "Distance",
-                                                        "Norm",
-                                                        "Radians",
-                                                        "Degrees",
-                                                        "Cos",
-                                                        "Sin",
-                                                        "Tan",
-                                                        "Inverse",
-                                                        "Center",
-                                                        "XWidth",
-                                                        "YWidth",
-                                                        "XSemiAxis",
-                                                        "YSemiAxis",
-                                                        "FocalPoints",
-                                                        "Intersects",
-                                                        "Contains",
-                                                        "Nearest",
-                                                        "RotateAround",
-                                                        "SquaredDistance",
-                                                        "SquaredNorm",
-                                                        "Dot",
-                                                        "Cross",
-                                                        "Angle",
-                                                        "Size"};
-  return safeFunctions;
+const std::set<std::string_view>& safe_functions() {
+  static const std::set<std::string_view> safe_functions{"quantity",
+                                                         "abs",
+                                                         "acos",
+                                                         "acosh",
+                                                         "asin",
+                                                         "asinh",
+                                                         "atan",
+                                                         "atan2",
+                                                         "atanh",
+                                                         "cbrt",
+                                                         "ceil",
+                                                         "copysign",
+                                                         "cos",
+                                                         "cosh",
+                                                         "erf",
+                                                         "erfc",
+                                                         "exp",
+                                                         "exp2",
+                                                         "expm1",
+                                                         "fabs",
+                                                         "fdim",
+                                                         "fma",
+                                                         "floor",
+                                                         "fmax",
+                                                         "fmin",
+                                                         "fmod",
+                                                         "hypot",
+                                                         "ilogb",
+                                                         "isfinite",
+                                                         "isgreater",
+                                                         "isgreaterequal",
+                                                         "isinf",
+                                                         "isless",
+                                                         "islessequal",
+                                                         "islessgreater",
+                                                         "isnan",
+                                                         "isnormal",
+                                                         "isunordered",
+                                                         "ldexp",
+                                                         "lgamma",
+                                                         "llrint",
+                                                         "llround",
+                                                         "log",
+                                                         "log10",
+                                                         "log1p",
+                                                         "log2",
+                                                         "logb",
+                                                         "lrint",
+                                                         "lround",
+                                                         "max",
+                                                         "maximum",
+                                                         "min",
+                                                         "minimum",
+                                                         "nearbyint",
+                                                         "nextafter",
+                                                         "nexttoward",
+                                                         "pow",
+                                                         "remainder",
+                                                         "remquo",
+                                                         "rint",
+                                                         "round",
+                                                         "scalbln",
+                                                         "scalbn",
+                                                         "signbit",
+                                                         "sin",
+                                                         "sinh",
+                                                         "sqrt",
+                                                         "tan",
+                                                         "tanh",
+                                                         "tgamma",
+                                                         "trunc",
+                                                         "Pose",
+                                                         "Translation",
+                                                         "Rotation",
+                                                         "Transform",
+                                                         "Rectangle",
+                                                         "Ellipse",
+                                                         "Inscribed",
+                                                         "Circumscribed",
+                                                         "X",
+                                                         "Y",
+                                                         "RotateBy",
+                                                         "RelativeTo",
+                                                         "TransformBy",
+                                                         "Distance",
+                                                         "Norm",
+                                                         "Radians",
+                                                         "Degrees",
+                                                         "Cos",
+                                                         "Sin",
+                                                         "Tan",
+                                                         "Inverse",
+                                                         "Center",
+                                                         "XWidth",
+                                                         "YWidth",
+                                                         "XSemiAxis",
+                                                         "YSemiAxis",
+                                                         "FocalPoints",
+                                                         "Intersects",
+                                                         "Contains",
+                                                         "Nearest",
+                                                         "RotateAround",
+                                                         "SquaredDistance",
+                                                         "SquaredNorm",
+                                                         "Dot",
+                                                         "Cross",
+                                                         "Angle",
+                                                         "Size"};
+  return safe_functions;
 }
 
-std::string ExpressionTypeName(const chaiscript::ChaiScript& engine,
-                               const chaiscript::Type_Info& type) {
+std::string expression_type_name(const chaiscript::ChaiScript& engine,
+                                 const chaiscript::Type_Info& type) {
   if (type.bare_equal(chaiscript::user_type<wpi::units::meter_t>())) {
     return "Length";
   }
@@ -589,11 +590,11 @@ std::string ExpressionTypeName(const chaiscript::ChaiScript& engine,
   return engine.get_type_name(type);
 }
 
-std::vector<std::string> ExpressionParameterNames(
-    std::string_view name, const std::vector<std::string>& parameterTypes) {
+std::vector<std::string> expression_parameter_names(
+    std::string_view name, const std::vector<std::string>& parameter_types) {
   const auto matches = [&](std::initializer_list<std::string_view> expected) {
-    return parameterTypes.size() == expected.size() &&
-           std::equal(parameterTypes.begin(), parameterTypes.end(),
+    return parameter_types.size() == expected.size() &&
+           std::equal(parameter_types.begin(), parameter_types.end(),
                       expected.begin(),
                       [](const std::string& actual, std::string_view wanted) {
                         return actual == wanted;
@@ -684,25 +685,25 @@ std::vector<std::string> ExpressionParameterNames(
   return {};
 }
 
-void ValidateExpression(const chaiscript::AST_Node& node,
-                        const detail::Variables& variables,
-                        const NamespacePaths& namespacePaths,
-                        const std::set<std::string>& declaredVariables) {
+void validate_expression(const chaiscript::AST_Node& node,
+                         const detail::Variables& variables,
+                         const NamespacePaths& namespace_paths,
+                         const std::set<std::string>& declared_variables) {
   // Calls and operators are restricted to the library's read-only expression
   // surface.
-  const auto& safeFunctions = SafeFunctions();
-  static const std::set<std::string_view> safeOperators{
+  const auto& allowed_functions = safe_functions();
+  static const std::set<std::string_view> safe_operators{
       "+", "-", "*", "/", "^", "==", "!=", "<", "<=", ">", ">=", "!"};
   using Type = chaiscript::AST_Node_Type;
   auto children = node.get_children();
   std::string path;
   // Resolve namespace member chains against declared paths; method calls are
   // checked below.
-  if (node.identifier == Type::Dot_Access && GetMemberPath(node, path)) {
+  if (node.identifier == Type::Dot_Access && get_member_path(node, path)) {
     auto separator = path.find('.');
     if (separator != std::string::npos &&
-        namespacePaths.contains(path.substr(0, separator))) {
-      if (!namespacePaths.contains(path)) {
+        namespace_paths.contains(path.substr(0, separator))) {
+      if (!namespace_paths.contains(path)) {
         throw std::invalid_argument("unknown namespace member: " + path);
       }
       return;
@@ -720,10 +721,10 @@ void ValidateExpression(const chaiscript::AST_Node& node,
       // Bare identifiers must be context values, units, allowed functions, or
       // booleans.
       if (!variables.contains(node.text) &&
-          !declaredVariables.contains(node.text) &&
-          !choreo::expression::UnitRegistry().contains(node.text) &&
-          !choreo::expression::ConstantRegistry().contains(node.text) &&
-          !safeFunctions.contains(node.text) && node.text != "true" &&
+          !declared_variables.contains(node.text) &&
+          !choreo::expression::unit_registry().contains(node.text) &&
+          !choreo::expression::constant_registry().contains(node.text) &&
+          !allowed_functions.contains(node.text) && node.text != "true" &&
           node.text != "false") {
         throw std::invalid_argument("unknown expression identifier: " +
                                     node.text);
@@ -732,7 +733,7 @@ void ValidateExpression(const chaiscript::AST_Node& node,
     case Type::Fun_Call:
       // Reject indirect calls and built-ins such as eval, use, and namespace.
       if (children.empty() || children.front().get().identifier != Type::Id ||
-          !safeFunctions.contains(children.front().get().text)) {
+          !allowed_functions.contains(children.front().get().text)) {
         throw std::invalid_argument(
             "function is not permitted in an expression");
       }
@@ -740,7 +741,7 @@ void ValidateExpression(const chaiscript::AST_Node& node,
     case Type::Binary:
     case Type::Prefix:
       // Exclude mutation operators such as increment and compound assignment.
-      if (!safeOperators.contains(node.text)) {
+      if (!safe_operators.contains(node.text)) {
         throw std::invalid_argument(
             "operator is not permitted in an expression");
       }
@@ -765,13 +766,13 @@ void ValidateExpression(const chaiscript::AST_Node& node,
       throw std::invalid_argument("only read-only expressions are permitted");
   }
   for (const auto& child : children) {
-    ValidateExpression(child.get(), variables, namespacePaths,
-                       declaredVariables);
+    validate_expression(child.get(), variables, namespace_paths,
+                        declared_variables);
   }
 }
 
-std::size_t SourceOffset(std::string_view source,
-                         const chaiscript::File_Position& position) {
+std::size_t source_offset(std::string_view source,
+                          const chaiscript::File_Position& position) {
   if (position.line <= 0 || position.column <= 0) {
     throw std::invalid_argument("invalid setup source location");
   }
@@ -790,7 +791,7 @@ std::size_t SourceOffset(std::string_view source,
   return offset;
 }
 
-bool NeedsRenameSeparator(std::string_view source, const SourceEdit& edit) {
+bool needs_rename_separator(std::string_view source, const SourceEdit& edit) {
   if (edit.qualified || edit.start == 0 || edit.length == 0 ||
       edit.start + edit.length > source.size() || edit.replacement.size() < 2) {
     return false;
@@ -803,8 +804,8 @@ bool NeedsRenameSeparator(std::string_view source, const SourceEdit& edit) {
          std::isdigit(static_cast<unsigned char>(edit.replacement[1]));
 }
 
-std::string ApplyReferenceEdits(std::string_view source,
-                                std::vector<SourceEdit> edits) {
+std::string apply_reference_edits(std::string_view source,
+                                  std::vector<SourceEdit> edits) {
   std::sort(edits.begin(), edits.end(), [](const auto& lhs, const auto& rhs) {
     return lhs.start < rhs.start;
   });
@@ -816,7 +817,7 @@ std::string ApplyReferenceEdits(std::string_view source,
       throw std::invalid_argument("overlapping or invalid AST source edits");
     }
     result.append(source.substr(copied, edit.start - copied));
-    if (NeedsRenameSeparator(source, edit)) {
+    if (needs_rename_separator(source, edit)) {
       result += ' ';
     }
     result.append(edit.replacement);
@@ -826,7 +827,7 @@ std::string ApplyReferenceEdits(std::string_view source,
   return result;
 }
 
-bool IsRenameIdentifier(std::string_view name) {
+bool is_rename_identifier(std::string_view name) {
   if (name.empty() ||
       !(std::isalpha(static_cast<unsigned char>(name.front())) ||
         name.front() == '_')) {
@@ -837,14 +838,14 @@ bool IsRenameIdentifier(std::string_view name) {
   });
 }
 
-void ValidateQualifiedRename(std::string_view target,
-                             std::string_view replacement) {
-  if (!IsRenameIdentifier(replacement)) {
+void validate_qualified_rename(std::string_view target,
+                               std::string_view replacement) {
+  if (!is_rename_identifier(replacement)) {
     throw std::invalid_argument("invalid variable name");
   }
   for (std::size_t start = 0;;) {
     const auto end = target.find('.', start);
-    if (!IsRenameIdentifier(target.substr(
+    if (!is_rename_identifier(target.substr(
             start, end == std::string_view::npos ? end : end - start))) {
       throw std::invalid_argument("invalid qualified variable name");
     }
@@ -855,54 +856,54 @@ void ValidateQualifiedRename(std::string_view target,
   }
 }
 
-std::string RenameReferencesWithAst(std::string_view source,
-                                    std::string_view target,
-                                    std::string_view replacement) {
+std::string rename_references_with_ast(std::string_view source,
+                                       std::string_view target,
+                                       std::string_view replacement) {
   if (std::all_of(source.begin(), source.end(),
                   [](unsigned char ch) { return std::isspace(ch) != 0; })) {
     throw std::invalid_argument("expression is empty");
   }
-  auto parser = MakeExpressionParser();
+  auto parser = make_expression_parser();
   chaiscript::AST_NodePtr parsed;
   try {
     parsed = parser.parse(std::string(source), "expression");
   } catch (const chaiscript::exception::eval_error& error) {
-    throw SyntaxError(error);
+    throw syntax_error(error);
   }
   std::vector<SourceEdit> edits;
-  CollectReferenceEdits(*parsed, source, target, replacement, edits);
-  return ApplyReferenceEdits(source, std::move(edits));
+  collect_reference_edits(*parsed, source, target, replacement, edits);
+  return apply_reference_edits(source, std::move(edits));
 }
 
 template <typename Result, typename Cache>
-Result EvaluateResult(Cache& engineCache, const detail::Variables& variables,
-                      std::string_view source) {
-  std::lock_guard lock(engineCache.mutex);
-  if (!engineCache.cache) {
-    engineCache.cache.emplace();
+Result evaluate_result(Cache& engine_cache, const detail::Variables& variables,
+                       std::string_view source) {
+  std::lock_guard lock(engine_cache.mutex);
+  if (!engine_cache.cache) {
+    engine_cache.cache.emplace();
   }
-  auto& cache = *engineCache.cache;
+  auto& cache = *engine_cache.cache;
   chaiscript::AST_NodePtr parsed;
   try {
     parsed = cache.parser.parse(std::string(source), "expression");
   } catch (const chaiscript::exception::eval_error& error) {
-    throw SyntaxError(error);
+    throw syntax_error(error);
   }
-  NamespacePaths namespacePaths;
-  CollectNamespacePaths(variables, "", namespacePaths);
-  std::set<std::string> declaredVariables;
+  NamespacePaths namespace_paths;
+  collect_namespace_paths(variables, "", namespace_paths);
+  std::set<std::string> declared_variables;
   for (const auto& [name, _] : variables) {
-    declaredVariables.insert(name);
+    declared_variables.insert(name);
   }
-  ValidateExpression(*parsed, variables, namespacePaths, declaredVariables);
-  cache.engine.set_state(cache.initialState);
-  cache.engine.set_locals(cache.initialLocals);
-  detail::ConfigureGlobals(cache.engine, variables);
+  validate_expression(*parsed, variables, namespace_paths, declared_variables);
+  cache.engine.set_state(cache.initial_state);
+  cache.engine.set_locals(cache.initial_locals);
+  detail::configure_globals(cache.engine, variables);
   auto result = [&]() -> Result {
     try {
-      auto boxed = EvaluateAst(cache.engine, *parsed);
+      auto boxed = evaluate_ast(cache.engine, *parsed);
       if constexpr (std::is_same_v<Result, detail::Polygon>) {
-        auto value = UnboxVariableValue(cache.engine, boxed, "expression");
+        auto value = unbox_variable_value(cache.engine, boxed, "expression");
         if (auto* polygon = std::get_if<detail::Polygon>(&value)) {
           return std::move(*polygon);
         }
@@ -912,8 +913,8 @@ Result EvaluateResult(Cache& engineCache, const detail::Variables& variables,
         if (boxed.get_type_info().bare_equal(chaiscript::user_type<bool>())) {
           return chaiscript::boxed_cast<bool>(boxed);
         }
-        auto value = UnboxVariableValue(cache.engine, boxed, "expression");
-        detail::ValidateGeometry(value);
+        auto value = unbox_variable_value(cache.engine, boxed, "expression");
+        detail::validate_geometry(value);
         return std::visit(
             [](auto&& item) -> Result {
               using T = std::decay_t<decltype(item)>;
@@ -928,14 +929,14 @@ Result EvaluateResult(Cache& engineCache, const detail::Variables& variables,
         return cache.engine.template boxed_cast<Result>(boxed);
       }
     } catch (const chaiscript::exception::eval_error& error) {
-      throw SyntaxError(error);
+      throw syntax_error(error);
     }
   }();
   if constexpr (std::is_constructible_v<detail::VariableValue, Result> &&
                 !std::is_same_v<Result, units::precise_measurement> &&
                 !std::is_same_v<Result, bool>) {
     detail::VariableValue geometry{std::move(result)};
-    detail::ValidateGeometry(geometry);
+    detail::validate_geometry(geometry);
     return std::get<Result>(std::move(geometry));
   }
   return result;
@@ -945,7 +946,7 @@ Result EvaluateResult(Cache& engineCache, const detail::Variables& variables,
 
 struct EvaluationContext::Impl {
   detail::Variables variables;
-  ExpressionDependencyGraph dependencyGraph;
+  ExpressionDependencyGraph dependency_graph;
 };
 
 struct EvaluationContext::EngineCache {
@@ -954,23 +955,23 @@ struct EvaluationContext::EngineCache {
 };
 
 EvaluationContext::EvaluationContext()
-    : engineCache_(std::make_shared<EngineCache>()) {}
+    : m_engine_cache(std::make_shared<EngineCache>()) {}
 
 EvaluationContext::EvaluationContext(EvaluationContext&& other) noexcept
-    : impl_(std::move(other.impl_)), engineCache_(other.engineCache_) {}
+    : m_impl(std::move(other.m_impl)), m_engine_cache(other.m_engine_cache) {}
 
 EvaluationContext& EvaluationContext::operator=(
     EvaluationContext&& other) noexcept {
   if (this != &other) {
-    impl_ = std::move(other.impl_);
-    engineCache_ = other.engineCache_;
+    m_impl = std::move(other.m_impl);
+    m_engine_cache = other.m_engine_cache;
   }
   return *this;
 }
 
-static void ValidateVariableRename(std::string_view oldName,
-                                   std::string_view newName) {
-  static const std::set<std::string> reservedNames = [] {
+static void validate_variable_rename(std::string_view old_name,
+                                     std::string_view new_name) {
+  static const std::set<std::string> reserved_names = [] {
     CachedEngine engine;
     std::set<std::string> names;
     for (const auto& [name, value] : engine.engine.get_scripting_objects()) {
@@ -978,69 +979,70 @@ static void ValidateVariableRename(std::string_view oldName,
     }
     return names;
   }();
-  for (auto name : {oldName, newName}) {
+  for (auto name : {old_name, new_name}) {
     detail::Variables variable;
-    detail::StoreVariable(variable, std::string(name),
-                          units::precise_measurement{});
+    detail::store_variable(variable, std::string(name),
+                           units::precise_measurement{});
     if (!chaiscript::Name_Validator::valid_object_name(name) ||
-        reservedNames.contains(std::string(name))) {
+        reserved_names.contains(std::string(name))) {
       throw std::invalid_argument("invalid variable name: " +
                                   std::string(name));
     }
   }
 }
 
-std::string RenameVariableReferences(std::string_view source,
-                                     std::string_view oldName,
-                                     std::string_view newName) {
-  ValidateVariableRename(oldName, newName);
-  return RenameReferencesWithAst(source, oldName, newName);
+std::string rename_variable_references(std::string_view source,
+                                       std::string_view old_name,
+                                       std::string_view new_name) {
+  validate_variable_rename(old_name, new_name);
+  return rename_references_with_ast(source, old_name, new_name);
 }
 
-void EvaluationContext::SetVariables(
+void EvaluationContext::set_variables(
     std::vector<VariableDefinition> definitions) {
   std::map<std::string, std::size_t> indices;
-  NamespacePaths namespacePaths;
-  std::set<std::string> declaredVariables;
-  CollectDeclaredPaths(definitions, indices, namespacePaths, declaredVariables);
+  NamespacePaths namespace_paths;
+  std::set<std::string> declared_variables;
+  collect_declared_paths(definitions, indices, namespace_paths,
+                         declared_variables);
 
-  auto parser = MakeExpressionParser();
+  auto parser = make_expression_parser();
   std::vector<chaiscript::AST_NodePtr> expressions;
   expressions.reserve(definitions.size());
   for (const auto& definition : definitions) {
     try {
       expressions.push_back(parser.parse(definition.expression, "expression"));
     } catch (const chaiscript::exception::eval_error& error) {
-      throw VariableEvaluationError{definition.id, SyntaxError(error).what()};
+      throw VariableEvaluationError{definition.id, syntax_error(error).what()};
     } catch (const std::logic_error& error) {
       throw VariableEvaluationError{definition.id, error.what()};
     }
   }
 
   std::vector<std::set<std::size_t>> dependents(definitions.size());
-  std::vector<std::size_t> dependencyCounts(definitions.size());
-  std::vector<std::string> variableIds;
-  variableIds.reserve(definitions.size());
-  ExpressionDependencyGraph dependencyGraph;
+  std::vector<std::size_t> dependency_counts(definitions.size());
+  std::vector<std::string> variable_ids;
+  variable_ids.reserve(definitions.size());
+  ExpressionDependencyGraph dependency_graph;
   for (const auto& definition : definitions) {
-    dependencyGraph.AddNode(definition.id);
-    variableIds.push_back(definition.id);
+    dependency_graph.add_node(definition.id);
+    variable_ids.push_back(definition.id);
   }
   for (std::size_t index = 0; index < definitions.size(); ++index) {
     std::set<std::size_t> dependencies;
-    CollectReferences(*expressions[index], indices, dependencies);
-    dependencyCounts[index] = dependencies.size();
-    ExpressionDependencyGraph::Names dependencyNames;
+    collect_references(*expressions[index], indices, dependencies);
+    dependency_counts[index] = dependencies.size();
+    ExpressionDependencyGraph::Names dependency_names;
     for (auto dependency : dependencies) {
       dependents[dependency].insert(index);
-      dependencyNames.insert(variableIds[dependency]);
+      dependency_names.insert(variable_ids[dependency]);
     }
-    dependencyGraph.SetDependencies(variableIds[index],
-                                    std::move(dependencyNames));
+    dependency_graph.set_dependencies(variable_ids[index],
+                                      std::move(dependency_names));
   }
   std::set<std::size_t> ready;
   for (std::size_t index = 0; index < definitions.size(); ++index) {
-    if (dependencyCounts[index] == 0) {
+    if (dependency_counts[index] == 0) {
       ready.insert(index);
     }
   }
@@ -1051,7 +1053,7 @@ void EvaluationContext::SetVariables(
     ready.erase(ready.begin());
     order.push_back(index);
     for (auto dependent : dependents[index]) {
-      if (--dependencyCounts[dependent] == 0) {
+      if (--dependency_counts[dependent] == 0) {
         ready.insert(dependent);
       }
     }
@@ -1060,47 +1062,47 @@ void EvaluationContext::SetVariables(
     throw std::invalid_argument("cyclic variable dependency");
   }
 
-  static const detail::Variables emptyVariables;
-  const auto& oldVariables = impl_ ? impl_->variables : emptyVariables;
+  static const detail::Variables empty_variables;
+  const auto& old_variables = m_impl ? m_impl->variables : empty_variables;
   auto replacement = std::make_shared<Impl>();
-  replacement->dependencyGraph = std::move(dependencyGraph);
-  for (const auto& [name, record] : oldVariables) {
+  replacement->dependency_graph = std::move(dependency_graph);
+  for (const auto& [name, record] : old_variables) {
     if (record.id.empty() &&
         !std::holds_alternative<detail::NamespacePtr>(record.value)) {
       replacement->variables.emplace(name, record);
-      declaredVariables.insert(name);
+      declared_variables.insert(name);
     }
   }
   std::map<std::string, std::shared_ptr<detail::NamespaceValues>> namespaces;
-  std::function<void(const std::string&)> ensureNamespace;
-  ensureNamespace = [&](const std::string& path) {
+  std::function<void(const std::string&)> ensure_namespace;
+  ensure_namespace = [&](const std::string& path) {
     auto existing = namespaces.find(path);
     if (existing != namespaces.end()) {
       return;
     }
     auto separator = path.rfind('.');
-    auto parentPath = separator == std::string::npos
-                          ? std::string{}
-                          : path.substr(0, separator);
+    auto parent_path = separator == std::string::npos
+                           ? std::string{}
+                           : path.substr(0, separator);
     auto name =
         separator == std::string::npos ? path : path.substr(separator + 1);
     detail::Variables* members = &replacement->variables;
-    if (!parentPath.empty()) {
-      ensureNamespace(parentPath);
-      members = &namespaces.at(parentPath)->members;
+    if (!parent_path.empty()) {
+      ensure_namespace(parent_path);
+      members = &namespaces.at(parent_path)->members;
     }
     auto value = std::make_shared<detail::NamespaceValues>();
-    detail::StoreVariable(*members, name, detail::NamespacePtr{value}, nullptr,
-                          {}, {}, !parentPath.empty());
+    detail::store_variable(*members, name, detail::NamespacePtr{value}, nullptr,
+                           {}, {}, !parent_path.empty());
     namespaces.emplace(path, std::move(value));
   };
   for (const auto& definition : definitions) {
     std::size_t start = 0;
-    while (start < definition.namespacePath.size()) {
-      auto end = definition.namespacePath.find('.', start);
-      auto path = definition.namespacePath.substr(
-          0, end == std::string::npos ? definition.namespacePath.size() : end);
-      ensureNamespace(path);
+    while (start < definition.namespace_path.size()) {
+      auto end = definition.namespace_path.find('.', start);
+      auto path = definition.namespace_path.substr(
+          0, end == std::string::npos ? definition.namespace_path.size() : end);
+      ensure_namespace(path);
       if (end == std::string::npos) {
         break;
       }
@@ -1113,119 +1115,119 @@ void EvaluationContext::SetVariables(
                                    {chaiscript::Options::No_Load_Modules,
                                     chaiscript::Options::No_External_Scripts},
                                    {chaiscript::Library_Options::No_IO}};
-  detail::ConfigureEngine(evaluator, replacement->variables);
+  detail::configure_engine(evaluator, replacement->variables);
   for (auto index : order) {
     const auto& definition = definitions[index];
     try {
-      auto qualifiedName =
-          definition.namespacePath.empty()
+      auto qualified_name =
+          definition.namespace_path.empty()
               ? definition.name
-              : definition.namespacePath + "." + definition.name;
-      ValidateExpression(*expressions[index], replacement->variables,
-                         namespacePaths, declaredVariables);
-      detail::ConfigureGlobals(evaluator, replacement->variables);
+              : definition.namespace_path + "." + definition.name;
+      validate_expression(*expressions[index], replacement->variables,
+                          namespace_paths, declared_variables);
+      detail::configure_globals(evaluator, replacement->variables);
       chaiscript::Boxed_Value boxed;
       try {
-        boxed = EvaluateAst(evaluator, *expressions[index]);
+        boxed = evaluate_ast(evaluator, *expressions[index]);
       } catch (const chaiscript::exception::eval_error& error) {
-        throw SyntaxError(error);
+        throw syntax_error(error);
       }
-      auto value = UnboxVariableValue(evaluator, boxed, qualifiedName);
-      const auto actualType = detail::GetDeclaredType(value);
-      if (definition.expectedType) {
-        const auto expectedType =
-            static_cast<detail::VariableType>(*definition.expectedType);
-        if (expectedType != actualType.type) {
+      auto value = unbox_variable_value(evaluator, boxed, qualified_name);
+      const auto actual_type = detail::get_declared_type(value);
+      if (definition.expected_type) {
+        const auto expected_type =
+            static_cast<detail::VariableType>(*definition.expected_type);
+        if (expected_type != actual_type.type) {
           throw std::invalid_argument(
               "variable type does not match its persisted declaration: " +
-              qualifiedName);
+              qualified_name);
         }
-        if (expectedType == detail::VariableType::Quantity) {
-          if (!definition.expectedDimension ||
-              definition.expectedDimension->base_units() !=
-                  actualType.dimension.base_units()) {
+        if (expected_type == detail::VariableType::quantity) {
+          if (!definition.expected_dimension ||
+              definition.expected_dimension->base_units() !=
+                  actual_type.dimension.base_units()) {
             throw std::invalid_argument(
                 "variable dimension does not match its persisted "
                 "declaration: " +
-                qualifiedName);
+                qualified_name);
           }
-        } else if (definition.expectedDimension) {
+        } else if (definition.expected_dimension) {
           throw std::invalid_argument(
               "geometry variable cannot declare a scalar dimension: " +
-              qualifiedName);
+              qualified_name);
         }
-      } else if (definition.expectedDimension) {
+      } else if (definition.expected_dimension) {
         throw std::invalid_argument(
             "variable dimension requires a declared quantity type: " +
-            qualifiedName);
+            qualified_name);
       }
-      const auto* previous = FindVariableById(oldVariables, definition.id);
+      const auto* previous = find_variable_by_id(old_variables, definition.id);
       detail::Variables* destination = &replacement->variables;
-      if (!definition.namespacePath.empty()) {
-        destination = &namespaces.at(definition.namespacePath)->members;
+      if (!definition.namespace_path.empty()) {
+        destination = &namespaces.at(definition.namespace_path)->members;
       }
-      detail::StoreVariable(*destination, definition.name, std::move(value),
-                            previous, definition.id, definition.expression,
-                            !definition.namespacePath.empty());
+      detail::store_variable(*destination, definition.name, std::move(value),
+                             previous, definition.id, definition.expression,
+                             !definition.namespace_path.empty());
     } catch (const std::logic_error& error) {
       throw VariableEvaluationError{definition.id, error.what()};
     }
   }
-  impl_ = std::move(replacement);
+  m_impl = std::move(replacement);
 }
 
-std::vector<VariableInfo> EvaluationContext::GetVariables() const {
+std::vector<VariableInfo> EvaluationContext::get_variables() const {
   std::vector<VariableInfo> result;
-  if (impl_) {
-    CollectVariableInfo(impl_->variables, "", result);
+  if (m_impl) {
+    collect_variable_info(m_impl->variables, "", result);
   }
   return result;
 }
 
-bool EvaluationContext::HasGeometryVariable(std::string_view path) const {
-  return impl_ && FindVariableRecord(impl_->variables, path);
+bool EvaluationContext::has_geometry_variable(std::string_view path) const {
+  return m_impl && find_variable_record(m_impl->variables, path);
 }
 
-std::vector<std::string> EvaluationContext::FindReferences(
-    std::string_view variableId) const {
-  const auto variables = GetVariables();
+std::vector<std::string> EvaluationContext::find_references(
+    std::string_view variable_id) const {
+  const auto variables = get_variables();
   auto target = std::find_if(variables.begin(), variables.end(),
                              [&](const auto& variable) {
-                               return variable.definition.id == variableId;
+                               return variable.definition.id == variable_id;
                              });
   if (target == variables.end()) {
     throw std::invalid_argument("unknown variable id: " +
-                                std::string(variableId));
+                                std::string(variable_id));
   }
-  const auto dependentIds =
-      impl_ ? impl_->dependencyGraph.DependentsOf(variableId)
-            : ExpressionDependencyGraph::Names{};
+  const auto dependent_ids =
+      m_impl ? m_impl->dependency_graph.dependents_of(variable_id)
+             : ExpressionDependencyGraph::Names{};
   std::vector<std::string> references;
   for (const auto& variable : variables) {
-    if (variable.definition.id != variableId &&
-        dependentIds.contains(variable.definition.id)) {
+    if (variable.definition.id != variable_id &&
+        dependent_ids.contains(variable.definition.id)) {
       references.push_back(variable.definition.id);
     }
   }
   return references;
 }
 
-ExpressionAnalysis EvaluationContext::Analyze(std::string_view source) const {
+ExpressionAnalysis EvaluationContext::analyze(std::string_view source) const {
   ExpressionAnalysis result;
   if (std::all_of(source.begin(), source.end(),
                   [](unsigned char ch) { return std::isspace(ch) != 0; })) {
     result.diagnostic =
-        ExpressionDiagnostic{ExpressionDiagnostic::Kind::Incomplete,
+        ExpressionDiagnostic{ExpressionDiagnostic::Kind::incomplete,
                              "expression is empty", source.size()};
     return result;
   }
-  auto parser = MakeExpressionParser();
+  auto parser = make_expression_parser();
   chaiscript::AST_NodePtr parsed;
   try {
     parsed = parser.parse(std::string(source), "expression");
   } catch (const chaiscript::exception::eval_error& error) {
     const auto description =
-        choreo::expression::DescribeParseError(source, error);
+        choreo::expression::describe_parse_error(source, error);
     const bool incomplete =
         description.offset == source.size() &&
         (description.message.find("Incomplete") != std::string::npos ||
@@ -1233,29 +1235,29 @@ ExpressionAnalysis EvaluationContext::Analyze(std::string_view source) const {
          description.message == "Unexpected value in parameter list" ||
          description.message == "Unexpected value in container");
     result.diagnostic =
-        ExpressionDiagnostic{incomplete ? ExpressionDiagnostic::Kind::Incomplete
-                                        : ExpressionDiagnostic::Kind::Syntax,
+        ExpressionDiagnostic{incomplete ? ExpressionDiagnostic::Kind::incomplete
+                                        : ExpressionDiagnostic::Kind::syntax,
                              description.message, description.offset};
     return result;
   }
-  const auto variables = GetVariables();
+  const auto variables = get_variables();
   std::map<std::string, std::size_t> indices;
   for (std::size_t index = 0; index < variables.size(); ++index) {
     const auto& definition = variables[index].definition;
-    const auto path = definition.namespacePath.empty()
+    const auto path = definition.namespace_path.empty()
                           ? definition.name
-                          : definition.namespacePath + "." + definition.name;
+                          : definition.namespace_path + "." + definition.name;
     indices.emplace(path, index);
   }
   std::set<std::size_t> dependencies;
-  CollectReferences(*parsed, indices, dependencies);
+  collect_references(*parsed, indices, dependencies);
   for (auto index : dependencies) {
     result.dependencies.push_back(variables[index].definition.id);
   }
   try {
-    static const detail::Variables emptyVariables;
-    result.value = EvaluateResult<std::variant<bool, VariableValue>>(
-        *engineCache_, impl_ ? impl_->variables : emptyVariables, source);
+    static const detail::Variables empty_variables;
+    result.value = evaluate_result<std::variant<bool, VariableValue>>(
+        *m_engine_cache, m_impl ? m_impl->variables : empty_variables, source);
     if (const auto* value = std::get_if<VariableValue>(&*result.value)) {
       result.type = static_cast<VariableType>(value->index());
       if (const auto* quantity =
@@ -1265,29 +1267,29 @@ ExpressionAnalysis EvaluationContext::Analyze(std::string_view source) const {
     }
   } catch (const chaiscript::exception::bad_boxed_cast& error) {
     result.diagnostic = ExpressionDiagnostic{
-        ExpressionDiagnostic::Kind::Evaluation, error.what(), std::nullopt};
+        ExpressionDiagnostic::Kind::evaluation, error.what(), std::nullopt};
   } catch (const std::logic_error& error) {
     result.diagnostic = ExpressionDiagnostic{
-        ExpressionDiagnostic::Kind::Evaluation, error.what(), std::nullopt};
+        ExpressionDiagnostic::Kind::evaluation, error.what(), std::nullopt};
   }
   return result;
 }
 
-ExpressionMetadata EvaluationContext::GetExpressionMetadata() const {
+ExpressionMetadata EvaluationContext::get_expression_metadata() const {
   ExpressionMetadata metadata;
-  metadata.variables = GetVariables();
-  for (const auto& [name, unit] : choreo::expression::UnitRegistry()) {
+  metadata.variables = get_variables();
+  for (const auto& [name, unit] : choreo::expression::unit_registry()) {
     metadata.units.push_back(name);
-    metadata.unitDimensions.emplace(name, unit);
+    metadata.unit_dimensions.emplace(name, unit);
   }
-  std::lock_guard lock(engineCache_->mutex);
-  if (!engineCache_->cache) {
-    engineCache_->cache.emplace();
+  std::lock_guard lock(m_engine_cache->mutex);
+  if (!m_engine_cache->cache) {
+    m_engine_cache->cache.emplace();
   }
-  const auto& engine = engineCache_->cache->engine;
+  const auto& engine = m_engine_cache->cache->engine;
   const auto objects = engine.get_function_objects();
-  for (const auto name : SafeFunctions()) {
-    const auto& aliases = choreo::expression::QuantityFunctionAliases();
+  for (const auto name : safe_functions()) {
+    const auto& aliases = choreo::expression::quantity_function_aliases();
     const auto alias = aliases.find(std::string(name));
     const auto found = objects.find(alias == aliases.end() ? std::string(name)
                                                            : alias->second);
@@ -1305,18 +1307,19 @@ ExpressionMetadata EvaluationContext::GetExpressionMetadata() const {
           std::string(name), "dynamic", {}, overload->get_arity() < 0};
       const auto& types = overload->get_param_types();
       if (!types.empty()) {
-        signature.returnType = ExpressionTypeName(engine, types.front());
+        signature.return_type = expression_type_name(engine, types.front());
         for (auto type = std::next(types.begin()); type != types.end();
              ++type) {
-          signature.parameterTypes.push_back(ExpressionTypeName(engine, *type));
+          signature.parameter_types.push_back(
+              expression_type_name(engine, *type));
         }
       }
-      signature.parameterNames =
-          ExpressionParameterNames(signature.name, signature.parameterTypes);
+      signature.parameter_names =
+          expression_parameter_names(signature.name, signature.parameter_types);
       if ((signature.name == "Rotation" || signature.name == "Translation") &&
-          signature.parameterTypes.size() == 1) {
-        const auto& receiver = signature.parameterTypes.front();
-        signature.isMethod =
+          signature.parameter_types.size() == 1) {
+        const auto& receiver = signature.parameter_types.front();
+        signature.is_method =
             receiver == "Pose" || receiver == "Transform" ||
             (signature.name == "Rotation" &&
              (receiver == "Rectangle" || receiver == "Ellipse"));
@@ -1327,189 +1330,189 @@ ExpressionMetadata EvaluationContext::GetExpressionMetadata() const {
   return metadata;
 }
 
-std::string RenameQualifiedVariableReferences(std::string_view source,
-                                              std::string_view qualifiedName,
-                                              std::string_view newName) {
-  ValidateQualifiedRename(qualifiedName, newName);
-  return RenameReferencesWithAst(source, qualifiedName, newName);
+std::string rename_qualified_variable_references(
+    std::string_view source, std::string_view qualified_name,
+    std::string_view new_name) {
+  validate_qualified_rename(qualified_name, new_name);
+  return rename_references_with_ast(source, qualified_name, new_name);
 }
 
-void EvaluationContext::RenameVariable(std::string_view variableId,
-                                       std::string newName) {
-  auto variables = GetVariables();
+void EvaluationContext::rename_variable(std::string_view variable_id,
+                                        std::string new_name) {
+  auto variables = get_variables();
   auto target = std::find_if(variables.begin(), variables.end(),
                              [&](const auto& variable) {
-                               return variable.definition.id == variableId;
+                               return variable.definition.id == variable_id;
                              });
   if (target == variables.end()) {
     throw std::invalid_argument("unknown variable id: " +
-                                std::string(variableId));
+                                std::string(variable_id));
   }
-  auto oldName =
-      target->definition.namespacePath.empty()
+  auto old_name =
+      target->definition.namespace_path.empty()
           ? target->definition.name
-          : target->definition.namespacePath + "." + target->definition.name;
-  ExpressionDependencyGraph::Names dependentIds;
-  if (impl_) {
-    dependentIds = impl_->dependencyGraph.DependentsOf(variableId);
+          : target->definition.namespace_path + "." + target->definition.name;
+  ExpressionDependencyGraph::Names dependent_ids;
+  if (m_impl) {
+    dependent_ids = m_impl->dependency_graph.dependents_of(variable_id);
   }
-  detail::Variables validateName;
-  detail::StoreVariable(validateName, newName, units::precise_measurement{},
-                        nullptr, {}, {},
-                        !target->definition.namespacePath.empty());
-  target->definition.name = std::move(newName);
+  detail::Variables validate_name;
+  detail::store_variable(validate_name, new_name, units::precise_measurement{},
+                         nullptr, {}, {},
+                         !target->definition.namespace_path.empty());
+  target->definition.name = std::move(new_name);
   for (auto& variable : variables) {
-    if (variable.definition.id == variableId ||
-        !dependentIds.contains(variable.definition.id)) {
+    if (variable.definition.id == variable_id ||
+        !dependent_ids.contains(variable.definition.id)) {
       continue;
     }
-    variable.definition.expression = RenameQualifiedVariableReferences(
-        variable.definition.expression, oldName, target->definition.name);
+    variable.definition.expression = rename_qualified_variable_references(
+        variable.definition.expression, old_name, target->definition.name);
   }
   std::vector<VariableDefinition> definitions;
   definitions.reserve(variables.size());
   for (auto& variable : variables) {
     definitions.push_back(std::move(variable.definition));
   }
-  SetVariables(std::move(definitions));
+  set_variables(std::move(definitions));
 }
 
-EvaluationContext::Impl& EvaluationContext::MutableImpl() {
-  if (!impl_) {
-    impl_ = std::make_shared<Impl>();
-  } else if (impl_.use_count() > 1) {
-    impl_ = std::make_shared<Impl>(*impl_);
+EvaluationContext::Impl& EvaluationContext::mutable_impl() {
+  if (!m_impl) {
+    m_impl = std::make_shared<Impl>();
+  } else if (m_impl.use_count() > 1) {
+    m_impl = std::make_shared<Impl>(*m_impl);
   }
-  return *impl_;
+  return *m_impl;
 }
 
-void EvaluationContext::SetVariable(std::string name,
-                                    units::precise_measurement value) {
-  auto& variables = MutableImpl().variables;
+void EvaluationContext::set_variable(std::string name,
+                                     units::precise_measurement value) {
+  auto& variables = mutable_impl().variables;
   auto existing = variables.find(name);
-  detail::StoreVariable(
+  detail::store_variable(
       variables, std::move(name), std::move(value),
       existing == variables.end() ? nullptr : &existing->second);
 }
 
-void EvaluationContext::SetVariable(std::string name, Pose value) {
-  auto& variables = MutableImpl().variables;
+void EvaluationContext::set_variable(std::string name, Pose value) {
+  auto& variables = mutable_impl().variables;
   auto existing = variables.find(name);
-  detail::StoreVariable(
+  detail::store_variable(
       variables, std::move(name), std::move(value),
       existing == variables.end() ? nullptr : &existing->second);
 }
 
-void EvaluationContext::SetVariable(std::string name, Translation value) {
-  auto& variables = MutableImpl().variables;
+void EvaluationContext::set_variable(std::string name, Translation value) {
+  auto& variables = mutable_impl().variables;
   auto existing = variables.find(name);
-  detail::StoreVariable(
+  detail::store_variable(
       variables, std::move(name), std::move(value),
       existing == variables.end() ? nullptr : &existing->second);
 }
 
-void EvaluationContext::SetVariable(std::string name,
-                                    wpi::math::Polygon2d value) {
-  auto& variables = MutableImpl().variables;
+void EvaluationContext::set_variable(std::string name,
+                                     wpi::math::Polygon2d value) {
+  auto& variables = mutable_impl().variables;
   auto existing = variables.find(name);
-  detail::StoreVariable(
+  detail::store_variable(
       variables, std::move(name), std::move(value),
       existing == variables.end() ? nullptr : &existing->second);
 }
 
-void EvaluationContext::SetVariable(std::string name, Rotation value) {
-  auto& variables = MutableImpl().variables;
+void EvaluationContext::set_variable(std::string name, Rotation value) {
+  auto& variables = mutable_impl().variables;
   auto existing = variables.find(name);
-  detail::StoreVariable(
+  detail::store_variable(
       variables, std::move(name), std::move(value),
       existing == variables.end() ? nullptr : &existing->second);
 }
 
-void EvaluationContext::SetVariable(std::string name, Transform value) {
-  auto& variables = MutableImpl().variables;
+void EvaluationContext::set_variable(std::string name, Transform value) {
+  auto& variables = mutable_impl().variables;
   auto existing = variables.find(name);
-  detail::StoreVariable(
+  detail::store_variable(
       variables, std::move(name), std::move(value),
       existing == variables.end() ? nullptr : &existing->second);
 }
 
-void EvaluationContext::SetVariable(std::string name, Rectangle value) {
-  auto& variables = MutableImpl().variables;
+void EvaluationContext::set_variable(std::string name, Rectangle value) {
+  auto& variables = mutable_impl().variables;
   auto existing = variables.find(name);
-  detail::StoreVariable(
+  detail::store_variable(
       variables, std::move(name), std::move(value),
       existing == variables.end() ? nullptr : &existing->second);
 }
 
-void EvaluationContext::SetVariable(std::string name, Ellipse value) {
-  auto& variables = MutableImpl().variables;
+void EvaluationContext::set_variable(std::string name, Ellipse value) {
+  auto& variables = mutable_impl().variables;
   auto existing = variables.find(name);
-  detail::StoreVariable(
+  detail::store_variable(
       variables, std::move(name), std::move(value),
       existing == variables.end() ? nullptr : &existing->second);
 }
 
-units::precise_measurement EvaluationContext::Evaluate(
+units::precise_measurement EvaluationContext::evaluate(
     std::string_view source,
-    std::optional<units::precise_unit> expectedDimension) const {
-  static const detail::Variables emptyVariables;
-  auto result = EvaluateResult<units::precise_measurement>(
-      *engineCache_, impl_ ? impl_->variables : emptyVariables, source);
-  if (expectedDimension &&
-      result.units().base_units() != expectedDimension->base_units()) {
+    std::optional<units::precise_unit> expected_dimension) const {
+  static const detail::Variables empty_variables;
+  auto result = evaluate_result<units::precise_measurement>(
+      *m_engine_cache, m_impl ? m_impl->variables : empty_variables, source);
+  if (expected_dimension &&
+      result.units().base_units() != expected_dimension->base_units()) {
     throw std::invalid_argument("expression result has unexpected dimension");
   }
   return result;
 }
 
-bool EvaluationContext::EvaluateBoolean(std::string_view source) const {
-  static const detail::Variables emptyVariables;
-  return EvaluateResult<bool>(
-      *engineCache_, impl_ ? impl_->variables : emptyVariables, source);
+bool EvaluationContext::evaluate_boolean(std::string_view source) const {
+  static const detail::Variables empty_variables;
+  return evaluate_result<bool>(
+      *m_engine_cache, m_impl ? m_impl->variables : empty_variables, source);
 }
 
-Pose EvaluationContext::EvaluatePose(std::string_view source) const {
-  static const detail::Variables emptyVariables;
-  return EvaluateResult<Pose>(
-      *engineCache_, impl_ ? impl_->variables : emptyVariables, source);
+Pose EvaluationContext::evaluate_pose(std::string_view source) const {
+  static const detail::Variables empty_variables;
+  return evaluate_result<Pose>(
+      *m_engine_cache, m_impl ? m_impl->variables : empty_variables, source);
 }
 
-Translation EvaluationContext::EvaluateTranslation(
+Translation EvaluationContext::evaluate_translation(
     std::string_view source) const {
-  static const detail::Variables emptyVariables;
-  return EvaluateResult<Translation>(
-      *engineCache_, impl_ ? impl_->variables : emptyVariables, source);
+  static const detail::Variables empty_variables;
+  return evaluate_result<Translation>(
+      *m_engine_cache, m_impl ? m_impl->variables : empty_variables, source);
 }
 
-wpi::math::Polygon2d EvaluationContext::EvaluatePolygon(
+wpi::math::Polygon2d EvaluationContext::evaluate_polygon(
     std::string_view source) const {
-  static const detail::Variables emptyVariables;
-  return EvaluateResult<detail::Polygon>(
-      *engineCache_, impl_ ? impl_->variables : emptyVariables, source);
+  static const detail::Variables empty_variables;
+  return evaluate_result<detail::Polygon>(
+      *m_engine_cache, m_impl ? m_impl->variables : empty_variables, source);
 }
 
-Rotation EvaluationContext::EvaluateRotation(std::string_view source) const {
-  static const detail::Variables emptyVariables;
-  return EvaluateResult<Rotation>(
-      *engineCache_, impl_ ? impl_->variables : emptyVariables, source);
+Rotation EvaluationContext::evaluate_rotation(std::string_view source) const {
+  static const detail::Variables empty_variables;
+  return evaluate_result<Rotation>(
+      *m_engine_cache, m_impl ? m_impl->variables : empty_variables, source);
 }
 
-Transform EvaluationContext::EvaluateTransform(std::string_view source) const {
-  static const detail::Variables emptyVariables;
-  return EvaluateResult<Transform>(
-      *engineCache_, impl_ ? impl_->variables : emptyVariables, source);
+Transform EvaluationContext::evaluate_transform(std::string_view source) const {
+  static const detail::Variables empty_variables;
+  return evaluate_result<Transform>(
+      *m_engine_cache, m_impl ? m_impl->variables : empty_variables, source);
 }
 
-Rectangle EvaluationContext::EvaluateRectangle(std::string_view source) const {
-  static const detail::Variables emptyVariables;
-  return EvaluateResult<Rectangle>(
-      *engineCache_, impl_ ? impl_->variables : emptyVariables, source);
+Rectangle EvaluationContext::evaluate_rectangle(std::string_view source) const {
+  static const detail::Variables empty_variables;
+  return evaluate_result<Rectangle>(
+      *m_engine_cache, m_impl ? m_impl->variables : empty_variables, source);
 }
 
-Ellipse EvaluationContext::EvaluateEllipse(std::string_view source) const {
-  static const detail::Variables emptyVariables;
-  return EvaluateResult<Ellipse>(
-      *engineCache_, impl_ ? impl_->variables : emptyVariables, source);
+Ellipse EvaluationContext::evaluate_ellipse(std::string_view source) const {
+  static const detail::Variables empty_variables;
+  return evaluate_result<Ellipse>(
+      *m_engine_cache, m_impl ? m_impl->variables : empty_variables, source);
 }
 
 }  // namespace wpilib::expression

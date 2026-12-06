@@ -25,14 +25,14 @@ int main(int argc, char** argv) {
                                 {chaiscript::Options::No_Load_Modules,
                                  chaiscript::Options::No_External_Scripts},
                                 {chaiscript::Library_Options::No_IO}};
-  choreo::expression::ConfigureQuantityBindings(engine);
-  choreo::expression::ConfigureQuantityGlobals(engine);
-  const auto options = choreo::expression::QuantityParseOptions();
+  choreo::expression::configure_quantity_bindings(engine);
+  choreo::expression::configure_quantity_globals(engine);
+  const auto options = choreo::expression::quantity_parse_options();
   const std::string_view test{argv[1]};
   if (test == "pi-angle") {
-    auto tree = choreo::expression::SyntaxTree::Parse("pi rad", options);
+    auto tree = choreo::expression::SyntaxTree::parse("pi rad", options);
     auto value =
-        engine.boxed_cast<choreo::expression::Quantity>(tree.Evaluate(engine));
+        engine.boxed_cast<choreo::expression::Quantity>(tree.evaluate(engine));
     if (value.units().base_units() != units::precise::rad.base_units() ||
         std::abs(value.value_as(units::precise::rad) - std::numbers::pi) >
             1e-10) {
@@ -42,9 +42,9 @@ int main(int argc, char** argv) {
     return 0;
   }
   if (test == "unit-arithmetic") {
-    auto tree = choreo::expression::SyntaxTree::Parse("2 m + 3 ft", options);
+    auto tree = choreo::expression::SyntaxTree::parse("2 m + 3 ft", options);
     auto value =
-        engine.boxed_cast<choreo::expression::Quantity>(tree.Evaluate(engine));
+        engine.boxed_cast<choreo::expression::Quantity>(tree.evaluate(engine));
     if (std::abs(value.value_as(units::precise::m) - 2.9144) > 1e-10) {
       std::cerr << "Unit arithmetic did not preserve the converted value\n";
       return 1;
@@ -52,9 +52,9 @@ int main(int argc, char** argv) {
     return 0;
   }
   if (test == "dimension-error") {
-    auto tree = choreo::expression::SyntaxTree::Parse("1 m + 1 s", options);
+    auto tree = choreo::expression::SyntaxTree::parse("1 m + 1 s", options);
     try {
-      tree.Evaluate(engine);
+      tree.evaluate(engine);
     } catch (const chaiscript::Boxed_Value&) {
       return 0;
     } catch (const std::invalid_argument&) {
@@ -64,9 +64,9 @@ int main(int argc, char** argv) {
     return 1;
   }
   if (test == "unit-power") {
-    auto tree = choreo::expression::SyntaxTree::Parse("2 m/s^2", options);
+    auto tree = choreo::expression::SyntaxTree::parse("2 m/s^2", options);
     auto value =
-        engine.boxed_cast<choreo::expression::Quantity>(tree.Evaluate(engine));
+        engine.boxed_cast<choreo::expression::Quantity>(tree.evaluate(engine));
     const auto acceleration =
         units::precise::m / (units::precise::s * units::precise::s);
     if (value.units().base_units() != acceleration.base_units() ||

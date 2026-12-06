@@ -47,11 +47,11 @@ endif()
 
 add_library(
     wpilib_expression
-    src/expression.cpp
-    src/expression_engine.cpp
-    src/geometry_editing.cpp
-    src/geometry_bindings.cpp
-    src/quantity.cpp
+    src/expression/expression.cpp
+    src/expression/expression_engine.cpp
+    src/geometry/geometry_editing.cpp
+    src/geometry/geometry_bindings.cpp
+    src/quantity/quantity.cpp
     $<TARGET_OBJECTS:choreo_expression_quantity_objects>
 )
 add_library(wpilib::expression ALIAS wpilib_expression)
@@ -76,12 +76,18 @@ set_target_properties(wpilib_expression PROPERTIES EXPORT_NAME expression)
 option(WPILIB_EXPRESSION_BUILD_TESTS "Build expression library tests" ON)
 if(WPILIB_EXPRESSION_BUILD_TESTS)
     enable_testing()
-    add_executable(wpilib_extras_test ../wpilib-extras/tests/Polygon2dTest.cpp)
+    add_executable(
+        wpilib_extras_test
+        ../wpilib-extras/test/src/geometry/polygon2d_test.cpp
+    )
     choreo_copy_runtime_dlls(wpilib_extras_test)
     target_link_libraries(wpilib_extras_test PRIVATE wpi::extras)
     add_test(NAME wpilib_extras.Polygon2d COMMAND wpilib_extras_test)
 
-    add_executable(wpilib_expression_test tests/expression_test.cpp)
+    add_executable(
+        wpilib_expression_test
+        test/src/expression/expression_test.cpp
+    )
     choreo_copy_runtime_dlls(wpilib_expression_test)
     target_link_libraries(wpilib_expression_test PRIVATE wpilib::expression)
     if(WIN32)

@@ -15,44 +15,44 @@
 #include <variant>
 #include <vector>
 
-#include <wpi/math/geometry/Polygon2d.hpp>
 #include <wpi/math/geometry/Pose2d.hpp>
 #include <wpi/math/geometry/Rotation2d.hpp>
 #include <wpi/math/geometry/Transform2d.hpp>
 #include <wpi/math/geometry/Translation2d.hpp>
+#include <wpi/math/geometry/polygon2d.hpp>
 #include <wpi/math/shape/Ellipse2d.hpp>
 #include <wpi/math/shape/Rectangle2d.hpp>
 
-#include "wpilib-expression/quantity.hpp"
+#include "wpilib/expression/quantity.hpp"
 
 namespace wpilib::expression {
 
-std::string RenameVariableReferences(std::string_view source,
-                                     std::string_view oldName,
-                                     std::string_view newName);
-std::string RenameQualifiedVariableReferences(std::string_view source,
-                                              std::string_view qualifiedName,
-                                              std::string_view newName);
+std::string rename_variable_references(std::string_view source,
+                                       std::string_view old_name,
+                                       std::string_view new_name);
+std::string rename_qualified_variable_references(
+    std::string_view source, std::string_view qualified_name,
+    std::string_view new_name);
 
 class VariableEvaluationError : public std::invalid_argument {
  public:
   VariableEvaluationError(std::string id, std::string message)
-      : std::invalid_argument(std::move(message)), id_(std::move(id)) {}
-  const std::string& Id() const noexcept { return id_; }
+      : std::invalid_argument(std::move(message)), m_id(std::move(id)) {}
+  const std::string& id() const noexcept { return m_id; }
 
  private:
-  std::string id_;
+  std::string m_id;
 };
 
 enum class VariableType {
-  Quantity,
-  Pose,
-  Translation,
-  Polygon,
-  Rotation,
-  Transform,
-  Rectangle,
-  Ellipse
+  quantity,
+  pose,
+  translation,
+  polygon,
+  rotation,
+  transform,
+  rectangle,
+  ellipse
 };
 
 using VariableValue =
@@ -63,11 +63,11 @@ using VariableValue =
 
 struct VariableDefinition {
   std::string id;
-  std::string namespacePath;
+  std::string namespace_path;
   std::string name;
   std::string expression;
-  std::optional<VariableType> expectedType;
-  std::optional<units::precise_unit> expectedDimension;
+  std::optional<VariableType> expected_type;
+  std::optional<units::precise_unit> expected_dimension;
 };
 
 struct VariableInfo {
@@ -78,7 +78,7 @@ struct VariableInfo {
 };
 
 struct ExpressionDiagnostic {
-  enum class Kind { Incomplete, Syntax, Evaluation };
+  enum class Kind { incomplete, syntax, evaluation };
   Kind kind;
   std::string message;
   std::optional<std::size_t> offset;
@@ -94,18 +94,18 @@ struct ExpressionAnalysis {
 
 struct FunctionSignature {
   std::string name;
-  std::string returnType;
-  std::vector<std::string> parameterTypes;
+  std::string return_type;
+  std::vector<std::string> parameter_types;
   bool variadic;
   // Optional names for human-readable signature help and constructor snippets.
-  std::vector<std::string> parameterNames;
-  bool isMethod = false;
+  std::vector<std::string> parameter_names;
+  bool is_method = false;
 };
 
 struct ExpressionMetadata {
   std::vector<VariableInfo> variables;
   std::vector<std::string> units;
-  std::map<std::string, units::precise_unit> unitDimensions;
+  std::map<std::string, units::precise_unit> unit_dimensions;
   std::vector<FunctionSignature> functions;
 };
 
@@ -117,18 +117,18 @@ struct GeometryComponent {
 };
 
 enum class GeometryRepresentation {
-  Standard,
-  RectangleCorners,
-  Circle,
-  RegularPolygonInscribedCircle,
-  RegularPolygonCircumscribedCircle
+  standard,
+  rectangle_corners,
+  circle,
+  regular_polygon_inscribed_circle,
+  regular_polygon_circumscribed_circle
 };
 
 struct GeometryHandles {
   VariableType type;
   std::vector<GeometryComponent> components;
-  bool canInsertVertex = false;
-  GeometryRepresentation representation = GeometryRepresentation::Standard;
+  bool can_insert_vertex = false;
+  GeometryRepresentation representation = GeometryRepresentation::standard;
 };
 
 struct GeometryComponentEdit {
@@ -143,39 +143,39 @@ class EvaluationContext {
   EvaluationContext& operator=(const EvaluationContext&) = default;
   EvaluationContext(EvaluationContext&& other) noexcept;
   EvaluationContext& operator=(EvaluationContext&& other) noexcept;
-  void SetVariables(std::vector<VariableDefinition> variables);
-  std::vector<VariableInfo> GetVariables() const;
-  std::vector<std::string> FindReferences(std::string_view variableId) const;
-  ExpressionAnalysis Analyze(std::string_view source) const;
-  ExpressionMetadata GetExpressionMetadata() const;
-  void RenameVariable(std::string_view variableId, std::string newName);
-  void SetVariable(std::string name, units::precise_measurement value);
-  void SetVariable(std::string name, wpi::math::Pose2d value);
-  void SetVariable(std::string name, wpi::math::Translation2d value);
-  void SetVariable(std::string name, wpi::math::Polygon2d value);
-  void SetVariable(std::string name, wpi::math::Rotation2d value);
-  void SetVariable(std::string name, wpi::math::Transform2d value);
-  void SetVariable(std::string name, wpi::math::Rectangle2d value);
-  void SetVariable(std::string name, wpi::math::Ellipse2d value);
-  units::precise_measurement Evaluate(
+  void set_variables(std::vector<VariableDefinition> variables);
+  std::vector<VariableInfo> get_variables() const;
+  std::vector<std::string> find_references(std::string_view variable_id) const;
+  ExpressionAnalysis analyze(std::string_view source) const;
+  ExpressionMetadata get_expression_metadata() const;
+  void rename_variable(std::string_view variable_id, std::string new_name);
+  void set_variable(std::string name, units::precise_measurement value);
+  void set_variable(std::string name, wpi::math::Pose2d value);
+  void set_variable(std::string name, wpi::math::Translation2d value);
+  void set_variable(std::string name, wpi::math::Polygon2d value);
+  void set_variable(std::string name, wpi::math::Rotation2d value);
+  void set_variable(std::string name, wpi::math::Transform2d value);
+  void set_variable(std::string name, wpi::math::Rectangle2d value);
+  void set_variable(std::string name, wpi::math::Ellipse2d value);
+  units::precise_measurement evaluate(
       std::string_view source,
-      std::optional<units::precise_unit> expectedDimension =
+      std::optional<units::precise_unit> expected_dimension =
           std::nullopt) const;
-  bool EvaluateBoolean(std::string_view source) const;
-  wpi::math::Pose2d EvaluatePose(std::string_view source) const;
-  wpi::math::Translation2d EvaluateTranslation(std::string_view source) const;
-  wpi::math::Polygon2d EvaluatePolygon(std::string_view source) const;
-  wpi::math::Rotation2d EvaluateRotation(std::string_view source) const;
-  wpi::math::Transform2d EvaluateTransform(std::string_view source) const;
-  wpi::math::Rectangle2d EvaluateRectangle(std::string_view source) const;
-  wpi::math::Ellipse2d EvaluateEllipse(std::string_view source) const;
+  bool evaluate_boolean(std::string_view source) const;
+  wpi::math::Pose2d evaluate_pose(std::string_view source) const;
+  wpi::math::Translation2d evaluate_translation(std::string_view source) const;
+  wpi::math::Polygon2d evaluate_polygon(std::string_view source) const;
+  wpi::math::Rotation2d evaluate_rotation(std::string_view source) const;
+  wpi::math::Transform2d evaluate_transform(std::string_view source) const;
+  wpi::math::Rectangle2d evaluate_rectangle(std::string_view source) const;
+  wpi::math::Ellipse2d evaluate_ellipse(std::string_view source) const;
 
   /// Evaluates geometry source and reports component IDs, SI values (meters and
   /// radians), editability, representation, and polygon insertion availability.
   /// Literal components and supported variable-plus/minus-literal offsets are
   /// editable; unsupported or computed components remain visible but locked.
   /// Returns an error message for invalid, non-finite, or non-geometry source.
-  std::expected<GeometryHandles, std::string> AnalyzeGeometryHandles(
+  std::expected<GeometryHandles, std::string> analyze_geometry_handles(
       std::string_view source) const;
 
   /// Applies component ID/value edits to geometry source. Values are in meters
@@ -183,7 +183,7 @@ class EvaluationContext {
   /// Untouched source and surrounding parentheses are preserved.
   /// Returns rewritten, revalidated source or an error message for invalid
   /// source, duplicate/unknown/locked components, or invalid edit values.
-  std::expected<std::string, std::string> EditGeometryHandles(
+  std::expected<std::string, std::string> edit_geometry_handles(
       std::string_view source,
       std::span<const GeometryComponentEdit> edits) const;
 
@@ -191,22 +191,22 @@ class EvaluationContext {
   /// in an inline polygon source; the last edge closes the polygon. Preserves
   /// existing vertex expressions and returns rewritten source or an error
   /// message for unsupported geometry, an invalid index, or invalid results.
-  std::expected<std::string, std::string> InsertPolygonVertex(
-      std::string_view source, std::size_t edgeIndex) const;
+  std::expected<std::string, std::string> insert_polygon_vertex(
+      std::string_view source, std::size_t edge_index) const;
 
   /// Removes the zero-based vertex from an inline polygon source, preserving
   /// other vertex expressions. Returns rewritten source or an error message
   /// for unsupported geometry, an invalid index, or fewer than three vertices.
-  std::expected<std::string, std::string> RemovePolygonVertex(
-      std::string_view source, std::size_t vertexIndex) const;
+  std::expected<std::string, std::string> remove_polygon_vertex(
+      std::string_view source, std::size_t vertex_index) const;
 
  private:
-  bool HasGeometryVariable(std::string_view path) const;
+  bool has_geometry_variable(std::string_view path) const;
   struct Impl;
   struct EngineCache;
-  Impl& MutableImpl();
-  std::shared_ptr<Impl> impl_;
-  std::shared_ptr<EngineCache> engineCache_;
+  Impl& mutable_impl();
+  std::shared_ptr<Impl> m_impl;
+  std::shared_ptr<EngineCache> m_engine_cache;
 };
 
 }  // namespace wpilib::expression

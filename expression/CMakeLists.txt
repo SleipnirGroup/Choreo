@@ -132,17 +132,14 @@ option(
 )
 if(CHOREO_EXPRESSION_BUILD_TESTS)
     enable_testing()
-    add_executable(
-        choreo_expression_fork_test
-        tests/choreo/expression/fork_test.cpp
-    )
+    add_executable(choreo_expression_fork_test test/src/syntax/fork_test.cpp)
     target_link_libraries(
         choreo_expression_fork_test
         PRIVATE choreo::expression_chaiscript
     )
     add_executable(
         choreo_expression_quantity_test
-        tests/choreo/expression/quantity_test.cpp
+        test/src/quantity/quantity_test.cpp
     )
     target_link_libraries(
         choreo_expression_quantity_test

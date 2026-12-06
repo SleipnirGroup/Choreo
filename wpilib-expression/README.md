@@ -43,25 +43,25 @@ The exported target is `wpilib::expression`. A consumer uses `find_package(wpili
 ## Getting started
 
 An `EvaluationContext` holds the variables available to expressions.
-`Evaluate` returns an LLNL measurement, which carries both a numeric value and
-its dimension. An optional expected dimension checks the result; `In` converts
+`evaluate` returns an LLNL measurement, which carries both a numeric value and
+its dimension. An optional expected dimension checks the result; `in` converts
 it to a requested compatible unit.
 
 ```cpp
-#include <wpilib-expression/expression.hpp>
+#include <wpilib/expression/expression.hpp>
 #include <wpi/units/length.hpp>
 
 wpilib::expression::EvaluationContext context;
-auto length = wpilib::expression::From(1.0, units::precise::m).units();
-auto distance = context.Evaluate("2 m + 3 ft", length);
-auto meters = wpilib::expression::In(distance, units::precise::m);
+auto length = wpilib::expression::from(1.0, units::precise::m).units();
+auto distance = context.evaluate("2 m + 3 ft", length);
+auto meters = wpilib::expression::in(distance, units::precise::m);
 if (meters) {
-  double valueInMeters = *meters;
+  double value_in_meters = *meters;
 }
 ```
 
-Use `EvaluateBoolean` for comparisons and typed methods such as `EvaluatePose`,
-`EvaluateTranslation`, and `EvaluatePolygon` for native WPILib geometry.
+Use `evaluate_boolean` for comparisons and typed methods such as `evaluate_pose`,
+`evaluate_translation`, and `evaluate_polygon` for native WPILib geometry.
 Geometry components, including polygon vertices, must be finite when stored or
 returned by typed evaluation; non-finite scalar quantities remain supported.
 
@@ -69,10 +69,10 @@ returned by typed evaluation; non-finite scalar quantities remain supported.
 
 Choose a way to populate the context according to where values come from:
 
-- `SetVariable` supplies a value directly, without a structured ID or source
+- `set_variable` supplies a value directly, without a structured ID or source
   expression. It accepts quantities and native WPILib geometry, including
   `Polygon2d`.
-- `SetVariables` replaces a collection of definitions with stable IDs, optional
+- `set_variables` replaces a collection of definitions with stable IDs, optional
   namespace paths, names, and expressions. Use this for structured project
   variables.
 
@@ -87,7 +87,7 @@ Variable rules:
 
 ### Structured variables and namespaces
 
-`SetVariables` manages structured definitions:
+`set_variables` manages structured definitions:
 
 - Dependencies are resolved before evaluation, so definitions may be provided
   in any order. Unknown names and cycles are rejected.
@@ -98,38 +98,38 @@ Variable rules:
   can validate a persisted declaration.
 
 ```cpp
-context.SetVariables({
+context.set_variables({
     {"origin-id", "field.starting", "origin", "Pose(0 m, 0 m, 0 deg)"},
     {"position-id", "field.target", "position",
      "field.starting.origin.Translation()"},
     {"distance-id", "", "distance", "2 m"},
     {"target-id", "", "target", "Pose(3 m, 4 m, 90 deg)"},
 });
-auto origin = context.EvaluatePose("field.starting.origin");
-auto result = context.Evaluate("distance + target.X()");
+auto origin = context.evaluate_pose("field.starting.origin");
+auto result = context.evaluate("distance + target.X()");
 ```
 
 ```cpp
-context.RenameVariable("distance-id", "length");
-auto references = context.FindReferences("distance-id");
+context.rename_variable("distance-id", "length");
+auto references = context.find_references("distance-id");
 ```
 
 Related operations:
 
-- `GetVariables` returns definitions, declared types, dimensions, and cached
+- `get_variables` returns definitions, declared types, dimensions, and cached
   values.
-- `FindReferences` returns IDs of directly dependent variables.
-- `RenameVariable` preserves the ID and declared type and rewrites references
+- `find_references` returns IDs of directly dependent variables.
+- `rename_variable` preserves the ID and declared type and rewrites references
   in the context's variable definitions. Expressions stored elsewhere are the
   application's responsibility.
 
 ### Source renaming
 
 For expressions stored outside the context's variable definitions, use
-`RenameVariableReferences` with the old and new names:
+`rename_variable_references` with the old and new names:
 
 ```cpp
-auto renamedExpression = wpilib::expression::RenameVariableReferences(
+auto renamed_expression = wpilib::expression::rename_variable_references(
   "width * 2", "width", "trackWidth");
 ```
 
@@ -138,13 +138,13 @@ When renaming:
 - The source-renaming functions return new values; they do not modify
   application data. Rewrite and validate every affected stored expression,
   then publish the replacement data and context together.
-- `RenameVariable` rejects a name collision in the context. Source rewriting
+- `rename_variable` rejects a name collision in the context. Source rewriting
   does not resolve names, so an existing unresolved reference to the new name
   can acquire a meaning after the rename; validate the results.
 - Rewriting uses the native AST and preserves whitespace, strings, member names,
   and function names. It does not evaluate or resolve identifiers and rejects
   empty, incomplete, or syntactically invalid input.
-- Use `RenameQualifiedVariableReferences` for qualified references.
+- Use `rename_qualified_variable_references` for qualified references.
 
 ### Context copies and concurrency
 
@@ -161,7 +161,7 @@ When renaming:
   diagnostic classified as incomplete, syntax, or evaluation. An editor can
   use this to show feedback without treating an unfinished expression as a
   successful evaluation.
-- `GetExpressionMetadata` reports registered variables, units and their base
+- `get_expression_metadata` reports registered variables, units and their base
   dimensions, and read-only function overloads for features such as completion
   and signature help. WPILib length, angle, and area parameters and results use
   the readable names `Length`, `Angle`, and `Area`; LLNL measurements are
@@ -173,26 +173,26 @@ A quantity's dimension describes what it measures, independently of its unit:
 for example, meters and feet are both lengths. Arithmetic checks dimensions,
 so adding two lengths works but adding a length and an angle does not.
 
-`TryAs<UnitValue>(measurement)` converts to a compatible linear WPILib `unit_t`
+`try_as<UnitValue>(measurement)` converts to a compatible linear WPILib `unit_t`
 container and returns `std::optional<UnitValue>`; the output-parameter overload
 returns `false` on incompatibility:
 
 ```cpp
-auto distance = context.Evaluate("1 m");
-if (auto feet = wpilib::expression::TryAs<wpi::units::foot_t>(distance)) {
+auto distance = context.evaluate("1 m");
+if (auto feet = wpilib::expression::try_as<wpi::units::foot_t>(distance)) {
   double valueInFeet = feet->value();
 }
 
 wpi::units::radian_t angle;
-bool converted = wpilib::expression::TryAs(context.Evaluate("90 deg"), angle);
+bool converted = wpilib::expression::try_as(context.evaluate("90 deg"), angle);
 ```
 
 The conversion checks the full WPILib base-dimension signature. Non-linear WPI
 scales, unsupported runtime dimensions, and dimension mismatches are not
 converted.
 
-`In` returns `std::expected<double, Error>`; an incompatible dimension returns
-`IncompatibleDimensionError`. Use `ErrorMessage` to format an error.
+`in` returns `std::expected<double, Error>`; an incompatible dimension returns
+`IncompatibleDimensionError`. Use `error_message` to format an error.
 
 ## Expression syntax
 
@@ -347,9 +347,9 @@ object or a referenced variable.
 
 ### Geometry handles
 
-`EvaluationContext::AnalyzeGeometryHandles` evaluates geometry and describes
+`EvaluationContext::analyze_geometry_handles` evaluates geometry and describes
 its scalar components: each has an ID, evaluated value, `editable` flag, and
-reason when locked. `EditGeometryHandles` accepts component IDs and desired
+reason when locked. `edit_geometry_handles` accepts component IDs and desired
 values and returns rewritten source or an error. Lengths are in meters, headings
 in radians, and regular polygon vertex counts are unitless.
 
@@ -369,7 +369,7 @@ Locking and editing rules:
 
 - Locking applies to individual components, not necessarily the entire
   geometry. A locked component remains visible and can change when its
-  dependencies change, but cannot be changed through `EditGeometryHandles`.
+  dependencies change, but cannot be changed through `edit_geometry_handles`.
 - An edit to a locked, unknown, or duplicate component rejects the entire
   batch. Unselected source is preserved, although derived component values can
   change when an editable component changes.
@@ -441,9 +441,9 @@ used for analysis, and verify both again before committing the returned source.
 
 For inline translation-array polygons:
 
-- `canInsertVertex` indicates that `InsertPolygonVertex` can insert an editable
+- `can_insert_vertex` indicates that `insert_polygon_vertex` can insert an editable
   literal at an edge's evaluated midpoint. The zero-based edge index names its
   starting vertex; the final edge closes the polygon. Existing vertex
   expressions are preserved.
-- `RemovePolygonVertex` removes one inline vertex without changing the others,
+- `remove_polygon_vertex` removes one inline vertex without changing the others,
   and rejects removals that would leave fewer than three vertices.

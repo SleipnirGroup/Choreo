@@ -47,12 +47,12 @@ Main differences from the original ChaiScript include:
 The fork exists to preserve Choreo's saved-expression semantics without
 source-to-source rewriting and to support AST-aware editing. The
 `choreo::expression` CMake target exposes `choreo/expression/syntax.hpp`:
-`SyntaxTree::Parse` retains the source and an unoptimized native AST;
-`Root`, `Span`, `Print`, `Replace`, and `Evaluate` provide tree access,
+`SyntaxTree::parse` retains the source and an unoptimized native AST;
+`root`, `span`, `print`, `replace`, and `evaluate` provide tree access,
 source offsets, source printing, grouped subtree replacement, and evaluation
 in a caller-supplied ChaiScript engine. `ParseOptions` configures unit names
 and function aliases. Replacements return a new tree and leave the original
-unchanged. `DescribeParseError` exposes a parser error's message and optional
+unchanged. `describe_parse_error` exposes a parser error's message and optional
 byte offset. Callers must validate the permitted AST subset before evaluation;
 the generic syntax tree itself does not enforce read-only expressions.
 
@@ -60,11 +60,11 @@ the generic syntax tree itself does not enforce read-only expressions.
 for LLNL's `precise_measurement` and `precise_unit`.
 `choreo/expression/quantity_bindings.hpp` exposes the unit registry and
 bindings for a caller-supplied ChaiScript engine. Call
-`ConfigureQuantityBindings` once per engine and `ConfigureQuantityGlobals` to
-register unit values. `QuantityParseOptions()` supplies the unit predicate and
-the `min`/`max` function aliases needed for unit/function collision rules.
-`ConstantRegistry()` supplies default dimensionless quantities, including
-`pi` (`std::numbers::pi`), which `ConfigureQuantityGlobals` also registers.
+`configure_quantity_bindings` once per engine and `configure_quantity_globals`
+to register unit values. `quantity_parse_options()` supplies the unit predicate
+and the `min`/`max` function aliases needed for unit/function collision rules.
+`constant_registry()` supplies default dimensionless quantities, including
+`pi` (`std::numbers::pi`), which `configure_quantity_globals` also registers.
 These names are reserved; project variables and root namespaces cannot
 override constants.
 

@@ -23,7 +23,7 @@ target_link_libraries(wpilib_extras INTERFACE wpimath::wpimath)
 set_target_properties(wpilib_extras PROPERTIES EXPORT_NAME extras)
 
 if(BUILD_TESTING AND PROJECT_IS_TOP_LEVEL)
-    add_executable(wpilib_extras_test tests/Polygon2dTest.cpp)
+    add_executable(wpilib_extras_test test/src/geometry/polygon2d_test.cpp)
     choreo_copy_runtime_dlls(wpilib_extras_test)
     target_link_libraries(wpilib_extras_test PRIVATE wpi::extras)
     add_test(NAME wpilib_extras.Polygon2d COMMAND wpilib_extras_test)

@@ -6,6 +6,6 @@
 
 namespace wpilib::expression::detail {
 
-void ConfigureGeometryBindings(chaiscript::ChaiScript& engine);
+void configure_geometry_bindings(chaiscript::ChaiScript& engine);
 
 }  // namespace wpilib::expression::detail

@@ -12,9 +12,9 @@ namespace choreo::expression {
 using Quantity = units::precise_measurement;
 using Dimension = units::precise_unit;
 
-const std::map<std::string, Quantity>& ConstantRegistry();
+const std::map<std::string, Quantity>& constant_registry();
 
-inline double SiValue(const Quantity& quantity) {
+inline double si_value(const Quantity& quantity) {
   return quantity.value() * quantity.units().multiplier();
 }
 
