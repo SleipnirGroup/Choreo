@@ -6,8 +6,7 @@ copies its headers into the build tree, and applies
 `patches/chaiscript.patch`. The upstream BSD license is included in `patches`.
 The original checkout is not modified.
 
-Headers, sources, and tests are organized by their C++ namespaces, with
-completion code under `choreo/expression/completion`.
+Headers, sources, and tests are organized by their C++ namespaces.
 
 The fork has no dependency on WPILib. It reuses LLNL units for runtime
 quantities, dimension checking, unit names, and quantity-aware math bindings.
@@ -73,78 +72,3 @@ The WPILib binding's `EvaluationContext` supplies evaluation diagnostics,
 dependency discovery, incomplete-draft analysis, and type, dimension, unit,
 and function metadata. These binding-specific operations are separate from
 the generic syntax tree API.
-
-## Native completion
-
-`choreo::expression_completion` is a separate native library. Its public
-`choreo/expression/completion/completion.hpp` interface provides
-`choreo::expression::completion::CompleteExpression`, which takes an expression,
-a UTF-16 cursor, an optional expected type/dimension, and a
-`choreo::expression::completion::Catalog`. It returns ranked completion items,
-replacement edits and cursor positions, signature help, and static argument
-diagnostics. The library uses the unoptimized native syntax tree
-for receivers, nested calls, argument boundaries, and dimensional arithmetic.
-For incomplete input it inserts a cursor placeholder and balances unfinished
-delimiters before parsing; it never changes the original expression.
-
-This target links only the parser headers: it does not link WPILib, LLNL units,
-or quantity bindings, and never invokes an evaluator. The catalog contains
-qualified variable names and declared types/dimensions, registered units,
-function overloads, and type aliases/conversions. It contains no variable values
-or initializers. Unknown types remain unknown rather than being evaluated.
-WPILib-specific `Length`, `Angle`, and `Area` mappings are supplied by
-`wpilib-expression-service`, not built into the completion engine.
-
-The application builds catalogs from published project snapshots and persisted
-variable declarations, without evaluating variable initializers. The React input
-only requests results, renders assistance, and applies the supplied edits;
-evaluation previews use the separate `expression-analysis` endpoint.
-
-The completion library can also be installed independently with the CMake
-component `choreo-expression-completion` and consumed using
-`find_package(choreo-expression-completion CONFIG REQUIRED)`.
-
-### LSP adapter used by the editor
-
-The transport-independent native `choreo::expression_lsp` library lives in
-[`expression-lsp/cpp`](../expression-lsp/cpp). It owns connection-local
-protocol and document state, while completion remains independent of LSP,
-JSON, transport, and evaluation. Choreo hosts it at
-`/api/v1/expression-language-server`, with one JSON-RPC message per WebSocket
-text frame. A reusable WPILib-backed service and stdio executable are described
-in [`wpilib-expression-service`](../wpilib-expression-service). The browser
-client and UI adapter are separate workspace packages.
-
-Supported protocol operations are:
-
-- `initialize`, `initialized`, `shutdown`, and `exit`.
-- `textDocument/didOpen`, `textDocument/didChange`, and `textDocument/didClose`,
-  using UTF-16 positions, full document synchronization, and increasing versions.
-- `textDocument/completion`, returning typed items, text edits, plaintext
-  documentation, and geometry-constructor/factory snippets with named argument
-  tab stops when snippet support is negotiated. For example, completing
-  each geometry constructor and `Inscribed`/`Circumscribed` factory offers a
-  separate selectable item for every distinct overload. Each item inserts its
-  matching argument defaults and tab stops, with flat forms ranked first.
-  Labels use parameter names, adding types only to disambiguate otherwise
-  identical labels. Duplicate type signatures appear only once.
-- `textDocument/signatureHelp`, including active parameters and label ranges.
-- `textDocument/publishDiagnostics`, with document versions for static syntax
-  and argument diagnostics. These do not replace runtime evaluation previews.
-
-Choreo documents use `choreo-expression://<open-project-uuid>/<editor-id>` URIs.
-The Choreo host validates their project and supplies declared variable types/dimensions,
-qualified names, units, overloads, and type aliases. Runtime variable values and
-initializer expressions are not part of this catalog.
-
-Language-specific settings are sent through
-`workspace/didChangeConfiguration` as
-`{ settings: { uri, expectedType?, expectedDimension?, automaticCompletion? } }`.
-The expected result type/dimension supplies context for an individual input.
-Automatic completion suppresses suggestions for already-complete tokens;
-explicit Ctrl+Space requests do not. Unsupported `$/` notifications, including
-cancellation of this synchronous engine, are ignored. Standard completion
-trigger kinds override the `automaticCompletion` setting when present.
-
-The stateless `POST /api/v1/projects/{projectId}/expression-completion` endpoint
-is also available, but is not the editor's transport and does not speak LSP.
