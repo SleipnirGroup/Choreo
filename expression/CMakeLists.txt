@@ -229,8 +229,8 @@ if(CHOREO_EXPRESSION_BUILD_TESTS)
         COMMAND choreo_expression_fork_test numeric-suffixes
     )
     add_test(
-        NAME choreo_expression.unit_callable_collision
-        COMMAND choreo_expression_fork_test unit-callable-collision
+        NAME choreo_expression.unit_callable_distinction
+        COMMAND choreo_expression_fork_test unit-callable-distinction
     )
     add_test(
         NAME choreo_expression.tree_round_trip

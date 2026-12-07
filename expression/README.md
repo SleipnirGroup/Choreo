@@ -38,8 +38,8 @@ Main differences from the original ChaiScript include:
 - Expression-mode prefix operator source spans include the operator, enabling
   accurate source-based edits of signed expressions.
 - Expression-mode number tokens do not consume adjacent unit identifiers.
-  Bindings can identify unit names and map ambiguous function names, such as
-  `min`, without hard-coding WPILib types into the parser.
+  Bindings identify unit names without hard-coding WPILib types into the
+  parser.
 - The default parser retains upstream syntax.
 - Only the header library is copied into the build tree; Choreo supplies its
   own build and tests.
@@ -50,8 +50,8 @@ source-to-source rewriting and to support AST-aware editing. The
 `SyntaxTree::parse` retains the source and an unoptimized native AST;
 `root`, `span`, `print`, `replace`, and `evaluate` provide tree access,
 source offsets, source printing, grouped subtree replacement, and evaluation
-in a caller-supplied ChaiScript engine. `ParseOptions` configures unit names
-and function aliases. Replacements return a new tree and leave the original
+in a caller-supplied ChaiScript engine. `ParseOptions` configures unit names.
+Replacements return a new tree and leave the original
 unchanged. `describe_parse_error` exposes a parser error's message and optional
 byte offset. Callers must validate the permitted AST subset before evaluation;
 the generic syntax tree itself does not enforce read-only expressions.
@@ -61,8 +61,8 @@ for LLNL's `precise_measurement` and `precise_unit`.
 `choreo/expression/quantity_bindings.hpp` exposes the unit registry and
 bindings for a caller-supplied ChaiScript engine. Call
 `configure_quantity_bindings` once per engine and `configure_quantity_globals`
-to register unit values. `quantity_parse_options()` supplies the unit predicate
-and the `min`/`max` function aliases needed for unit/function collision rules.
+to register unit values. `quantity_parse_options()` supplies the unit predicate. The minute unit is
+spelled `minute`, avoiding a collision with the `min` function.
 `constant_registry()` supplies default dimensionless quantities, including
 `pi` (`std::numbers::pi`), which `configure_quantity_globals` also registers.
 These names are reserved; project variables and root namespaces cannot

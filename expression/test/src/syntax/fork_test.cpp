@@ -428,26 +428,24 @@ int main(int argc, char** argv) {
     }
     return 0;
   }
-  if (test == "unit-callable-collision") {
+  if (test == "unit-callable-distinction") {
     native_expression_parser parser;
     parser.set_expression_units(
-        [](std::string_view name) { return name == "m" || name == "min"; });
-    parser.set_expression_function_aliases({{"min", "minimum"}});
+        [](std::string_view name) { return name == "m" || name == "minute"; });
     engine.set_global(chaiscript::const_var(10.0), "m");
-    engine.set_global(chaiscript::const_var(60.0), "min");
+    engine.set_global(chaiscript::const_var(60.0), "minute");
     engine.add(chaiscript::fun([](double left, double right) {
                  return std::min(left, right);
                }),
-               "minimum");
+               "min");
     auto evaluate = [&](const std::string& source) {
       auto expression = parser.parse(source, "test");
       return chaiscript::Boxed_Number(engine.eval(*expression))
           .get_as<double>();
     };
-    if (evaluate("m(2)") != 20.0 || evaluate("2 min") != 120.0 ||
-        evaluate("min(2, 3)") != 2.0) {
-      std::cerr
-          << "Unit and function collision handling returned the wrong value\n";
+    if (evaluate("m(2)") != 20.0 || evaluate("2 minute") != 120.0 ||
+        evaluate("minute(2)") != 120.0 || evaluate("min(2, 3)") != 2.0) {
+      std::cerr << "Unit and function parsing returned the wrong value\n";
       return 1;
     }
     return 0;

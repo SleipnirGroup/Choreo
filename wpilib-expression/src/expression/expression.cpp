@@ -51,7 +51,6 @@ ExpressionParser make_expression_parser() {
   ExpressionParser parser;
   auto options = choreo::expression::quantity_parse_options();
   parser.set_expression_units(std::move(options.is_unit));
-  parser.set_expression_function_aliases(std::move(options.function_aliases));
   return parser;
 }
 
@@ -511,9 +510,7 @@ const std::set<std::string_view>& safe_functions() {
                                                          "lrint",
                                                          "lround",
                                                          "max",
-                                                         "maximum",
                                                          "min",
-                                                         "minimum",
                                                          "nearbyint",
                                                          "nextafter",
                                                          "nexttoward",
@@ -1289,10 +1286,7 @@ ExpressionMetadata EvaluationContext::get_expression_metadata() const {
   const auto& engine = m_engine_cache->cache->engine;
   const auto objects = engine.get_function_objects();
   for (const auto name : safe_functions()) {
-    const auto& aliases = choreo::expression::quantity_function_aliases();
-    const auto alias = aliases.find(std::string(name));
-    const auto found = objects.find(alias == aliases.end() ? std::string(name)
-                                                           : alias->second);
+    const auto found = objects.find(std::string(name));
     if (found == objects.end()) {
       continue;
     }

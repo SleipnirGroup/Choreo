@@ -332,9 +332,7 @@ void configure_quantity_bindings(chaiscript::ChaiScript& engine) {
   engine.add(chaiscript::fun(&absolute), "abs");
   engine.add(chaiscript::fun(&absolute), "fabs");
   engine.add(chaiscript::fun(&minimum), "min");
-  engine.add(chaiscript::fun(&minimum), "minimum");
   engine.add(chaiscript::fun(&maximum), "max");
-  engine.add(chaiscript::fun(&maximum), "maximum");
 #define ADD_DIMENSIONLESS_MATH(name)                                   \
   engine.add(chaiscript::fun([](const Measurement& value) {            \
                return dimensionless_math(                              \

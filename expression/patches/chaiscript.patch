@@ -5,7 +5,7 @@
        Dynamic_Proxy_Function_Impl(Callable t_f,
                                    int t_arity = -1,
 -                                  std::shared_ptr<AST_Node> t_parsenode = AST_NodePtr(),
-+                                  std::shared_ptr<AST_Node> t_parsenode = nullptr,
++                                  std::shared_ptr<AST_Node> t_parsenode = nullptr, // Use an explicit null default for an omitted parse node.
                                    Param_Types t_param_types = Param_Types(),
                                    Proxy_Function t_guard = Proxy_Function())
            : Dynamic_Proxy_Function(t_arity, std::move(t_parsenode), std::move(t_param_types), std::move(t_guard))
@@ -17,7 +17,7 @@
      Enum,
 -    Namespace_Block
 +    Namespace_Block,
-+    Parenthesized,
++    Parenthesized, // Retain syntax distinctions needed by expression analysis and editing.
 +    Power,
 +    Implicit_Multiply,
 +    Numeric_Fraction
@@ -29,7 +29,7 @@
      /// Helper lookup to get the name of each node type
      constexpr const char *ast_node_type_to_string(AST_Node_Type ast_node_type) noexcept {
 -      constexpr std::array ast_node_types = {"Id", "Fun_Call", "Unused_Return_Fun_Call", "Arg_List", "Equation", "Var_Decl", "Assign_Decl", "Array_Call", "Dot_Access", "Lambda", "Block", "Scopeless_Block", "Def", "While", "If", "For", "Ranged_For", "Inline_Array", "Inline_Map", "Return", "File", "Prefix", "Break", "Continue", "Map_Pair", "Value_Range", "Inline_Range", "Try", "Catch", "Finally", "Method", "Attr_Decl", "Logical_And", "Logical_Or", "Reference", "Switch", "Case", "Default", "Noop", "Class", "Binary", "Arg", "Global_Decl", "Constant", "Compiled", "Const_Var_Decl", "Const_Assign_Decl", "Using", "Enum", "Namespace_Block"};
-+      constexpr std::array ast_node_types = {"Id", "Fun_Call", "Unused_Return_Fun_Call", "Arg_List", "Equation", "Var_Decl", "Assign_Decl", "Array_Call", "Dot_Access", "Lambda", "Block", "Scopeless_Block", "Def", "While", "If", "For", "Ranged_For", "Inline_Array", "Inline_Map", "Return", "File", "Prefix", "Break", "Continue", "Map_Pair", "Value_Range", "Inline_Range", "Try", "Catch", "Finally", "Method", "Attr_Decl", "Logical_And", "Logical_Or", "Reference", "Switch", "Case", "Default", "Noop", "Class", "Binary", "Arg", "Global_Decl", "Constant", "Compiled", "Const_Var_Decl", "Const_Assign_Decl", "Using", "Enum", "Namespace_Block", "Parenthesized", "Power", "Implicit_Multiply", "Numeric_Fraction"};
++      constexpr std::array ast_node_types = {"Id", "Fun_Call", "Unused_Return_Fun_Call", "Arg_List", "Equation", "Var_Decl", "Assign_Decl", "Array_Call", "Dot_Access", "Lambda", "Block", "Scopeless_Block", "Def", "While", "If", "For", "Ranged_For", "Inline_Array", "Inline_Map", "Return", "File", "Prefix", "Break", "Continue", "Map_Pair", "Value_Range", "Inline_Range", "Try", "Catch", "Finally", "Method", "Attr_Decl", "Logical_And", "Logical_Or", "Reference", "Switch", "Case", "Default", "Noop", "Class", "Binary", "Arg", "Global_Decl", "Constant", "Compiled", "Const_Var_Decl", "Const_Assign_Decl", "Using", "Enum", "Namespace_Block", "Parenthesized", "Power", "Implicit_Multiply", "Numeric_Fraction"}; // Keep diagnostics aligned with the AST enum order.
  
        return ast_node_types[static_cast<std::size_t>(ast_node_type)];
      }
@@ -43,7 +43,7 @@
 +      Parenthesized_AST_Node(std::string t_text, Parse_Location t_loc, std::vector<AST_Node_Impl_Ptr<T>> t_children)
 +          : AST_Node_Impl<T>(std::move(t_text), AST_Node_Type::Parenthesized, std::move(t_loc), std::move(t_children)) {
 +      }
-+
++      // Preserve source grouping for editing while evaluating the inner node.
 +      Boxed_Value eval_internal(const chaiscript::detail::Dispatch_State &t_ss) const override {
 +        return this->children[0]->eval(t_ss);
 +      }
@@ -57,7 +57,7 @@
      };
  
      template<typename T>
-+    struct Power_AST_Node : AST_Node_Impl<T> {
++    struct Power_AST_Node : AST_Node_Impl<T> { // Keep exponentiation distinct for parsing and analysis.
 +      Power_AST_Node(std::string t_text, Parse_Location t_loc, std::vector<AST_Node_Impl_Ptr<T>> t_children)
 +          : AST_Node_Impl<T>(std::move(t_text), AST_Node_Type::Power, std::move(t_loc), std::move(t_children)) {
 +      }
@@ -73,7 +73,7 @@
 +    };
 +
 +    template<typename T>
-+    struct Implicit_Multiply_AST_Node : AST_Node_Impl<T> {
++    struct Implicit_Multiply_AST_Node : AST_Node_Impl<T> { // Support adjacent factors such as a value and its unit.
 +      Implicit_Multiply_AST_Node(std::string t_text, Parse_Location t_loc, std::vector<AST_Node_Impl_Ptr<T>> t_children)
 +          : AST_Node_Impl<T>(std::move(t_text), AST_Node_Type::Implicit_Multiply, std::move(t_loc), std::move(t_children)) {
 +      }
@@ -89,7 +89,7 @@
 +    };
 +
 +    template<typename T>
-+    struct Numeric_Fraction_AST_Node : AST_Node_Impl<T> {
++    struct Numeric_Fraction_AST_Node : AST_Node_Impl<T> { // Support scalar ratios such as 1/2 before a unit.
 +      Numeric_Fraction_AST_Node(std::string t_text, Parse_Location t_loc, std::vector<AST_Node_Impl_Ptr<T>> t_children)
 +          : AST_Node_Impl<T>(std::move(t_text), AST_Node_Type::Numeric_Fraction, std::move(t_loc), std::move(t_children)) {
 +      }
@@ -108,36 +108,13 @@
      struct Constant_AST_Node final : AST_Node_Impl<T> {
        Constant_AST_Node(std::string t_ast_node_text, Parse_Location t_loc, Boxed_Value t_value)
            : AST_Node_Impl<T>(t_ast_node_text, AST_Node_Type::Constant, std::move(t_loc))
-@@ -452,6 +511,22 @@
-       }
- 
-     private:
-+      mutable std::atomic_uint_fast32_t m_loc = {0};
-+    };
-+
-+    template<typename T>
-+    struct Aliased_Id_AST_Node final : AST_Node_Impl<T> {
-+      Aliased_Id_AST_Node(std::string t_text, Parse_Location t_loc, std::string t_alias)
-+          : AST_Node_Impl<T>(std::move(t_text), AST_Node_Type::Id, std::move(t_loc))
-+          , m_alias(std::move(t_alias)) {
-+      }
-+
-+      Boxed_Value eval_internal(const chaiscript::detail::Dispatch_State &t_ss) const override {
-+        return t_ss.get_object(m_alias, m_loc);
-+      }
-+
-+    private:
-+      std::string m_alias;
-       mutable std::atomic_uint_fast32_t m_loc = {0};
-     };
- 
 --- a/include/chaiscript/language/chaiscript_optimizer.hpp
 +++ b/include/chaiscript/language/chaiscript_optimizer.hpp
 @@ -11,6 +11,13 @@
  
  namespace chaiscript {
    namespace optimizer {
-+    struct No_Optimizer {
++    struct No_Optimizer { // Preserve syntax nodes required by expression tooling.
 +      template<typename Tracer>
 +      auto optimize(eval::AST_Node_Impl_Ptr<Tracer> p) {
 +        return p;
@@ -149,66 +126,57 @@
        Optimizer() = default;
 --- a/include/chaiscript/language/chaiscript_parser.hpp
 +++ b/include/chaiscript/language/chaiscript_parser.hpp
-@@ -13,8 +13,10 @@
+@@ -13,8 +13,9 @@
  #include <cctype>
  #include <cstring>
  #include <exception>
-+#include <functional>
++#include <functional> // Unit predicates are supplied as callbacks.
  #include <iostream>
  #include <iterator>
-+#include <map>
  #include <memory>
  #include <sstream>
  #include <string>
-@@ -85,7 +87,8 @@
+@@ -85,7 +86,8 @@
        };
      } // namespace detail
  
 -    template<typename Tracer, typename Optimizer, std::size_t Parse_Depth = 512>
 +    template<typename Tracer, typename Optimizer, std::size_t Parse_Depth = 512, bool Preserve_Parentheses = false,
-+             bool Expression_Syntax = false>
++             bool Expression_Syntax = false> // Keep the restricted grammar opt-in for ordinary ChaiScript users.
      class ChaiScript_Parser final : public ChaiScript_Parser_Base {
        void *get_tracer_ptr() noexcept override { return &m_tracer; }
  
-@@ -411,6 +414,8 @@
+@@ -411,6 +413,7 @@
  
        Tracer m_tracer;
        Optimizer m_optimizer;
-+      std::function<bool(std::string_view)> m_unit_predicate;
-+      std::map<std::string, std::string> m_function_aliases;
++      std::function<bool(std::string_view)> m_unit_predicate; // Prevent unit symbols from being parsed as calls.
  
        void validate_object_name(std::string_view name) const {
          if (!Name_Validator::valid_object_name(name)) {
-@@ -428,6 +433,14 @@
-       Tracer &get_tracer() noexcept { return m_tracer; }
- 
+@@ -430,3 +433,7 @@
        Optimizer &get_optimizer() noexcept { return m_optimizer; }
-+
-+      void set_expression_units(std::function<bool(std::string_view)> predicate) {
++      // Supply the unit classifier used by expression parsing.
++      void set_expression_units(std::function<bool(std::string_view)> predicate) { // Configure unit-token recognition.
 +        m_unit_predicate = std::move(predicate);
-+      }
-+
-+      void set_expression_function_aliases(std::map<std::string, std::string> aliases) {
-+        m_function_aliases = std::move(aliases);
 +      }
  
        ChaiScript_Parser(const ChaiScript_Parser &) = delete;
-       ChaiScript_Parser &operator=(const ChaiScript_Parser &) = delete;
-@@ -554,6 +567,6 @@
+@@ -554,6 +562,6 @@
              retval = true;
 -          } else if (SkipComment()) {
-+          } else if (!Expression_Syntax && SkipComment()) {
++          } else if (!Expression_Syntax && SkipComment()) { // Keep ChaiScript comments out of expression syntax.
              retval = true;
            } else {
              break;
            }
-@@ -836,6 +849,50 @@
+@@ -836,6 +844,50 @@
          } else {
            return false;
          }
 +      }
 +
-+      bool Expression_Num() {
++      bool Expression_Num() { // Recognize decimal and exponent forms used by expression literals.
 +        SkipWS();
 +        const auto start = m_position;
 +        bool digits = false;
@@ -253,7 +221,7 @@
        }
  
        /// Reads an identifier from input which conforms to C's identifier naming conventions, without skipping initial whitespace
-@@ -2437,15 +2494,33 @@
+@@ -2437,15 +2489,23 @@
          bool retval = false;
  
          const auto prev_stack_top = m_match_stack.size();
@@ -261,11 +229,11 @@
 +        if (Lambda() || (Expression_Syntax ? Expression_Num() : Num()) || Raw_String() || Quoted_String() || Single_Quoted_String() || Paren_Expression() || Inline_Container() || Id(false)) {
            retval = true;
            bool has_more = true;
-+          bool callable = !Expression_Syntax || m_match_stack.back()->identifier == AST_Node_Type::Id;
++          bool callable = !Expression_Syntax || m_match_stack.back()->identifier == AST_Node_Type::Id; // Restrict calls to identifier targets.
 +          if constexpr (Expression_Syntax) {
-+            if (callable && m_unit_predicate && m_unit_predicate(m_match_stack.back()->text) &&
-+                m_function_aliases.find(m_match_stack.back()->text) == m_function_aliases.end()) {
-+              callable = false;
++            if (callable && m_unit_predicate &&
++                m_unit_predicate(m_match_stack.back()->text)) {
++              callable = false; // A unit name remains a value even when followed by '('.
 +            }
 +          }
  
@@ -276,24 +244,14 @@
 +            if (callable && Char('(')) {
                has_more = true;
 +              callable = !Expression_Syntax;
-+              if constexpr (Expression_Syntax) {
-+                auto &target = m_match_stack.back();
-+                if (target->identifier == AST_Node_Type::Id) {
-+                  const auto alias = m_function_aliases.find(target->text);
-+                  if (alias != m_function_aliases.end()) {
-+                    target = chaiscript::make_unique<eval::AST_Node_Impl<Tracer>, eval::Aliased_Id_AST_Node<Tracer>>(
-+                        target->text, target->location, alias->second);
-+                  }
-+                }
-+              }
  
                Arg_List();
                if (!Char(')')) {
-@@ -2488,14 +2563,19 @@
+@@ -2488,14 +2548,19 @@
                }
              } else if (Char('[')) {
                has_more = true;
-+              callable = true;
++              callable = true; // Allow chained access after indexing.
  
                if (!(Operator() && Char(']'))) {
                  throw exception::eval_error("Incomplete array access", File_Position(m_position.line, m_position.col), *m_filename);
@@ -304,19 +262,19 @@
 +            } else if ((!Expression_Syntax || !m_position.has_more() || *m_position != '.' ||
 +                        m_position.remaining() < 2 ||
 +                        !std::isdigit(static_cast<unsigned char>(*(m_position + 1)))) &&
-+                       (Symbol(".") || Symbol("::"))) {
++                       (Symbol(".") || Symbol("::"))) { // Do not parse a decimal point as member access.
                has_more = true;
 +              callable = true;
                if (!(Id(true))) {
                  throw exception::eval_error("Incomplete dot access fun call", File_Position(m_position.line, m_position.col), *m_filename);
                }
-@@ -2591,12 +2671,19 @@
+@@ -2591,12 +2656,19 @@
        /// Reads an expression surrounded by parentheses from input
        bool Paren_Expression() {
          Depth_Counter dc{this};
 +        const auto prev_stack_top = m_match_stack.size();
 +        SkipWS();
-+        const auto start = m_position;
++        const auto start = m_position; // Retain the full parenthesized source span.
          if (Char('(')) {
            if (!Operator()) {
              throw exception::eval_error("Incomplete expression", File_Position(m_position.line, m_position.col), *m_filename);
@@ -330,25 +288,25 @@
            }
            return true;
          } else {
-@@ -2683,6 +2770,11 @@
+@@ -2683,6 +2755,11 @@
        }
  
        bool Operator_Helper(const size_t t_precedence, std::string &oper) {
 +        if constexpr (Expression_Syntax) {
-+          if (t_precedence == 4) {
++          if (t_precedence == 4) { // Reserve this level for expression-specific operators.
 +            return false;
 +          }
 +        }
          return m_operator_matches.any_of(t_precedence, [&oper, this](const auto &elem) {
            if (Symbol(elem)) {
              oper = elem.c_str();
-@@ -2691,6 +2783,115 @@
+@@ -2691,6 +2768,115 @@
              return false;
            }
          });
 +      }
 +
-+      bool Expression_Unary() {
++      bool Expression_Unary() { // Parse unary operators and right-associative powers.
 +        Depth_Counter dc{this};
 +        const auto prev_stack_top = m_match_stack.size();
 +        SkipWS();
@@ -388,7 +346,7 @@
 +        return true;
 +      }
 +
-+      bool Is_Numeric_Literal(const eval::AST_Node_Impl<Tracer> &node) const {
++      bool Is_Numeric_Literal(const eval::AST_Node_Impl<Tracer> &node) const { // Identify numeric fraction operands.
 +        if (node.identifier == AST_Node_Type::Prefix && (node.text == "+" || node.text == "-") &&
 +            node.children.size() == 1) {
 +          return Is_Numeric_Literal(*node.children[0]);
@@ -397,7 +355,7 @@
 +               (std::isdigit(static_cast<unsigned char>(node.text.front())) || node.text.front() == '.');
 +      }
 +
-+      bool Starts_Implicit_Operand(bool allow_number) {
++      bool Starts_Implicit_Operand(bool allow_number) { // Detect the next factor without consuming it.
 +        SkipWS();
 +        if (!m_position.has_more()) {
 +          return false;
@@ -409,7 +367,7 @@
 +                                  std::isdigit(static_cast<unsigned char>(*(m_position + 1))))));
 +      }
 +
-+      bool Expression_Factor() {
++      bool Expression_Factor() { // Parse numeric fractions before implicit multiplication.
 +        const auto prev_stack_top = m_match_stack.size();
 +        if (!Expression_Unary()) {
 +          return false;
@@ -430,7 +388,7 @@
 +        return true;
 +      }
 +
-+      bool Expression_Product() {
++      bool Expression_Product() { // Support adjacent factors such as "2 m".
 +        const auto prev_stack_top = m_match_stack.size();
 +        if (!Expression_Factor()) {
 +          return false;
@@ -458,38 +416,37 @@
        }
  
        bool Operator(const size_t t_precedence = 0) {
-@@ -2755,6 +2956,9 @@
+@@ -2755,6 +2941,9 @@
              }
            }
          } else {
 +          if constexpr (Expression_Syntax) {
-+            return Expression_Product();
++            return Expression_Product(); // Use expression-specific product precedence.
 +          }
            return Value();
          }
  
-@@ -2920,7 +3124,9 @@
+@@ -2920,7 +3109,8 @@
        }
  
        AST_NodePtr parse(const std::string &t_input, const std::string &t_fname) override {
 -        ChaiScript_Parser<Tracer, Optimizer> parser(m_tracer, m_optimizer);
 +        ChaiScript_Parser<Tracer, Optimizer, Parse_Depth, Preserve_Parentheses, Expression_Syntax> parser(m_tracer, m_optimizer);
-+        parser.m_unit_predicate = m_unit_predicate;
-+        parser.m_function_aliases = m_function_aliases;
++        parser.m_unit_predicate = m_unit_predicate; // Preserve expression mode in nested parser instances.
          return parser.parse_internal(t_input, t_fname);
        }
  
-@@ -2948,4 +3154,4 @@
+@@ -2948,4 +3138,4 @@
 -        if ((t_input.size() > 1) && (t_input[0] == '#') && (t_input[1] == '!')) {
-+        if (!Expression_Syntax && (t_input.size() > 1) && (t_input[0] == '#') && (t_input[1] == '!')) {
++        if (!Expression_Syntax && (t_input.size() > 1) && (t_input[0] == '#') && (t_input[1] == '!')) { // Expression inputs are not scripts.
            while (m_position.has_more() && (!Eol())) {
              ++m_position;
            }
-@@ -2957,6 +3163,8 @@
+@@ -2957,6 +3147,8 @@
            } else {
              build_match<eval::File_AST_Node<Tracer>>(0);
            }
-+        } else if (Expression_Syntax && m_position.has_more()) {
++        } else if (Expression_Syntax && m_position.has_more()) { // Reject trailing tokens instead of accepting a valid prefix.
 +          throw exception::eval_error("Unparsed input", File_Position(m_position.line, m_position.col), *m_filename);
          } else {
            m_match_stack.push_back(chaiscript::make_unique<eval::AST_Node_Impl<Tracer>, eval::Noop_AST_Node<Tracer>>());

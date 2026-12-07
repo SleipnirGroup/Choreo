@@ -161,7 +161,7 @@ if(WPILIB_EXPRESSION_BUILD_TESTS)
             namespace_roots_reject_language_globals
             nested_namespaces_allow_reserved_names
             expression_metadata_readable_geometry_types
-            expression_metadata_aliased_overloads
+            expression_metadata_min_max
             draft_analysis_geometry
             draft_analysis_boolean
             draft_analysis_invalid_syntax

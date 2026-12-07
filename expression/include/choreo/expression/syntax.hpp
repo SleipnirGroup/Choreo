@@ -4,7 +4,6 @@
 
 #include <cstddef>
 #include <functional>
-#include <map>
 #include <optional>
 #include <stdexcept>
 #include <string>
@@ -17,7 +16,6 @@ namespace choreo::expression {
 
 struct ParseOptions {
   std::function<bool(std::string_view)> is_unit;
-  std::map<std::string, std::string> function_aliases;
 };
 
 struct SourceSpan {
@@ -63,7 +61,6 @@ class SyntaxTree {
     if (options.is_unit) {
       parser.set_expression_units(options.is_unit);
     }
-    parser.set_expression_function_aliases(options.function_aliases);
     auto root = parser.parse(source, "expression");
     return SyntaxTree{std::move(source), std::move(options), std::move(root)};
   }

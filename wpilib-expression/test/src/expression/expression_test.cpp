@@ -1449,15 +1449,18 @@ int test_expression_metadata_uses_registered_overloads() {
   const auto prohibited = std::find_if(
       metadata.functions.begin(), metadata.functions.end(),
       [](const auto& signature) { return signature.name == "eval"; });
+  const auto minute_dimension = metadata.unit_dimensions.find("minute");
   if (metadata.variables.size() != 1 ||
       metadata.variables[0].definition.id != "width-id" ||
       std::find(metadata.units.begin(), metadata.units.end(), "m") ==
           metadata.units.end() ||
+      minute_dimension == metadata.unit_dimensions.end() ||
+      minute_dimension->second.base_units() != units::precise::s.base_units() ||
       measurement_sin == metadata.functions.end() ||
       prohibited != metadata.functions.end()) {
     std::println(
         stderr,
-        "expression metadata did not reflect the safe registered bindings");
+        "expression metadata did not reflect its safe bindings and unit dimensions");
     return 1;
   }
   return 0;
@@ -1492,37 +1495,14 @@ int test_expression_metadata_uses_readable_geometry_types() {
   return 0;
 }
 
-int test_expression_metadata_uses_aliased_overloads() {
+int test_expression_metadata_exposes_min_max() {
   EvaluationContext context;
   const auto metadata = context.get_expression_metadata();
-  for (const auto& [alias, target] :
-       {std::pair{"min", "minimum"}, std::pair{"max", "maximum"}}) {
-    std::size_t aliases = 0;
-    std::size_t targets = 0;
-    for (const auto& signature : metadata.functions) {
-      if (signature.name == target) {
-        ++targets;
-      }
-      if (signature.name == alias) {
-        ++aliases;
-        const auto match = std::find_if(
+  for (const auto* name : {"min", "max"}) {
+    if (std::none_of(
             metadata.functions.begin(), metadata.functions.end(),
-            [&](const auto& candidate) {
-              return candidate.name == target &&
-                     candidate.return_type == signature.return_type &&
-                     candidate.parameter_types == signature.parameter_types &&
-                     candidate.variadic == signature.variadic;
-            });
-        if (match == metadata.functions.end()) {
-          std::println(stderr, "alias {} reports an overload not used by {}",
-                       alias, target);
-          return 1;
-        }
-      }
-    }
-    if (aliases == 0 || aliases != targets) {
-      std::println(stderr, "alias {} is missing overloads from {}", alias,
-                   target);
+            [name](const auto& signature) { return signature.name == name; })) {
+      std::println(stderr, "metadata is missing the {} function", name);
       return 1;
     }
   }
@@ -2360,7 +2340,7 @@ int test_unit_expressions() {
     std::println(stderr, "alternate length units returned the wrong value");
     return 1;
   }
-  if (!evaluates_to(context, "1 min", 60.0, "s") ||
+  if (!evaluates_to(context, "1 minute", 60.0, "s") ||
       !evaluates_to(context, "1 ms", 1e-3, "s")) {
     std::println(stderr, "alternate time units returned the wrong value");
     return 1;
@@ -3274,8 +3254,7 @@ constexpr test_case tests[]{
      test_nested_namespaces_may_use_reserved_names},
     {"expression_metadata_readable_geometry_types",
      test_expression_metadata_uses_readable_geometry_types},
-    {"expression_metadata_aliased_overloads",
-     test_expression_metadata_uses_aliased_overloads},
+    {"expression_metadata_min_max", test_expression_metadata_exposes_min_max},
     {"draft_analysis_geometry", test_draft_analysis_reports_geometry},
     {"draft_analysis_boolean", test_draft_analysis_reports_boolean},
     {"draft_analysis_invalid_syntax",
