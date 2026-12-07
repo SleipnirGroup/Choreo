@@ -4,6 +4,7 @@
 
 #include <cassert>
 
+#include <sleipnir/autodiff/expression_type.hpp>
 #include <sleipnir/autodiff/variable.hpp>
 #include <sleipnir/optimization/problem.hpp>
 
@@ -42,7 +43,10 @@ class TRAJOPT_DLLEXPORT LinearVelocityMaxMagnitudeConstraint {
       [[maybe_unused]] const slp::Variable<double>& angular_acceleration) {
     if (m_max_magnitude == 0.0) {
       problem.subject_to(linear_velocity.x() == 0.0);
-      problem.subject_to(linear_velocity.y() == 0.0);
+      // Differential drive chassis-frame y velocity is structurally zero
+      if (linear_velocity.y().type() != slp::ExpressionType::CONSTANT) {
+        problem.subject_to(linear_velocity.y() == 0.0);
+      }
     } else {
       problem.subject_to(linear_velocity.squared_norm() <=
                          m_max_magnitude * m_max_magnitude);
