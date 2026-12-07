@@ -1,3 +1,7 @@
+include("${CMAKE_CURRENT_LIST_DIR}/PrebuiltWPILib.cmake")
+
+option(CHOREO_WPILIB_SOURCE_BUILD "Build WPILib from source instead of using prebuilt binaries" OFF)
+
 macro(fetch_wpilib)
     if(NOT TARGET wpimath::wpimath AND NOT TARGET wpimath)
         find_package(wpimath CONFIG QUIET)
@@ -6,7 +10,9 @@ macro(fetch_wpilib)
         find_package(wpinet CONFIG QUIET)
     endif()
 
-    if(NOT TARGET wpimath::wpimath AND NOT TARGET wpimath)
+    if(NOT TARGET wpimath::wpimath AND NOT TARGET wpimath AND NOT CHOREO_WPILIB_SOURCE_BUILD)
+        choreo_fetch_prebuilt_wpilib()
+    elseif(NOT TARGET wpimath::wpimath AND NOT TARGET wpimath)
         set(WPILIB_WITH_CSCORE OFF CACHE INTERNAL "With CSCore")
         set(WPILIB_WITH_GUI OFF CACHE INTERNAL "With GUI")
         set(WPILIB_WITH_JAVA OFF CACHE INTERNAL "With Java")
@@ -48,7 +54,7 @@ macro(fetch_wpilib)
         FetchContent_Declare(
             wpilib
             GIT_REPOSITORY https://github.com/wpilibsuite/allwpilib.git
-            GIT_TAG main
+            GIT_TAG v2027.0.0-alpha-8
             EXCLUDE_FROM_ALL
             SYSTEM
             UPDATE_DISCONNECTED 1

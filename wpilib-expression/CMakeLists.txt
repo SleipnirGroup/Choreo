@@ -21,6 +21,7 @@ set(UNITS_BUILD_PYTHON_LIBRARY
 
 include("${CMAKE_CURRENT_LIST_DIR}/../cmake/FetchWPILib.cmake")
 fetch_wpilib()
+get_target_property(CHOREO_USE_PREBUILT_WPILIB wpimath::wpimath CHOREO_PREBUILT_WPILIB)
 
 if(NOT TARGET choreo::expression_chaiscript)
     add_subdirectory(
@@ -225,6 +226,24 @@ if(WPILIB_EXPRESSION_BUILD_TESTS)
             COMMAND wpilib_expression_test ${test_case}
         )
     endforeach()
+    if(CHOREO_USE_PREBUILT_WPILIB AND PROJECT_IS_TOP_LEVEL)
+        add_test(
+            NAME wpilib_expression.installed_consumer
+            COMMAND
+                ${CMAKE_COMMAND}
+                "-DBUILD_DIR=${CMAKE_BINARY_DIR}"
+                "-DTEST_BINARY_DIR=${CMAKE_CURRENT_BINARY_DIR}/installed-consumer-test"
+                "-DSOURCE_DIR=${CMAKE_CURRENT_SOURCE_DIR}/tests/installed-consumer"
+                "-DGENERATOR=${CMAKE_GENERATOR}"
+                "-DGENERATOR_PLATFORM=${CMAKE_GENERATOR_PLATFORM}"
+                "-DGENERATOR_TOOLSET=${CMAKE_GENERATOR_TOOLSET}"
+                "-DCXX_COMPILER=${CMAKE_CXX_COMPILER}"
+                "-DCTEST_COMMAND=${CMAKE_CTEST_COMMAND}"
+                "-DFETCHCONTENT_BASE_DIR=${FETCHCONTENT_BASE_DIR}"
+                "-DCONFIG=$<CONFIG>"
+                -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/installed-consumer.cmake"
+        )
+    endif()
 endif()
 
 option(
@@ -277,5 +296,7 @@ install(
     FILES
         ${CMAKE_CURRENT_BINARY_DIR}/wpilib-expression-config.cmake
         ${CMAKE_CURRENT_BINARY_DIR}/wpilib-expression-config-version.cmake
+        ${CMAKE_CURRENT_SOURCE_DIR}/../cmake/PrebuiltWPILib.cmake
+        ${CMAKE_CURRENT_SOURCE_DIR}/../cmake/PrebuiltWPILibHashes.cmake
     DESTINATION ${CMAKE_INSTALL_LIBDIR}/cmake/wpilib-expression
 )

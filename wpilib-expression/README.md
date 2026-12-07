@@ -12,14 +12,27 @@ editor-facing analysis and editing.
 
 ## Dependencies
 
-- WPILib `allwpilib` revision `f06afad7b7bd3fa2ef94a6c0c7d0174fe207750a`
+- WPILib `2027.0.0-alpha-8` native binaries and headers
 - The local [ChaiScript fork](../expression) based on revision `f635b51e3f8e95868210edfc66fdbd8e475710f5`
 - ChaiScript Extras revision `dd116d732159e38a70214b8dc9eefd243bab17e5`
-- Eigen revision `b7f6aed1b9974fd56cce651b4ff059c3bfc67782`
 - LLNL units revision `v0.13.1`
 - CMake 3.21 or newer and a C++23 compiler
 
-The CMake project fetches the external dependencies and uses the local ChaiScript fork. On Windows, configure from an environment with the compiler, Windows SDK resource compiler, and MSVC libraries available.
+The CMake project uses an existing `wpimath::wpimath` target or installed WPILib
+package when available. Otherwise, it downloads SHA-256-verified WPILib
+headers and shared libraries from Artifactory. The prebuilt binaries support
+Windows and Linux x86-64 and ARM64, and universal macOS. Use a toolchain and
+C++ runtime compatible with the WPILib binaries; Windows requires an
+MSVC-compatible toolchain. Debug and release configurations use matching
+WPILib binaries. An unsupported platform or a download failure is an error,
+not an implicit source build.
+
+To build WPILib from the same tag instead, configure with
+`-DCHOREO_WPILIB_SOURCE_BUILD=ON`; this fetches Eigen revision
+`b7f6aed1b9974fd56cce651b4ff059c3bfc67782`. An already available WPILib target
+or installed package still takes precedence. The other external dependencies
+are fetched separately. On Windows, configure from an environment with the
+compiler, Windows SDK resource compiler, and MSVC libraries available.
 
 ## Build and Install
 
@@ -38,7 +51,17 @@ To build and run the variable-replacement benchmark, configure with
 It reports variable replacement and evaluation times for batches of 100, 500,
 and 1,000 expressions over three replacements.
 
-The exported target is `wpilib::expression`. A consumer uses `find_package(wpilib-expression CONFIG REQUIRED)` and links that target. The consumer must also make WPILib's `wpimath::wpimath` target available or install WPILib and add its prefix to `CMAKE_PREFIX_PATH`.
+The exported target is `wpilib::expression`. A consumer uses
+`find_package(wpilib-expression CONFIG REQUIRED)` and links that target. For
+an installation built with the prebuilt WPILib binaries, the package finds an
+installed WPILib or downloads the same pinned binaries if no WPILib target is
+available. Any WPILib target or package supplied by the consumer must match
+the version and ABI used to build the installation. For an installation built
+against another WPILib, the consumer must provide that matching
+`wpimath::wpimath` target or installed package.
+The consumer must also provide the other exported dependencies, including LLNL
+units and `wpilib-extras`. Applications must deploy the WPILib shared
+libraries alongside their own binaries as required by their platform.
 
 ## Getting started
 
