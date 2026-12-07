@@ -47,6 +47,7 @@ endif()
 
 add_library(
     wpilib_expression
+    STATIC
     src/expression/expression.cpp
     src/expression/expression_engine.cpp
     src/geometry/geometry_editing.cpp

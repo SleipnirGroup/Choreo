@@ -406,7 +406,7 @@
          }
 --- a/include/chaiscript/dispatchkit/dispatchkit.hpp
 +++ b/include/chaiscript/dispatchkit/dispatchkit.hpp
-@@
+@@ -14,2 +14,3 @@
  #include <algorithm>
 +#include <exception>
  #include <iostream>
