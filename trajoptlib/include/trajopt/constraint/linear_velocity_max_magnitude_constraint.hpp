@@ -4,6 +4,7 @@
 
 #include <cassert>
 
+#include <sleipnir/autodiff/expression_type.hpp>
 #include <sleipnir/autodiff/variable.hpp>
 #include <sleipnir/optimization/problem.hpp>
 

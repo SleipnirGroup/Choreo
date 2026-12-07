@@ -11,6 +11,7 @@
 #include <expected>
 #include <numeric>
 #include <ranges>
+#include <utility>
 #include <variant>
 #include <vector>
 
@@ -41,13 +42,19 @@
 
 namespace trajopt {
 
-inline Translation2d wheel_to_chassis_velocities(double vl, double vr) {
-  return Translation2d{(vl + vr) / 2, 0.0};
-}
-
-inline Translation2v<double> wheel_to_chassis_velocities(
-    slp::Variable<double> vl, slp::Variable<double> vr) {
-  return Translation2v<double>{(vl + vr) / 2, 0.0};
+/// Returns the field-frame linear velocity and acceleration of a differential
+/// drive.
+inline std::pair<Translation2v<double>, Translation2v<double>>
+chassis_to_field_motion(const Rotation2v<double>& θ,
+                        const slp::Variable<double>& vl,
+                        const slp::Variable<double>& vr,
+                        const slp::Variable<double>& al,
+                        const slp::Variable<double>& ar,
+                        const slp::Variable<double>& ω) {
+  auto v = (vl + vr) / 2;
+  Translation2v<double> v_chassis{v, 0.0};
+  Translation2v<double> a_chassis{(al + ar) / 2, ω * v};
+  return {v_chassis.rotate_by(θ), a_chassis.rotate_by(θ)};
 }
 
 DifferentialTrajectoryGenerator::DifferentialTrajectoryGenerator(
@@ -271,11 +278,10 @@ DifferentialTrajectoryGenerator::DifferentialTrajectoryGenerator(
     size_t index = get_index(Ns, wpt_index, 0);
 
     Pose2v<double> pose_k{x.at(index), y.at(index), {θ.at(index)}};
-    Translation2v<double> v_k =
-        wheel_to_chassis_velocities(vl.at(index), vr.at(index));
     auto ω_k = (vr.at(index) - vl.at(index)) / path.drivetrain.trackwidth;
-    Translation2v<double> a_k =
-        wheel_to_chassis_velocities(al.at(index), ar.at(index));
+    auto [v_k, a_k] =
+        chassis_to_field_motion(pose_k.rotation(), vl.at(index), vr.at(index),
+                                al.at(index), ar.at(index), ω_k);
     auto α_k = (ar.at(index) - al.at(index)) / path.drivetrain.trackwidth;
 
     for (auto& constraint : path.waypoints.at(wpt_index).waypoint_constraints) {
@@ -291,11 +297,10 @@ DifferentialTrajectoryGenerator::DifferentialTrajectoryGenerator(
 
     for (size_t index = start_index; index < end_index; ++index) {
       Pose2v<double> pose_k{x.at(index), y.at(index), {θ.at(index)}};
-      Translation2v<double> v_k =
-          wheel_to_chassis_velocities(vl.at(index), vr.at(index));
       auto ω_k = (vr.at(index) - vl.at(index)) / path.drivetrain.trackwidth;
-      Translation2v<double> a_k =
-          wheel_to_chassis_velocities(al.at(index), ar.at(index));
+      auto [v_k, a_k] =
+          chassis_to_field_motion(pose_k.rotation(), vl.at(index), vr.at(index),
+                                  al.at(index), ar.at(index), ω_k);
       auto α_k = (ar.at(index) - al.at(index)) / path.drivetrain.trackwidth;
 
       for (auto& constraint :
