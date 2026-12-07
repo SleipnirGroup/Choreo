@@ -31,15 +31,11 @@ jobs:
             os: windows-2025
             cmake-args: >-
               -G "Ninja Multi-Config"
-              -DCMAKE_C_COMPILER=clang-cl
-              -DCMAKE_CXX_COMPILER=clang-cl
               -DCMAKE_MSVC_DEBUG_INFORMATION_FORMAT=Embedded
           - platform: Windows aarch64
             os: windows-11-arm
             cmake-args: >-
               -G "Ninja Multi-Config"
-              -DCMAKE_C_COMPILER=clang-cl
-              -DCMAKE_CXX_COMPILER=clang-cl
               -DCMAKE_MSVC_DEBUG_INFORMATION_FORMAT=Embedded
 
     steps:

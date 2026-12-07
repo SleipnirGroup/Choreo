@@ -274,7 +274,8 @@ if(CHOREO_EXPRESSION_BUILD_TESTS)
     )
     add_test(
         NAME choreo_expression.tree_replacement_retains_parse_options
-        COMMAND choreo_expression_fork_test tree-replacement-retains-parse-options
+        COMMAND
+            choreo_expression_fork_test tree-replacement-retains-parse-options
     )
     add_test(
         NAME choreo_expression.parse_diagnostic
