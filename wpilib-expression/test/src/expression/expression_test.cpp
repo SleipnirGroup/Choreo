@@ -1459,9 +1459,9 @@ int test_expression_metadata_uses_registered_overloads() {
       minute_dimension->second.base_units() != units::precise::s.base_units() ||
       measurement_sin == metadata.functions.end() ||
       prohibited != metadata.functions.end()) {
-    std::println(
-        stderr,
-        "expression metadata did not reflect its safe bindings and unit dimensions");
+    std::println(stderr,
+                 "expression metadata did not reflect its safe bindings and "
+                 "unit dimensions");
     return 1;
   }
   return 0;
