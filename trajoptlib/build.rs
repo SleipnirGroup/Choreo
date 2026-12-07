@@ -25,7 +25,11 @@ fn main() {
         .flag_if_supported("-std=c++2b")
         .flag_if_supported("-std=c++23")
         .flag_if_supported("/std:c++23preview")
-        .flag_if_supported("/std:c++23");
+        .flag_if_supported("/std:c++23")
+        // cxx declares the Rust-side Vec constructor as taking a const pointer
+        // even though it writes through it, which GCC misreports as a read of
+        // uninitialized memory
+        .flag_if_supported("-Wno-maybe-uninitialized");
 
     if cfg!(target_os = "windows") {
         bridge_build.flag("/EHsc").flag("/utf-8");
