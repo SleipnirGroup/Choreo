@@ -753,7 +753,6 @@ void validate_expression(const chaiscript::AST_Node& node,
     case Type::Parenthesized:
     case Type::Power:
     case Type::Implicit_Multiply:
-    case Type::Numeric_Fraction:
       // These expression nodes are allowed only after all of their children are
       // validated.
       break;

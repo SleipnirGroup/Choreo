@@ -11,7 +11,7 @@
            : Dynamic_Proxy_Function(t_arity, std::move(t_parsenode), std::move(t_param_types), std::move(t_guard))
 --- a/include/chaiscript/language/chaiscript_common.hpp
 +++ b/include/chaiscript/language/chaiscript_common.hpp
-@@ -109,7 +109,11 @@
+@@ -109,7 +109,10 @@
      Const_Assign_Decl,
      Using,
      Enum,
@@ -20,16 +20,15 @@
 +    Parenthesized, // Retain syntax distinctions needed by expression analysis and editing.
 +    Power,
 +    Implicit_Multiply,
-+    Numeric_Fraction
    };
  
    enum class Operator_Precedence {
-@@ -130,7 +134,7 @@
+@@ -130,7 +133,7 @@
    namespace {
      /// Helper lookup to get the name of each node type
      constexpr const char *ast_node_type_to_string(AST_Node_Type ast_node_type) noexcept {
 -      constexpr std::array ast_node_types = {"Id", "Fun_Call", "Unused_Return_Fun_Call", "Arg_List", "Equation", "Var_Decl", "Assign_Decl", "Array_Call", "Dot_Access", "Lambda", "Block", "Scopeless_Block", "Def", "While", "If", "For", "Ranged_For", "Inline_Array", "Inline_Map", "Return", "File", "Prefix", "Break", "Continue", "Map_Pair", "Value_Range", "Inline_Range", "Try", "Catch", "Finally", "Method", "Attr_Decl", "Logical_And", "Logical_Or", "Reference", "Switch", "Case", "Default", "Noop", "Class", "Binary", "Arg", "Global_Decl", "Constant", "Compiled", "Const_Var_Decl", "Const_Assign_Decl", "Using", "Enum", "Namespace_Block"};
-+      constexpr std::array ast_node_types = {"Id", "Fun_Call", "Unused_Return_Fun_Call", "Arg_List", "Equation", "Var_Decl", "Assign_Decl", "Array_Call", "Dot_Access", "Lambda", "Block", "Scopeless_Block", "Def", "While", "If", "For", "Ranged_For", "Inline_Array", "Inline_Map", "Return", "File", "Prefix", "Break", "Continue", "Map_Pair", "Value_Range", "Inline_Range", "Try", "Catch", "Finally", "Method", "Attr_Decl", "Logical_And", "Logical_Or", "Reference", "Switch", "Case", "Default", "Noop", "Class", "Binary", "Arg", "Global_Decl", "Constant", "Compiled", "Const_Var_Decl", "Const_Assign_Decl", "Using", "Enum", "Namespace_Block", "Parenthesized", "Power", "Implicit_Multiply", "Numeric_Fraction"}; // Keep diagnostics aligned with the AST enum order.
++      constexpr std::array ast_node_types = {"Id", "Fun_Call", "Unused_Return_Fun_Call", "Arg_List", "Equation", "Var_Decl", "Assign_Decl", "Array_Call", "Dot_Access", "Lambda", "Block", "Scopeless_Block", "Def", "While", "If", "For", "Ranged_For", "Inline_Array", "Inline_Map", "Return", "File", "Prefix", "Break", "Continue", "Map_Pair", "Value_Range", "Inline_Range", "Try", "Catch", "Finally", "Method", "Attr_Decl", "Logical_And", "Logical_Or", "Reference", "Switch", "Case", "Default", "Noop", "Class", "Binary", "Arg", "Global_Decl", "Constant", "Compiled", "Const_Var_Decl", "Const_Assign_Decl", "Using", "Enum", "Namespace_Block", "Parenthesized", "Power", "Implicit_Multiply"}; // Keep diagnostics aligned with the AST enum order.
  
        return ast_node_types[static_cast<std::size_t>(ast_node_type)];
      }
@@ -53,7 +52,7 @@
      struct Compiled_AST_Node : AST_Node_Impl<T> {
        Compiled_AST_Node(AST_Node_Impl_Ptr<T> t_original_node,
                          std::vector<AST_Node_Impl_Ptr<T>> t_children,
-@@ -421,6 +432,54 @@
+@@ -421,6 +432,39 @@
      };
  
      template<typename T>
@@ -88,21 +87,6 @@
 +      mutable std::atomic_uint_fast32_t m_loc = {0};
 +    };
 +
-+    template<typename T>
-+    struct Numeric_Fraction_AST_Node : AST_Node_Impl<T> { // Support scalar ratios such as 1/2 before a unit.
-+      Numeric_Fraction_AST_Node(std::string t_text, Parse_Location t_loc, std::vector<AST_Node_Impl_Ptr<T>> t_children)
-+          : AST_Node_Impl<T>(std::move(t_text), AST_Node_Type::Numeric_Fraction, std::move(t_loc), std::move(t_children)) {
-+      }
-+
-+      Boxed_Value eval_internal(const chaiscript::detail::Dispatch_State &t_ss) const override {
-+        const auto lhs = const_var(Boxed_Number(this->children[0]->eval(t_ss)).template get_as<double>());
-+        const auto rhs = this->children[1]->eval(t_ss);
-+        return Binary_Operator_AST_Node<T>::do_oper(t_ss, Operators::Opers::quotient, "/", lhs, rhs, m_loc);
-+      }
-+
-+    private:
-+      mutable std::atomic_uint_fast32_t m_loc = {0};
-+    };
 +
 +    template<typename T>
      struct Constant_AST_Node final : AST_Node_Impl<T> {
@@ -300,7 +284,7 @@
          return m_operator_matches.any_of(t_precedence, [&oper, this](const auto &elem) {
            if (Symbol(elem)) {
              oper = elem.c_str();
-@@ -2691,6 +2768,115 @@
+@@ -2691,6 +2768,84 @@
              return false;
            }
          });
@@ -346,15 +330,6 @@
 +        return true;
 +      }
 +
-+      bool Is_Numeric_Literal(const eval::AST_Node_Impl<Tracer> &node) const { // Identify numeric fraction operands.
-+        if (node.identifier == AST_Node_Type::Prefix && (node.text == "+" || node.text == "-") &&
-+            node.children.size() == 1) {
-+          return Is_Numeric_Literal(*node.children[0]);
-+        }
-+        return node.identifier == AST_Node_Type::Constant && !node.text.empty() &&
-+               (std::isdigit(static_cast<unsigned char>(node.text.front())) || node.text.front() == '.');
-+      }
-+
 +      bool Starts_Implicit_Operand(bool allow_number) { // Detect the next factor without consuming it.
 +        SkipWS();
 +        if (!m_position.has_more()) {
@@ -367,30 +342,9 @@
 +                                  std::isdigit(static_cast<unsigned char>(*(m_position + 1))))));
 +      }
 +
-+      bool Expression_Factor() { // Parse numeric fractions before implicit multiplication.
-+        const auto prev_stack_top = m_match_stack.size();
-+        if (!Expression_Unary()) {
-+          return false;
-+        }
-+        bool fraction = false;
-+        while (Is_Numeric_Literal(*m_match_stack.back()) || fraction) {
-+          const auto saved_position = m_position;
-+          if (!Symbol("/") || !Expression_Num() || !Starts_Implicit_Operand(false)) {
-+            if (m_match_stack.size() > prev_stack_top + 1) {
-+              m_match_stack.pop_back();
-+            }
-+            m_position = saved_position;
-+            break;
-+          }
-+          build_match<eval::Numeric_Fraction_AST_Node<Tracer>>(prev_stack_top, "/");
-+          fraction = true;
-+        }
-+        return true;
-+      }
-+
 +      bool Expression_Product() { // Support adjacent factors such as "2 m".
 +        const auto prev_stack_top = m_match_stack.size();
-+        if (!Expression_Factor()) {
++        if (!Expression_Unary()) {
 +          return false;
 +        }
 +        for (;;) {
@@ -401,12 +355,11 @@
 +          const auto &last = *last_node;
 +          const bool allow_number = last.identifier != AST_Node_Type::Constant &&
 +                                    last.identifier != AST_Node_Type::Prefix &&
-+                                    last.identifier != AST_Node_Type::Power &&
-+                                    last.identifier != AST_Node_Type::Numeric_Fraction;
++                                    last.identifier != AST_Node_Type::Power;
 +          if (!Starts_Implicit_Operand(allow_number)) {
 +            break;
 +          }
-+          if (!Expression_Factor()) {
++          if (!Expression_Unary()) {
 +            throw exception::eval_error("Incomplete implicit product",
 +                                        File_Position(m_position.line, m_position.col), *m_filename);
 +          }
@@ -416,7 +369,7 @@
        }
  
        bool Operator(const size_t t_precedence = 0) {
-@@ -2755,6 +2941,9 @@
+@@ -2755,6 +2910,9 @@
              }
            }
          } else {
@@ -426,7 +379,7 @@
            return Value();
          }
  
-@@ -2920,7 +3109,8 @@
+@@ -2920,7 +3078,8 @@
        }
  
        AST_NodePtr parse(const std::string &t_input, const std::string &t_fname) override {
@@ -436,13 +389,13 @@
          return parser.parse_internal(t_input, t_fname);
        }
  
-@@ -2948,4 +3138,4 @@
+@@ -2948,4 +3107,4 @@
 -        if ((t_input.size() > 1) && (t_input[0] == '#') && (t_input[1] == '!')) {
 +        if (!Expression_Syntax && (t_input.size() > 1) && (t_input[0] == '#') && (t_input[1] == '!')) { // Expression inputs are not scripts.
            while (m_position.has_more() && (!Eol())) {
              ++m_position;
            }
-@@ -2957,6 +3147,8 @@
+@@ -2957,6 +3116,8 @@
            } else {
              build_match<eval::File_AST_Node<Tracer>>(0);
            }

@@ -52,7 +52,6 @@ bool is_literal_component(const chaiscript::AST_Node& node) {
     case Type::Parenthesized:
     case Type::Power:
     case Type::Implicit_Multiply:
-    case Type::Numeric_Fraction:
       break;
     default:
       return false;

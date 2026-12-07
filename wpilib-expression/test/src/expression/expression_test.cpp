@@ -3108,9 +3108,10 @@ int test_implicit_multiplication_precedence() {
   context.set_variables({variable("scale-id", "", "scale", "2"),
                          variable("width-id", "", "width", "3")});
   return !(evaluates_to(context, "scale/3 m", 2.0 / 3.0, "1/m") &&
-           evaluates_to(context, "2/3 m", 2.0 / 3.0, "m") &&
-           evaluates_to(context, "-2/3 m", -2.0 / 3.0, "m") &&
-           evaluates_to(context, "2/3(m + m)", 4.0 / 3.0, "m") &&
+           evaluates_to(context, "2/3 m", 2.0 / 3.0, "1/m") &&
+           evaluates_to(context, "(2.0/3) m", 2.0 / 3.0, "m") &&
+           evaluates_to(context, "(-2.0/3) m", -2.0 / 3.0, "m") &&
+           evaluates_to(context, "(2.0/3)(m + m)", 4.0 / 3.0, "m") &&
            evaluates_to(context, "12 / scale width", 2.0, "") &&
            evaluates_to(context, "scale width^2", 18.0, ""));
 }

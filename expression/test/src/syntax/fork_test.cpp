@@ -121,7 +121,7 @@ int main(int argc, char** argv) {
         chaiscript::fun(static_cast<double (*)(double, double)>(std::pow)),
         "pow");
     for (const auto& [source, expected] :
-         {std::pair{"2/3 m", 20.0 / 3.0}, std::pair{"width/3 m", 0.2},
+         {std::pair{"(2.0/3) m", 20.0 / 3.0}, std::pair{"width/3 m", 0.2},
           std::pair{"2 ^ 3 ^ 2", 512.0}, std::pair{"(2 + 3) m", 50.0}}) {
       auto tree = choreo::expression::SyntaxTree::parse(source);
       auto round_trip = choreo::expression::SyntaxTree::parse(tree.print());
@@ -359,10 +359,11 @@ int main(int argc, char** argv) {
       auto expression = parser.parse(source, "test");
       return engine.boxed_cast<double>(engine.eval(*expression));
     };
-    if (std::abs(evaluate("2/3 m") - 20.0 / 3.0) > 1e-10 ||
+    if (std::abs(evaluate("2/3 m") - 1.0 / 15.0) > 1e-10 ||
+        std::abs(evaluate("(2.0/3) m") - 20.0 / 3.0) > 1e-10 ||
         std::abs(evaluate("width/3 m") - 0.2) > 1e-10) {
-      std::cerr << "Numeric fraction and variable division precedence differ "
-                   "from the grammar\n";
+      std::cerr << "Explicit division and implicit multiplication precedence "
+                   "differ from the grammar\n";
       return 1;
     }
     return 0;

@@ -30,9 +30,8 @@ Main differences from the original ChaiScript include:
   source locations. This is disabled by default; callers that need an
   unoptimized syntax tree must also select `optimizer::No_Optimizer`.
 - The opt-in expression syntax parses `^` as right-associative power, rather
-  than ChaiScript's bitwise XOR, and retains implicit multiplication and
-  numeric fractions as distinct AST nodes. The numeric fraction rule makes
-  `2/3 m` a product, while `width/3 m` remains division by a product.
+  than ChaiScript's bitwise XOR, and retains implicit multiplication as a
+  distinct AST node.
 - Expression syntax does not accept line, block, or `#` comments. Source-based
   edits preserve whitespace and grouping without comment-handling logic.
 - Expression-mode prefix operator source spans include the operator, enabling

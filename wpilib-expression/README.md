@@ -209,8 +209,8 @@ converted.
   `width(...)` is still parsed as a function call.
 - Powers bind more tightly than implicit multiplication, which in turn binds
   more tightly than explicit multiplication and division.
-- A numeric fraction before a symbol or opening parenthesis is the exception:
-  `2/3 m` means `(2 / 3) * m`, while `width/3 m` means `width / (3 * m)`.
+- Implicit multiplication binds more tightly than explicit division:
+  `2/3 m` means `2 / (3 * m)`. Use `(2.0/3) m` for `(2 / 3) * m`.
 
 ### Units and functions
 
