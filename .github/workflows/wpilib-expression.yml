@@ -11,9 +11,36 @@ concurrency:
 
 jobs:
   build:
-    name: Build and test
-    runs-on: ubuntu-24.04
-    timeout-minutes: 30
+    name: Build and test - ${{ matrix.platform }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - platform: Linux x86_64
+            os: ubuntu-24.04
+            cmake-args: ""
+          - platform: Linux aarch64
+            os: ubuntu-24.04-arm
+            cmake-args: ""
+          - platform: macOS universal
+            os: macos-15
+            cmake-args: '-DCMAKE_OSX_ARCHITECTURES="x86_64;arm64"'
+          - platform: Windows x86_64
+            os: windows-2025
+            cmake-args: >-
+              -G "Ninja Multi-Config"
+              -DCMAKE_C_COMPILER=clang-cl
+              -DCMAKE_CXX_COMPILER=clang-cl
+              -DCMAKE_MSVC_DEBUG_INFORMATION_FORMAT=Embedded
+          - platform: Windows aarch64
+            os: windows-11-arm
+            cmake-args: >-
+              -G "Ninja Multi-Config"
+              -DCMAKE_C_COMPILER=clang-cl
+              -DCMAKE_CXX_COMPILER=clang-cl
+              -DCMAKE_MSVC_DEBUG_INFORMATION_FORMAT=Embedded
 
     steps:
       - uses: actions/checkout@v7
@@ -21,19 +48,37 @@ jobs:
           persist-credentials: false
           token: ${{secrets.GITHUB_TOKEN}}
 
+      - name: Set up MSVC environment
+        if: runner.os == 'Windows'
+        uses: TheMrMilchmann/setup-msvc-dev@v4
+        with:
+          arch: ${{ runner.arch }}
+
       - name: Make GCC 14 the default toolchain
+        if: runner.os == 'Linux'
         run: |
           sudo update-alternatives --install /usr/bin/gcc gcc /usr/bin/gcc-14 200
           sudo update-alternatives --install /usr/bin/g++ g++ /usr/bin/g++-14 200
 
-      - run: cmake -B build -S . -DCMAKE_BUILD_TYPE=RelWithDebInfo -DWPILIB_EXPRESSION_BUILD_BENCHMARKS=ON
+      - name: Configure
+        run: >-
+          cmake -B build -S .
+          -DCMAKE_BUILD_TYPE=RelWithDebInfo
+          -DWPILIB_EXPRESSION_BUILD_TESTS=ON
+          -DWPILIB_EXPRESSION_BUILD_BENCHMARKS=ON
+          -DCHOREO_EXPRESSION_BUILD_TESTS=ON
+          ${{ matrix.cmake-args }}
         working-directory: wpilib-expression
 
-      - run: cmake --build build --parallel 4
+      - name: Build
+        run: cmake --build build --config RelWithDebInfo --parallel 4
         working-directory: wpilib-expression
 
-      - run: ctest --test-dir build --output-on-failure
+      - name: Test
+        run: ctest --test-dir build -C RelWithDebInfo --output-on-failure
         working-directory: wpilib-expression
 
-      - run: ./build/wpilib_expression_setup_replacement_benchmark
+      - name: Run benchmark
+        if: matrix.platform == 'Linux x86_64'
+        run: ./build/wpilib_expression_setup_replacement_benchmark
         working-directory: wpilib-expression
