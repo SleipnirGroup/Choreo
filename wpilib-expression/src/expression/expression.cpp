@@ -42,18 +42,22 @@ using detail::Rotation;
 using detail::Transform;
 using detail::Translation;
 
+/// Keep source-shape nodes for editing and classify registered units as values.
 using ExpressionParser =
     chaiscript::parser::ChaiScript_Parser<chaiscript::eval::Noop_Tracer,
                                           chaiscript::optimizer::No_Optimizer,
                                           512, true, true>;
 
 ExpressionParser make_expression_parser() {
+  /// Reuse the quantity library's unit-name rule in editing and evaluation
+  /// parses.
   ExpressionParser parser;
   auto options = choreo::expression::quantity_parse_options();
   parser.set_expression_units(std::move(options.is_unit));
   return parser;
 }
 
+/// Holds the reusable interpreter and its pristine state for one context cache.
 struct CachedEngine {
   chaiscript::ChaiScript engine{{},
                                 {},
@@ -73,6 +77,8 @@ struct CachedEngine {
 
 using NamespacePaths = std::set<std::string>;
 
+/// Tracks both dependency directions: evaluation uses prerequisites, while edits
+/// use dependents.
 struct ExpressionDependencyGraph {
   using Names = std::set<std::string>;
 
@@ -82,6 +88,7 @@ struct ExpressionDependencyGraph {
   }
 
   void set_dependencies(std::string_view name, Names dependencies) {
+    /// Keep reverse links synchronized when a variable's prerequisites change.
     const std::string key{name};
     add_node(key);
     auto& previous = m_dependencies[key];
@@ -117,6 +124,7 @@ struct ExpressionDependencyGraph {
 
 std::invalid_argument syntax_error(
     const chaiscript::exception::eval_error& error) {
+  /// Hide ChaiScript's dispatch wording behind an expression-facing diagnostic.
   constexpr std::string_view dispatch_prefix =
       "Error with function dispatch for function '";
   std::string reason = error.reason;
@@ -134,6 +142,7 @@ std::invalid_argument syntax_error(
 
 chaiscript::Boxed_Value evaluate_ast(chaiscript::ChaiScript& engine,
                                      const chaiscript::AST_Node& expression) {
+  /// Evaluation errors use the same public error shape as parser failures.
   try {
     return engine.eval(expression);
   } catch (const chaiscript::Boxed_Value& error) {
@@ -160,6 +169,7 @@ void collect_namespace_paths(const detail::Variables& variables,
 
 const detail::VariableRecord* find_variable_by_id(
     const detail::Variables& variables, std::string_view id) {
+  /// Namespace contents are stored recursively, so ID lookups recurse too.
   for (const auto& [_, record] : variables) {
     if (record.id == id && !id.empty()) {
       return &record;
@@ -176,6 +186,7 @@ const detail::VariableRecord* find_variable_by_id(
 
 const detail::VariableRecord* find_variable_record(
     const detail::Variables& variables, std::string_view path) {
+  /// Resolve a dotted path one namespace at a time without flattening storage.
   const detail::Variables* current = &variables;
   const detail::VariableRecord* record = nullptr;
   std::size_t start = 0;
@@ -205,6 +216,7 @@ const detail::VariableRecord* find_variable_record(
 void collect_variable_info(const detail::Variables& variables,
                            const std::string& namespace_path,
                            std::vector<VariableInfo>& result) {
+  /// Public APIs expose a flat list, while the context stores nested namespaces.
   for (const auto& [name, record] : variables) {
     if (const auto* nested = std::get_if<detail::NamespacePtr>(&record.value);
         nested != nullptr && *nested) {
@@ -240,6 +252,8 @@ void collect_declared_paths(const std::vector<VariableDefinition>& definitions,
                             std::map<std::string, std::size_t>& indices,
                             NamespacePaths& namespace_paths,
                             std::set<std::string>& declared_variables) {
+  /// Build qualified-name indexes and reject collisions before parsing or
+  /// evaluation.
   std::set<std::string> namespace_prefixes;
   std::set<std::string> ids;
   detail::Variables identifiers;
@@ -304,6 +318,7 @@ void collect_references(const chaiscript::AST_Node& node,
                         const std::map<std::string, std::size_t>& indices,
                         std::set<std::size_t>& dependencies,
                         bool call_target = false) {
+  /// AST references feed both dependency ordering and analysis results.
   using Type = chaiscript::AST_Node_Type;
   auto children = node.get_children();
   if (node.identifier == Type::Dot_Access && children.size() == 2) {
@@ -346,9 +361,11 @@ struct SourceEdit {
   bool qualified;
 };
 
+/// Preserve parser-derived spans so rewrites leave surrounding source intact.
 void add_reference_edit(const chaiscript::AST_Node& node,
                         std::string_view source, std::string_view replacement,
                         bool qualified, std::vector<SourceEdit>& edits) {
+  /// Verify the parser span before recording an edit, so offsets are not guessed.
   auto start = source_offset(source, node.start());
   if (source.substr(start, node.text.size()) != node.text) {
     throw std::invalid_argument(
@@ -363,6 +380,8 @@ void collect_reference_edits(const chaiscript::AST_Node& node,
                              std::string_view replacement,
                              std::vector<SourceEdit>& edits,
                              bool call_target = false) {
+  /// Walk parsed identifiers rather than replacing text, preserving unrelated
+  /// source.
   using Type = chaiscript::AST_Node_Type;
   auto children = node.get_children();
   if (node.identifier == Type::Dot_Access && children.size() == 2) {
@@ -396,6 +415,8 @@ void collect_reference_edits(const chaiscript::AST_Node& node,
 detail::VariableValue unbox_variable_value(chaiscript::ChaiScript& engine,
                                            const chaiscript::Boxed_Value& value,
                                            std::string_view name) {
+  /// Convert runtime results into the variant stored by EvaluationContext.
+  /// Plain numeric values become dimensionless quantities; geometry is type-checked.
   auto type = value.get_type_info();
   if (type.bare_equal(chaiscript::user_type<units::precise_measurement>())) {
     return chaiscript::boxed_cast<units::precise_measurement>(value);
@@ -460,6 +481,7 @@ detail::VariableValue unbox_variable_value(chaiscript::ChaiScript& engine,
 }
 
 const std::set<std::string_view>& safe_functions() {
+  /// Validation and metadata share this allowlist so advertised calls are callable.
   static const std::set<std::string_view> safe_functions{"quantity",
                                                          "abs",
                                                          "acos",
@@ -571,6 +593,7 @@ const std::set<std::string_view>& safe_functions() {
 
 std::string expression_type_name(const chaiscript::ChaiScript& engine,
                                  const chaiscript::Type_Info& type) {
+  /// Normalize implementation types to the names used by expression metadata.
   if (type.bare_equal(chaiscript::user_type<wpi::units::meter_t>())) {
     return "Length";
   }
@@ -589,6 +612,7 @@ std::string expression_type_name(const chaiscript::ChaiScript& engine,
 
 std::vector<std::string> expression_parameter_names(
     std::string_view name, const std::vector<std::string>& parameter_types) {
+  /// Map registered overload signatures to labels suitable for UI call hints.
   const auto matches = [&](std::initializer_list<std::string_view> expected) {
     return parameter_types.size() == expected.size() &&
            std::equal(parameter_types.begin(), parameter_types.end(),
@@ -769,6 +793,7 @@ void validate_expression(const chaiscript::AST_Node& node,
 
 std::size_t source_offset(std::string_view source,
                           const chaiscript::File_Position& position) {
+  /// Translate ChaiScript's one-based line and column into a string offset.
   if (position.line <= 0 || position.column <= 0) {
     throw std::invalid_argument("invalid setup source location");
   }
@@ -788,6 +813,7 @@ std::size_t source_offset(std::string_view source,
 }
 
 bool needs_rename_separator(std::string_view source, const SourceEdit& edit) {
+  /// Prevent a renamed identifier from merging into a numeric exponent, e.g. 2e3.
   if (edit.qualified || edit.start == 0 || edit.length == 0 ||
       edit.start + edit.length > source.size() || edit.replacement.size() < 2) {
     return false;
@@ -802,6 +828,8 @@ bool needs_rename_separator(std::string_view source, const SourceEdit& edit) {
 
 std::string apply_reference_edits(std::string_view source,
                                   std::vector<SourceEdit> edits) {
+  /// Apply validated, non-overlapping spans while copying untouched text
+  /// verbatim.
   std::sort(edits.begin(), edits.end(), [](const auto& lhs, const auto& rhs) {
     return lhs.start < rhs.start;
   });
@@ -855,6 +883,7 @@ void validate_qualified_rename(std::string_view target,
 std::string rename_references_with_ast(std::string_view source,
                                        std::string_view target,
                                        std::string_view replacement) {
+  /// Parsing supplies exact identifier spans; the edit pass preserves formatting.
   if (std::all_of(source.begin(), source.end(),
                   [](unsigned char ch) { return std::isspace(ch) != 0; })) {
     throw std::invalid_argument("expression is empty");
@@ -874,6 +903,7 @@ std::string rename_references_with_ast(std::string_view source,
 template <typename Result, typename Cache>
 Result evaluate_result(Cache& engine_cache, const detail::Variables& variables,
                        std::string_view source) {
+  /// Typed entry points share this parse, validate, execute, and convert pipeline.
   std::lock_guard lock(engine_cache.mutex);
   if (!engine_cache.cache) {
     engine_cache.cache.emplace();
@@ -892,6 +922,8 @@ Result evaluate_result(Cache& engine_cache, const detail::Variables& variables,
     declared_variables.insert(name);
   }
   validate_expression(*parsed, variables, namespace_paths, declared_variables);
+  /// Reset the interpreter before installing this context's globals to prevent
+  /// locals or state from one evaluation leaking into the next.
   cache.engine.set_state(cache.initial_state);
   cache.engine.set_locals(cache.initial_locals);
   detail::configure_globals(cache.engine, variables);
@@ -941,11 +973,13 @@ Result evaluate_result(Cache& engine_cache, const detail::Variables& variables,
 }  // namespace
 
 struct EvaluationContext::Impl {
+  /// Values and ID-based dependencies form one copy-on-write context snapshot.
   detail::Variables variables;
   ExpressionDependencyGraph dependency_graph;
 };
 
 struct EvaluationContext::EngineCache {
+  /// Serializes access to the reusable interpreter shared by context copies.
   std::mutex mutex;
   std::optional<CachedEngine> cache;
 };
@@ -967,6 +1001,7 @@ EvaluationContext& EvaluationContext::operator=(
 
 static void validate_variable_rename(std::string_view old_name,
                                      std::string_view new_name) {
+  /// Variable names must satisfy both ChaiScript syntax and reserved-name rules.
   static const std::set<std::string> reserved_names = [] {
     CachedEngine engine;
     std::set<std::string> names;
@@ -990,12 +1025,15 @@ static void validate_variable_rename(std::string_view old_name,
 std::string rename_variable_references(std::string_view source,
                                        std::string_view old_name,
                                        std::string_view new_name) {
+  /// The standalone rename API validates one unqualified identifier pair.
   validate_variable_rename(old_name, new_name);
   return rename_references_with_ast(source, old_name, new_name);
 }
 
 void EvaluationContext::set_variables(
     std::vector<VariableDefinition> definitions) {
+  /// Stage the replacement so invalid definitions cannot partially update the
+  /// context.
   std::map<std::string, std::size_t> indices;
   NamespacePaths namespace_paths;
   std::set<std::string> declared_variables;
@@ -1015,6 +1053,7 @@ void EvaluationContext::set_variables(
     }
   }
 
+  /// Parse each definition once, then use its AST to order dependency evaluation.
   std::vector<std::set<std::size_t>> dependents(definitions.size());
   std::vector<std::size_t> dependency_counts(definitions.size());
   std::vector<std::string> variable_ids;
@@ -1106,6 +1145,8 @@ void EvaluationContext::set_variables(
     }
   }
 
+  /// Build namespaces and values in temporary storage; publish only after all
+  /// checks pass.
   chaiscript::ChaiScript evaluator{{},
                                    {},
                                    {chaiscript::Options::No_Load_Modules,
@@ -1173,6 +1214,7 @@ void EvaluationContext::set_variables(
 }
 
 std::vector<VariableInfo> EvaluationContext::get_variables() const {
+  /// Flatten the snapshot for consumers without exposing its storage layout.
   std::vector<VariableInfo> result;
   if (m_impl) {
     collect_variable_info(m_impl->variables, "", result);
@@ -1186,6 +1228,7 @@ bool EvaluationContext::has_geometry_variable(std::string_view path) const {
 
 std::vector<std::string> EvaluationContext::find_references(
     std::string_view variable_id) const {
+  /// Reverse dependency edges identify definitions affected by a variable edit.
   const auto variables = get_variables();
   auto target = std::find_if(variables.begin(), variables.end(),
                              [&](const auto& variable) {
@@ -1209,6 +1252,8 @@ std::vector<std::string> EvaluationContext::find_references(
 }
 
 ExpressionAnalysis EvaluationContext::analyze(std::string_view source) const {
+  /// Report syntax/evaluation diagnostics alongside dependencies and inferred
+  /// type.
   ExpressionAnalysis result;
   if (std::all_of(source.begin(), source.end(),
                   [](unsigned char ch) { return std::isspace(ch) != 0; })) {
@@ -1272,6 +1317,7 @@ ExpressionAnalysis EvaluationContext::analyze(std::string_view source) const {
 }
 
 ExpressionMetadata EvaluationContext::get_expression_metadata() const {
+  /// Use the validator's allowlist to describe the functions available to users.
   ExpressionMetadata metadata;
   metadata.variables = get_variables();
   for (const auto& [name, unit] : choreo::expression::unit_registry()) {
@@ -1326,12 +1372,15 @@ ExpressionMetadata EvaluationContext::get_expression_metadata() const {
 std::string rename_qualified_variable_references(
     std::string_view source, std::string_view qualified_name,
     std::string_view new_name) {
+  /// Qualified paths are validated separately before AST-based rewriting.
   validate_qualified_rename(qualified_name, new_name);
   return rename_references_with_ast(source, qualified_name, new_name);
 }
 
 void EvaluationContext::rename_variable(std::string_view variable_id,
                                         std::string new_name) {
+  /// Rename the target and its dependents, then rebuild through set_variables()
+  /// so names, dependencies, and evaluated values stay consistent.
   auto variables = get_variables();
   auto target = std::find_if(variables.begin(), variables.end(),
                              [&](const auto& variable) {
@@ -1371,6 +1420,7 @@ void EvaluationContext::rename_variable(std::string_view variable_id,
 }
 
 EvaluationContext::Impl& EvaluationContext::mutable_impl() {
+  /// Detach shared snapshots before direct mutations.
   if (!m_impl) {
     m_impl = std::make_shared<Impl>();
   } else if (m_impl.use_count() > 1) {
@@ -1379,6 +1429,7 @@ EvaluationContext::Impl& EvaluationContext::mutable_impl() {
   return *m_impl;
 }
 
+/// Directly assigned values share the same storage path and copy-on-write policy.
 void EvaluationContext::set_variable(std::string name,
                                      units::precise_measurement value) {
   auto& variables = mutable_impl().variables;
@@ -1448,6 +1499,8 @@ void EvaluationContext::set_variable(std::string name, Ellipse value) {
 units::precise_measurement EvaluationContext::evaluate(
     std::string_view source,
     std::optional<units::precise_unit> expected_dimension) const {
+  /// Typed entry points delegate to evaluate_result(); this overload additionally
+  /// checks an optional caller-supplied dimension constraint.
   static const detail::Variables empty_variables;
   auto result = evaluate_result<units::precise_measurement>(
       *m_engine_cache, m_impl ? m_impl->variables : empty_variables, source);
