@@ -101,6 +101,27 @@ int main(int argc, char** argv) {
     std::cerr << "Incomplete power was accepted\n";
     return 1;
   }
+  if (test == "parse-diagnostic-multiline-offset") {
+    for (const std::string source :
+         {"1 +\n  )", "1 +\r\n  )", "\"\xC3\xA9\" + )"}) {
+      try {
+        choreo::expression::SyntaxTree::parse(source);
+      } catch (const chaiscript::exception::eval_error& error) {
+        const auto diagnostic =
+            choreo::expression::describe_parse_error(source, error);
+        if (diagnostic.message.empty() || !diagnostic.offset ||
+            *diagnostic.offset != source.find(')')) {
+          std::cerr << "Multiline parse error offset did not match its source "
+                       "position\n";
+          return 1;
+        }
+        continue;
+      }
+      std::cerr << "Malformed multiline expression was accepted\n";
+      return 1;
+    }
+    return 0;
+  }
   if (test == "tree-round-trip") {
     const std::string source = "2 * (3 + 4)";
     auto tree = choreo::expression::SyntaxTree::parse(source);
@@ -195,6 +216,82 @@ int main(int argc, char** argv) {
     }
     std::cerr << "Incomplete replacement was accepted\n";
     return 1;
+  }
+  if (test == "tree-multiple-expression-replacement") {
+    auto tree = choreo::expression::SyntaxTree::parse("2 + 3");
+    try {
+      tree.replace(tree.root().get_children().at(0).get(), "4; 5");
+    } catch (const std::invalid_argument&) {
+      if (engine.boxed_cast<int>(tree.evaluate(engine)) != 5) {
+        std::cerr << "Rejected replacement modified the original tree\n";
+        return 1;
+      }
+      return 0;
+    }
+    std::cerr << "Multiple top-level replacement expressions were accepted\n";
+    return 1;
+  }
+  if (test == "tree-file-node-replacement") {
+    auto tree = choreo::expression::SyntaxTree::parse("2 + 3");
+    try {
+      tree.replace(tree.root(), "4");
+    } catch (const std::invalid_argument&) {
+      if (engine.boxed_cast<int>(tree.evaluate(engine)) != 5) {
+        std::cerr << "Rejected replacement modified the original tree\n";
+        return 1;
+      }
+      return 0;
+    }
+    std::cerr << "A File node was accepted as a replacement target\n";
+    return 1;
+  }
+  if (test == "tree-arg-list-replacement") {
+    auto tree = choreo::expression::SyntaxTree::parse("max(2, 3)");
+    auto find_node =
+        [&](auto&& self,
+            const chaiscript::AST_Node& node) -> const chaiscript::AST_Node* {
+      if (node.identifier == chaiscript::AST_Node_Type::Arg_List) {
+        return &node;
+      }
+      for (const auto& child : node.get_children()) {
+        if (const auto* found = self(self, child.get())) {
+          return found;
+        }
+      }
+      return nullptr;
+    };
+    const auto* arguments = find_node(find_node, tree.root());
+    if (arguments == nullptr) {
+      std::cerr << "Function call AST did not contain an argument list\n";
+      return 1;
+    }
+    try {
+      tree.replace(*arguments, "4");
+    } catch (const std::invalid_argument&) {
+      if (engine.boxed_cast<int>(tree.evaluate(engine)) != 3) {
+        std::cerr << "Rejected replacement modified the original tree\n";
+        return 1;
+      }
+      return 0;
+    }
+    std::cerr << "An Arg_List node was accepted as a replacement target\n";
+    return 1;
+  }
+  if (test == "tree-replacement-retains-parse-options") {
+    choreo::expression::ParseOptions options;
+    options.is_unit = [](std::string_view name) { return name == "m"; };
+    auto tree = choreo::expression::SyntaxTree::parse("1", options);
+    auto replaced =
+        tree.replace(tree.root().get_children().at(0).get(), "m(2)");
+    engine.set_global(chaiscript::const_var(10.0), "m");
+    const auto value =
+        chaiscript::Boxed_Number(replaced.evaluate(engine)).get_as<double>();
+    if (value != 20.0) {
+      std::cerr
+          << "Replacement did not retain the original unit parse options\n";
+      return 1;
+    }
+    return 0;
   }
   if (test == "evaluation") {
     if (engine.eval<int>("2 + 3 * 4") != 14) {

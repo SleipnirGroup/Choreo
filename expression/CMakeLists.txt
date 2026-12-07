@@ -173,6 +173,10 @@ if(CHOREO_EXPRESSION_BUILD_TESTS)
         COMMAND choreo_expression_quantity_test unit-power
     )
     add_test(
+        NAME choreo_expression.quantity_remquo_binding
+        COMMAND choreo_expression_quantity_test remquo-binding
+    )
+    add_test(
         NAME choreo_expression.fork_evaluation
         COMMAND choreo_expression_fork_test evaluation
     )
@@ -257,8 +261,28 @@ if(CHOREO_EXPRESSION_BUILD_TESTS)
         COMMAND choreo_expression_fork_test tree-incomplete-replacement
     )
     add_test(
+        NAME choreo_expression.tree_multiple_expression_replacement
+        COMMAND choreo_expression_fork_test tree-multiple-expression-replacement
+    )
+    add_test(
+        NAME choreo_expression.tree_file_node_replacement
+        COMMAND choreo_expression_fork_test tree-file-node-replacement
+    )
+    add_test(
+        NAME choreo_expression.tree_arg_list_replacement
+        COMMAND choreo_expression_fork_test tree-arg-list-replacement
+    )
+    add_test(
+        NAME choreo_expression.tree_replacement_retains_parse_options
+        COMMAND choreo_expression_fork_test tree-replacement-retains-parse-options
+    )
+    add_test(
         NAME choreo_expression.parse_diagnostic
         COMMAND choreo_expression_fork_test parse-diagnostic
+    )
+    add_test(
+        NAME choreo_expression.parse_diagnostic_multiline_offset
+        COMMAND choreo_expression_fork_test parse-diagnostic-multiline-offset
     )
     foreach(
         comment_case

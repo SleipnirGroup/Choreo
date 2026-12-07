@@ -508,6 +508,7 @@ const std::set<std::string_view>& safe_functions() {
                                                          "fmax",
                                                          "fmin",
                                                          "fmod",
+                                                         "fpclassify",
                                                          "hypot",
                                                          "ilogb",
                                                          "isfinite",

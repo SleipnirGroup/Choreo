@@ -165,6 +165,7 @@ if(WPILIB_EXPRESSION_BUILD_TESTS)
             draft_analysis_geometry
             draft_analysis_boolean
             draft_analysis_invalid_syntax
+            draft_syntax_error_offsets
             draft_analysis_dimension_error
             draft_analysis_incomplete_call
             draft_analysis_incomplete_array
@@ -193,12 +194,23 @@ if(WPILIB_EXPRESSION_BUILD_TESTS)
             error_messages
             context_copies
             unit_expressions
+            in_dimension_mismatch_returns_error
+            try_as_non_linear_unit_returns_no_value
+            try_as_failure_preserves_output
             implicit_multiplication
             implicit_multiplication_precedence
             implicit_multiplication_units
             implicit_multiplication_rename
             identifiers
             measurement_math
+            dimensionless_math_wrappers
+            dimension_preserving_math_wrappers
+            integer_rounding_math_wrappers
+            binary_math_wrappers
+            trigonometric_math_wrappers
+            quantity_predicate_math_wrappers
+            quantity_comparison_operators
+            math_wrapper_dimension_errors
             geometry_constructors
             nonfinite_planar_geometry_rejected
             nonfinite_shapes_rejected

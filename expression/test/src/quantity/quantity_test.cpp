@@ -76,6 +76,19 @@ int main(int argc, char** argv) {
     }
     return 0;
   }
+  if (test == "remquo-binding") {
+    int expected_quotient = 0;
+    const auto expected = std::remquo(6.0, 2.5, &expected_quotient);
+    const auto actual =
+        engine.eval<double>("var quotient = 0; remquo(6.0, 2.5, quotient)");
+    const auto actual_quotient = engine.eval<int>("quotient");
+    if (actual != expected || actual_quotient != expected_quotient) {
+      std::cerr
+          << "remquo binding returned an incorrect remainder or quotient\n";
+      return 1;
+    }
+    return 0;
+  }
   std::cerr << "Unknown test case\n";
   return 1;
 }

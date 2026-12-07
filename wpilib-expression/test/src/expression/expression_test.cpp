@@ -21,6 +21,7 @@
 #include <vector>
 
 #include <wpi/units/angle.hpp>
+#include <wpi/units/dimensionless.hpp>
 #include <wpi/units/length.hpp>
 
 #ifdef _WIN32
@@ -1547,6 +1548,22 @@ int test_draft_analysis_reports_invalid_syntax() {
   return 0;
 }
 
+int test_draft_syntax_error_offsets() {
+  EvaluationContext context;
+  for (const std::string source :
+       {"1 +\n  )", "1 +\r\n  )", "\"\xC3\xA9\" + )"}) {
+    const auto analysis = context.analyze(source);
+    if (!analysis.diagnostic ||
+        analysis.diagnostic->kind !=
+            wpilib::expression::ExpressionDiagnostic::Kind::syntax ||
+        analysis.diagnostic->offset != source.find(')')) {
+      std::println(stderr, "draft syntax error had the wrong source offset");
+      return 1;
+    }
+  }
+  return 0;
+}
+
 int test_draft_analysis_reports_dimension_error() {
   EvaluationContext context;
   const auto analysis = context.analyze("1 m + 2 s");
@@ -2399,6 +2416,42 @@ int test_unit_expressions() {
                  "scientific notation or grouping returned the wrong value");
     return 1;
   }
+  if (!evaluates_to(context, "quantity(2, \"m\")", 2.0, "m")) {
+    std::println(stderr,
+                 "quantity constructor function returned the wrong value");
+    return 1;
+  }
+  return 0;
+}
+
+int test_in_dimension_mismatch_returns_error() {
+  const auto result = in(from(1.0, units::precise::m), units::precise::s);
+  if (result ||
+      !std::holds_alternative<wpilib::expression::incompatible_dimension_error>(
+          result.error())) {
+    std::println(stderr, "in() did not return its dimension mismatch error");
+    return 1;
+  }
+  return 0;
+}
+
+int test_try_as_non_linear_unit_returns_no_value() {
+  static_assert(!wpi::units::traits::has_linear_scale_v<wpi::units::dB_t>);
+  const auto result = try_as<wpi::units::dB_t>(from(20.0, units::precise::one));
+  if (result) {
+    std::println(stderr, "try_as converted to a non-linear unit");
+    return 1;
+  }
+  return 0;
+}
+
+int test_try_as_failure_preserves_output() {
+  wpi::units::meter_t output{42.0};
+  if (try_as(from(1.0, units::precise::s), output) || output.value() != 42.0) {
+    std::println(stderr,
+                 "failed output-parameter conversion changed the result");
+    return 1;
+  }
   return 0;
 }
 
@@ -2542,6 +2595,198 @@ int test_measurement_math() {
     }
     if (!division_by_zero_rejected) {
       std::println(stderr, "measurement division by zero was accepted");
+      return 1;
+    }
+  }
+  return 0;
+}
+
+int test_dimensionless_math_wrappers() {
+  EvaluationContext context;
+  struct math_case {
+    std::string_view expression;
+    double expected;
+  };
+  const std::array cases{
+      math_case{"sinh(1)", std::sinh(1.0)},
+      math_case{"cosh(1)", std::cosh(1.0)},
+      math_case{"tanh(1)", std::tanh(1.0)},
+      math_case{"asinh(1)", std::asinh(1.0)},
+      math_case{"acosh(2)", std::acosh(2.0)},
+      math_case{"atanh(0.5)", std::atanh(0.5)},
+      math_case{"exp(1)", std::exp(1.0)},
+      math_case{"exp2(3.0)", std::exp2(3.0)},
+      math_case{"expm1(1)", std::expm1(1.0)},
+      math_case{"log(2)", std::log(2.0)},
+      math_case{"log10(10)", std::log10(10.0)},
+      math_case{"log1p(1)", std::log1p(1.0)},
+      math_case{"log2(8)", std::log2(8.0)},
+      math_case{"logb(8)", std::logb(8.0)},
+      math_case{"ilogb(8)", static_cast<double>(std::ilogb(8.0))},
+      math_case{"erf(1)", std::erf(1.0)},
+      math_case{"erfc(1)", std::erfc(1.0)},
+      math_case{"tgamma(5)", std::tgamma(5.0)},
+      math_case{"lgamma(5)", std::lgamma(5.0)}};
+  for (const auto& test : cases) {
+    if (!evaluates_to(context, test.expression, test.expected, "")) {
+      return 1;
+    }
+  }
+  return 0;
+}
+
+int test_dimension_preserving_math_wrappers() {
+  EvaluationContext context;
+  struct math_case {
+    std::string_view expression;
+    double expected;
+  };
+  const std::array cases{
+      math_case{"fabs(-2 m)", 2.0},   math_case{"ceil(2.4 m)", 3.0},
+      math_case{"round(2.4 m)", 2.0}, math_case{"trunc(-2.9 m)", -2.0},
+      math_case{"rint(2.6 m)", 3.0},  math_case{"nearbyint(2.6 m)", 3.0}};
+  for (const auto& test : cases) {
+    if (!evaluates_to(context, test.expression, test.expected, "m")) {
+      return 1;
+    }
+  }
+  return 0;
+}
+
+int test_integer_rounding_math_wrappers() {
+  EvaluationContext context;
+  struct math_case {
+    std::string_view expression;
+    double expected;
+  };
+  const std::array cases{
+      math_case{"lrint(2.6)", 3.0}, math_case{"lround(2.4)", 2.0},
+      math_case{"llrint(2.6)", 3.0}, math_case{"llround(2.4)", 2.0}};
+  for (const auto& test : cases) {
+    if (!evaluates_to(context, test.expression, test.expected, "")) {
+      return 1;
+    }
+  }
+  return 0;
+}
+
+int test_binary_math_wrappers() {
+  EvaluationContext context;
+  struct math_case {
+    std::string_view expression;
+    double expected;
+  };
+  const std::array cases{
+      math_case{"remainder(7 m, 2 m)", -1.0}, math_case{"fmin(3 m, 2 m)", 2.0},
+      math_case{"fdim(5 m, 2 m)", 3.0}, math_case{"ldexp(2 m, 2)", 8.0},
+      math_case{"scalbln(2 m, 2)", 8.0}};
+  for (const auto& test : cases) {
+    if (!evaluates_to(context, test.expression, test.expected, "m")) {
+      return 1;
+    }
+  }
+  if (!evaluates_to(context, "pow(3 m, 2.0)", 9.0, "m^2")) {
+    std::println(stderr,
+                 "pow double-exponent overload returned the wrong value");
+    return 1;
+  }
+
+  const auto next_after =
+      in(context.evaluate("nextafter(1 m, 2 m)"), units::precise::m);
+  if (!next_after || *next_after != std::nextafter(1.0, 2.0)) {
+    std::println(stderr,
+                 "nextafter did not return the next representable value");
+    return 1;
+  }
+  const auto next_toward =
+      in(context.evaluate("nexttoward(1 m, 2 m)"), units::precise::m);
+  if (!next_toward || *next_toward != std::nextafter(1.0, 2.0)) {
+    std::println(stderr,
+                 "nexttoward did not return the next representable value");
+    return 1;
+  }
+  return 0;
+}
+
+int test_trigonometric_math_wrappers() {
+  EvaluationContext context;
+  const auto half_pi = std::numbers::pi / 2.0;
+  if (!evaluates_to(context, "cos(60 deg)", 0.5, "") ||
+      !evaluates_to(context, "tan(45 deg)", 1.0, "") ||
+      !evaluates_to(context, "cos(0)", 1.0, "") ||
+      !evaluates_to(context, "asin(1)", half_pi, "rad") ||
+      !evaluates_to(context, "acos(0)", half_pi, "rad") ||
+      !evaluates_to(context, "atan(1)", std::numbers::pi / 4.0, "rad")) {
+    std::println(stderr, "trigonometric math wrapper returned the wrong value");
+    return 1;
+  }
+  return 0;
+}
+
+int test_quantity_predicate_math_wrappers() {
+  EvaluationContext context;
+  context.set_variable(
+      "positiveInfinity",
+      from(std::numeric_limits<double>::infinity(), units::precise::one));
+  context.set_variable(
+      "quietNaN",
+      from(std::numeric_limits<double>::quiet_NaN(), units::precise::one));
+  struct predicate_case {
+    std::string_view expression;
+    bool expected;
+  };
+  const std::array cases{predicate_case{"isfinite(1 m)", true},
+                         predicate_case{"isinf(positiveInfinity)", true},
+                         predicate_case{"isnan(quietNaN)", true},
+                         predicate_case{"isnormal(1)", true},
+                         predicate_case{"signbit(-1)", true},
+                         predicate_case{"isgreater(2 m, 1 m)", true},
+                         predicate_case{"isgreaterequal(1 m, 1 m)", true},
+                         predicate_case{"isless(1 m, 2 m)", true},
+                         predicate_case{"islessequal(1 m, 1 m)", true},
+                         predicate_case{"islessgreater(1 m, 2 m)", true},
+                         predicate_case{"isunordered(quietNaN, 1)", true}};
+  for (const auto& test : cases) {
+    if (context.evaluate_boolean(test.expression) != test.expected) {
+      std::println(stderr, "predicate '{}' returned the wrong value",
+                   test.expression);
+      return 1;
+    }
+  }
+  if (!evaluates_to(context, "fpclassify(1)", FP_NORMAL, "")) {
+    std::println(stderr, "fpclassify returned the wrong classification");
+    return 1;
+  }
+  return 0;
+}
+
+int test_quantity_comparison_operators() {
+  EvaluationContext context;
+  if (!context.evaluate_boolean("1 m != 2 m") ||
+      !context.evaluate_boolean("1 m <= 1 m") ||
+      !context.evaluate_boolean("2 m >= 1 m")) {
+    std::println(stderr,
+                 "quantity comparison operator returned the wrong value");
+    return 1;
+  }
+  return 0;
+}
+
+int test_math_wrapper_dimension_errors() {
+  EvaluationContext context;
+  for (const auto* expression :
+       {"sinh(1 m)", "ilogb(1 m)", "lrint(1 m)", "cos(1 m)", "asin(1 m)",
+        "atan2(1 m, 1 s)", "remainder(1 m, 1 s)", "fma(2 m, 3 m, 4 m)",
+        "pow(2 m, 2 s)", "pow(2 m, 0.5)", "cbrt(1 m^2)"}) {
+    bool rejected = false;
+    try {
+      context.evaluate(expression);
+    } catch (const std::invalid_argument&) {
+      rejected = true;
+    }
+    if (!rejected) {
+      std::println(stderr, "invalid dimension use was accepted: {}",
+                   expression);
       return 1;
     }
   }
@@ -3260,6 +3505,7 @@ constexpr test_case tests[]{
     {"draft_analysis_boolean", test_draft_analysis_reports_boolean},
     {"draft_analysis_invalid_syntax",
      test_draft_analysis_reports_invalid_syntax},
+    {"draft_syntax_error_offsets", test_draft_syntax_error_offsets},
     {"draft_analysis_dimension_error",
      test_draft_analysis_reports_dimension_error},
     {"draft_analysis_incomplete_call", test_incomplete_call_draft_analysis},
@@ -3307,6 +3553,11 @@ constexpr test_case tests[]{
     {"error_messages", test_error_messages},
     {"context_copies", test_context_copies},
     {"unit_expressions", test_unit_expressions},
+    {"in_dimension_mismatch_returns_error",
+     test_in_dimension_mismatch_returns_error},
+    {"try_as_non_linear_unit_returns_no_value",
+     test_try_as_non_linear_unit_returns_no_value},
+    {"try_as_failure_preserves_output", test_try_as_failure_preserves_output},
     {"implicit_multiplication", test_implicit_multiplication},
     {"implicit_multiplication_precedence",
      test_implicit_multiplication_precedence},
@@ -3314,6 +3565,15 @@ constexpr test_case tests[]{
     {"implicit_multiplication_rename", test_implicit_multiplication_rename},
     {"identifiers", test_identifiers},
     {"measurement_math", test_measurement_math},
+    {"dimensionless_math_wrappers", test_dimensionless_math_wrappers},
+    {"dimension_preserving_math_wrappers",
+     test_dimension_preserving_math_wrappers},
+    {"integer_rounding_math_wrappers", test_integer_rounding_math_wrappers},
+    {"binary_math_wrappers", test_binary_math_wrappers},
+    {"trigonometric_math_wrappers", test_trigonometric_math_wrappers},
+    {"quantity_predicate_math_wrappers", test_quantity_predicate_math_wrappers},
+    {"quantity_comparison_operators", test_quantity_comparison_operators},
+    {"math_wrapper_dimension_errors", test_math_wrapper_dimension_errors},
     {"geometry_constructors", test_geometry_constructors},
     {"nonfinite_planar_geometry_rejected",
      test_non_finite_planar_geometry_is_rejected},
