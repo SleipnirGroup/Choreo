@@ -206,6 +206,8 @@ if(CHOREO_EXPRESSION_BUILD_TESTS)
             overload-arguments
             unit-dimension
             dimension-diagnostic
+            division-precedence
+            unit-callable-distinction
             identifier-edit
             namespace-edit
             numeric-signatures

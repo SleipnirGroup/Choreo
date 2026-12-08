@@ -150,7 +150,6 @@ std::optional<Type> Types::Infer(const Node& node, unsigned depth) const {
   }
   if (children.size() == 2 && (node.identifier == Kind::Binary ||
                                node.identifier == Kind::Implicit_Multiply ||
-                               node.identifier == Kind::Numeric_Fraction ||
                                node.identifier == Kind::Power)) {
     // Infer from the operand types alone; no values or initializers are run.
     auto left = Infer(children[0].get(), depth + 1);
@@ -191,12 +190,9 @@ std::optional<Type> Types::Infer(const Node& node, unsigned depth) const {
         value = *exponent;
       }
     } else if (node.text == "*" || node.text == "/" ||
-               node.identifier == Kind::Implicit_Multiply ||
-               node.identifier == Kind::Numeric_Fraction) {
+               node.identifier == Kind::Implicit_Multiply) {
       // Products add base-unit exponents and quotients subtract them.
-      const auto sign =
-          node.text == "/" || node.identifier == Kind::Numeric_Fraction ? -1
-                                                                        : 1;
+      const auto sign = node.text == "/" ? -1 : 1;
       for (const auto& [name, value] : *right->dimension) {
         auto& current = (*left->dimension)[name];
         const auto exponent =

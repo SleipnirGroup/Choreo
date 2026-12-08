@@ -38,12 +38,12 @@ Result CompleteExpression(const Request& request, const Catalog& catalog) {
   // recovery must not turn a malformed draft into a valid diagnostic result.
   try {
     const auto tree =
-        SyntaxTree::Parse(request.expression, detail::ParserOptions(catalog));
-    detail::ArgumentDiagnostic(tree.Root(), types, catalog,
+        SyntaxTree::parse(request.expression, detail::ParserOptions(catalog));
+    detail::ArgumentDiagnostic(tree.root(), types, catalog,
                                result.argumentDiagnostic);
   } catch (const chaiscript::exception::eval_error& error) {
     result.syntaxDiagnostic =
-        DescribeParseError(request.expression, error).message;
+        describe_parse_error(request.expression, error).message;
   }
   std::string source;
   const auto tree = detail::Recover(source, request, token, cursorIdentifier,
@@ -130,7 +130,7 @@ Result CompleteExpression(const Request& request, const Catalog& catalog) {
       namespacePrefix = name + ".";
     } else {
       receiver = types.Infer(children[0].get());
-      const auto span = tree->Span(children[0].get());
+      const auto span = tree->span(children[0].get());
       result.receiver = source.substr(span.begin, span.end - span.begin);
     }
   }
@@ -152,7 +152,7 @@ Result CompleteExpression(const Request& request, const Catalog& catalog) {
   // token; formatting converts these byte offsets back to UTF-16.
   auto replacementStart = token.start;
   if (!namespacePrefix.empty()) {
-    replacementStart = tree->Span(*member).begin;
+    replacementStart = tree->span(*member).begin;
   }
   result.items = detail::FormatItems(candidates, request.expression,
                                      replacementStart, token.end);

@@ -185,16 +185,9 @@ Balance BalanceSource(std::string_view source) {
 }
 
 ParseOptions ParserOptions(const Catalog& catalog) {
-  ParseOptions options{[&catalog](std::string_view name) {
-                         return catalog.units.contains(std::string(name));
-                       },
-                       {}};
-  for (const auto& function : catalog.functions) {
-    if (catalog.units.contains(function.name)) {
-      options.functionAliases.emplace(function.name, function.name);
-    }
-  }
-  return options;
+  return ParseOptions{[&catalog](std::string_view name) {
+    return catalog.units.contains(std::string(name));
+  }};
 }
 
 std::string CursorIdentifier(std::string_view source) {
@@ -213,15 +206,15 @@ std::optional<SyntaxTree> Recover(std::string& source, const Request& request,
   source = request.expression.substr(0, token.start) + std::string{cursor} +
            request.expression.substr(token.end);
   try {
-    return SyntaxTree::Parse(source, ParserOptions(catalog));
+    return SyntaxTree::parse(source, ParserOptions(catalog));
   } catch (const chaiscript::exception::eval_error&) {
     // Retry with the prefix and synthesized closers for incomplete drafts.
     source = request.expression.substr(0, token.start) + std::string{cursor};
     source += BalanceSource(source).closers;
     try {
-      return SyntaxTree::Parse(source, ParserOptions(catalog));
+      return SyntaxTree::parse(source, ParserOptions(catalog));
     } catch (const chaiscript::exception::eval_error& error) {
-      diagnostic = DescribeParseError(source, error).message;
+      diagnostic = describe_parse_error(source, error).message;
       return std::nullopt;
     }
   }
@@ -230,7 +223,7 @@ std::optional<SyntaxTree> Recover(std::string& source, const Request& request,
 std::optional<CursorContext> FindCursorContext(const SyntaxTree& tree,
                                                std::string_view cursor) {
   std::vector<const Node*> path;
-  if (!CursorPath(tree.Root(), path, cursor)) {
+  if (!CursorPath(tree.root(), path, cursor)) {
     return std::nullopt;
   }
   CursorContext context;

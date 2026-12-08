@@ -62,8 +62,8 @@ Token FindToken(std::string_view source, std::size_t cursor);
 /// @return Missing closing delimiters and whether the end is inside a literal.
 Balance BalanceSource(std::string_view source);
 
-/// Supply the parser with the host's unit names and callable/unit collisions,
-/// so adjacent units are interpreted using the current catalog.
+/// Supply the parser with the host's unit names so adjacent units are
+/// interpreted using the current catalog.
 ///
 /// @param catalog Catalog that must outlive use of the returned options.
 /// @return Parser options configured for the catalog.

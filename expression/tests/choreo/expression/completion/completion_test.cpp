@@ -262,6 +262,30 @@ int main(int argc, char** argv) {
               result.argumentDiagnostic->find("dimensionless") !=
                   std::string::npos,
           "AST dimensional arithmetic must identify the incompatible argument");
+    } else if (test == "division-precedence") {
+      auto catalog = Catalog();
+      catalog.functions.push_back({"Check", "Quantity", {"Length"}, false});
+      const auto complete = [&](const std::string& source) {
+        return completion::CompleteExpression({source, source.size(), false},
+                                              catalog);
+      };
+      const auto inverse = complete("Check(2 / 3 m)");
+      const auto length = complete("Check((2 / 3) m)");
+      Require(!inverse.syntaxDiagnostic && inverse.argumentDiagnostic &&
+                  !length.syntaxDiagnostic && !length.argumentDiagnostic,
+              "Dimension inference must follow implicit multiplication "
+              "precedence for division");
+    } else if (test == "unit-callable-distinction") {
+      auto catalog = Catalog();
+      catalog.functions.push_back({"Check", "Quantity", {"Length"}, false});
+      catalog.functions.push_back({"m", "Quantity", {"double"}, false});
+      catalog.functions.push_back({"min", "Length", {"double"}, false});
+      for (const std::string source : {"Check(m(2))", "Check(min(2))"}) {
+        const auto result = completion::CompleteExpression(
+            {source, source.size(), false}, catalog);
+        Require(!result.syntaxDiagnostic && !result.argumentDiagnostic,
+                "Unit names and function calls must follow parser semantics");
+      }
     } else if (test == "identifier-edit") {
       const auto result = Complete("PosX", false, 3);
       const auto& edit = Item(result, "Pose").edit;
