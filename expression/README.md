@@ -79,7 +79,7 @@ see [Geometry handles](../wpilib-expression/README.md#geometry-handles).
 
 `choreo::expression_completion` is a separate native library. Its public
 `choreo/expression/completion/completion.hpp` interface provides
-`choreo::expression::completion::CompleteExpression`, which takes an expression,
+`choreo::expression::completion::complete_expression`, which takes an expression,
 a UTF-16 cursor, an optional expected type/dimension, and a
 `choreo::expression::completion::Catalog`. It returns ranked completion items,
 replacement edits and cursor positions, signature help, and static argument

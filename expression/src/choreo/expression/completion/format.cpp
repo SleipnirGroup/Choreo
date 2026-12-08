@@ -15,8 +15,8 @@
 namespace choreo::expression::completion::detail {
 namespace {
 
-std::string DimensionLabel(Dimension dimension) {
-  Normalize(dimension);
+std::string dimension_label(Dimension dimension) {
+  normalize(dimension);
   std::string label;
   for (const auto& [name, exponent] : dimension) {
     if (!label.empty()) {
@@ -30,25 +30,25 @@ std::string DimensionLabel(Dimension dimension) {
   return label.empty() ? "dimensionless" : label;
 }
 
-std::string SignatureLabel(const Function& function, std::size_t offset) {
+std::string signature_label(const Function& function, std::size_t offset) {
   std::string label = function.name + "(";
-  for (std::size_t index = offset; index < function.parameterTypes.size();
+  for (std::size_t index = offset; index < function.parameter_types.size();
        ++index) {
     if (index != offset) {
       label += ", ";
     }
-    if (HasParameterNames(function)) {
-      label += function.parameterNames[index] + ": ";
+    if (has_parameter_names(function)) {
+      label += function.parameter_names[index] + ": ";
     }
-    label += function.parameterTypes[index];
+    label += function.parameter_types[index];
   }
   if (function.variadic) {
-    label += function.parameterTypes.size() > offset ? ", ..." : "...";
+    label += function.parameter_types.size() > offset ? ", ..." : "...";
   }
-  return label + ") -> " + function.returnType;
+  return label + ") -> " + function.return_type;
 }
 
-std::string DefaultArgument(std::string_view name, std::string_view type) {
+std::string default_argument(std::string_view name, std::string_view type) {
   if (name == "vertexCount") {
     return "6";
   }
@@ -89,7 +89,7 @@ std::string DefaultArgument(std::string_view name, std::string_view type) {
   return "0";
 }
 
-std::string EscapeSnippetText(std::string_view text) {
+std::string escape_snippet_text(std::string_view text) {
   std::string escaped;
   for (const char character : text) {
     if (character == '\\' || character == '$' || character == '}') {
@@ -108,177 +108,178 @@ struct ConstructorCompletion {
   std::string signature;
 };
 
-std::string ConstructorOptionLabel(const Function& function,
-                                   bool includeTypes = false) {
+std::string constructor_option_label(const Function& function,
+                                     bool include_types = false) {
   std::string label = function.name + "(";
-  for (std::size_t index = 0; index < function.parameterTypes.size(); ++index) {
+  for (std::size_t index = 0; index < function.parameter_types.size();
+       ++index) {
     if (index != 0) {
       label += ", ";
     }
-    if (HasParameterNames(function)) {
-      label += function.parameterNames[index];
-      if (includeTypes) {
-        label += ": " + function.parameterTypes[index];
+    if (has_parameter_names(function)) {
+      label += function.parameter_names[index];
+      if (include_types) {
+        label += ": " + function.parameter_types[index];
       }
     } else {
-      label += function.parameterTypes[index];
+      label += function.parameter_types[index];
     }
   }
   return label + ")";
 }
 
-std::vector<ConstructorCompletion> MakeConstructorCompletions(
+std::vector<ConstructorCompletion> make_constructor_completions(
     std::string_view name, const std::vector<const Function*>& overloads) {
-  std::map<std::string, std::size_t> labelCounts;
+  std::map<std::string, std::size_t> label_counts;
   for (const auto* function : overloads) {
-    ++labelCounts[ConstructorOptionLabel(*function)];
+    ++label_counts[constructor_option_label(*function)];
   }
   // Build both a plain-text insertion and an LSP snippet for each distinct
   // constructor signature. Parameter types disambiguate duplicate labels.
   std::vector<ConstructorCompletion> completions;
   for (const auto* function : overloads) {
     std::string arguments;
-    std::string snippetArguments;
-    std::size_t cursor = Utf16Length(name) + 2;
-    for (std::size_t index = 0; index < function->parameterTypes.size();
+    std::string snippet_arguments;
+    std::size_t cursor = utf16_length(name) + 2;
+    for (std::size_t index = 0; index < function->parameter_types.size();
          ++index) {
-      const auto parameterName =
-          HasParameterNames(*function)
-              ? std::string_view(function->parameterNames[index])
+      const auto parameter_name =
+          has_parameter_names(*function)
+              ? std::string_view(function->parameter_names[index])
               : std::string_view{};
       const auto value =
-          DefaultArgument(parameterName, function->parameterTypes[index]);
+          default_argument(parameter_name, function->parameter_types[index]);
       if (index != 0) {
         arguments += ", ";
-        snippetArguments += ", ";
+        snippet_arguments += ", ";
       } else {
-        cursor = Utf16Length(name) + 1 + Utf16Length(value);
+        cursor = utf16_length(name) + 1 + utf16_length(value);
       }
       arguments += value;
-      snippetArguments += "${" + std::to_string(index + 1) + ":" +
-                          EscapeSnippetText(value) + "}";
+      snippet_arguments += "${" + std::to_string(index + 1) + ":" +
+                           escape_snippet_text(value) + "}";
     }
-    const auto label = ConstructorOptionLabel(*function);
+    const auto label = constructor_option_label(*function);
     completions.push_back(
         {std::string(name) + "(" + arguments + ")",
-         std::string(name) + "(" + snippetArguments + ")$0", cursor,
-         ConstructorOptionLabel(*function, labelCounts[label] > 1),
-         SignatureLabel(*function, 0)});
+         std::string(name) + "(" + snippet_arguments + ")$0", cursor,
+         constructor_option_label(*function, label_counts[label] > 1),
+         signature_label(*function, 0)});
   }
   return completions;
 }
 
 }  // namespace
 
-std::vector<Signature> FormatSignatures(
+std::vector<Signature> format_signatures(
     const std::vector<const Function*>& functions, std::size_t offset) {
   std::vector<Signature> signatures;
   for (const auto* function : functions) {
-    std::vector<std::string> parameterNames;
-    if (HasParameterNames(*function)) {
-      parameterNames.assign(function->parameterNames.begin() + offset,
-                            function->parameterNames.end());
+    std::vector<std::string> parameter_names;
+    if (has_parameter_names(*function)) {
+      parameter_names.assign(function->parameter_names.begin() + offset,
+                             function->parameter_names.end());
     }
     signatures.push_back({function->name,
-                          function->returnType,
-                          {function->parameterTypes.begin() + offset,
-                           function->parameterTypes.end()},
+                          function->return_type,
+                          {function->parameter_types.begin() + offset,
+                           function->parameter_types.end()},
                           function->variadic,
-                          std::move(parameterNames)});
+                          std::move(parameter_names)});
   }
   return signatures;
 }
 
-std::string FormatArgumentDiagnostic(std::string_view name, std::size_t index,
-                                     const std::set<std::string>& expected,
-                                     const Type& actual) {
+std::string format_argument_diagnostic(std::string_view name, std::size_t index,
+                                       const std::set<std::string>& expected,
+                                       const Type& actual) {
   std::string label;
   for (const auto& parameter : expected) {
     label += (label.empty() ? "" : " or ") + parameter;
   }
   return std::string{name} + " argument " + std::to_string(index + 1) +
          ": expected " + label + ", but this expression produces " +
-         (actual.dimension ? DimensionLabel(*actual.dimension) : actual.name) +
+         (actual.dimension ? dimension_label(*actual.dimension) : actual.name) +
          ".";
 }
 
-std::vector<Item> FormatItems(const std::vector<Candidate>& candidates,
-                              std::string_view expression, std::size_t start,
-                              std::size_t end) {
+std::vector<Item> format_items(const std::vector<Candidate>& candidates,
+                               std::string_view expression, std::size_t start,
+                               std::size_t end) {
   std::vector<Item> items;
   const auto remaining = expression.find_first_not_of(" \t\r\n", end);
-  const auto editStart = Utf16Length(expression.substr(0, start));
-  const auto editEnd = Utf16Length(expression.substr(0, end));
+  const auto edit_start = utf16_length(expression.substr(0, start));
+  const auto edit_end = utf16_length(expression.substr(0, end));
   for (const auto& candidate : candidates) {
     const auto& name = candidate.name;
-    const bool callable = candidate.kind == CandidateKind::kFunction ||
-                          candidate.kind == CandidateKind::kMethod;
-    const bool member = candidate.kind == CandidateKind::kMethod;
+    const bool callable = candidate.kind == CandidateKind::function ||
+                          candidate.kind == CandidateKind::method;
+    const bool member = candidate.kind == CandidateKind::method;
     Item item{name};
-    if (candidate.kind == CandidateKind::kVariable) {
+    if (candidate.kind == CandidateKind::variable) {
       const auto& type = *candidate.type;
       item.kind = "Variable";
       item.detail =
           type.name +
-          (type.dimension ? ", " + DimensionLabel(*type.dimension) : "");
-    } else if (candidate.kind == CandidateKind::kUnit) {
+          (type.dimension ? ", " + dimension_label(*type.dimension) : "");
+    } else if (candidate.kind == CandidateKind::unit) {
       const auto& type = *candidate.type;
       item.kind = "Unit";
       item.detail =
-          type.dimension ? DimensionLabel(*type.dimension) : type.name;
+          type.dimension ? dimension_label(*type.dimension) : type.name;
     } else {
       item.kind = member ? "Method" : "Function";
-      std::set<std::string> returnTypes;
+      std::set<std::string> return_types;
       for (const auto* function : candidate.overloads) {
-        returnTypes.insert(function->returnType);
-        if (!member && function->returnType == name) {
+        return_types.insert(function->return_type);
+        if (!member && function->return_type == name) {
           item.kind = "Constructor";
         }
       }
-      for (const auto& returnType : returnTypes) {
-        item.detail += (item.detail.empty() ? "" : " | ") + returnType;
+      for (const auto& return_type : return_types) {
+        item.detail += (item.detail.empty() ? "" : " | ") + return_type;
       }
-      for (const auto* function : candidate.displayOverloads) {
-        item.signatures.push_back(SignatureLabel(*function, member ? 1 : 0));
+      for (const auto* function : candidate.display_overloads) {
+        item.signatures.push_back(signature_label(*function, member ? 1 : 0));
       }
     }
-    const bool insertCall = callable && (remaining == std::string::npos ||
-                                         expression[remaining] != '(');
-    const bool noArguments =
+    const bool insert_call = callable && (remaining == std::string::npos ||
+                                          expression[remaining] != '(');
+    const bool no_arguments =
         callable &&
         std::all_of(candidate.overloads.begin(), candidate.overloads.end(),
                     [&](const auto* function) {
                       return !function->variadic &&
-                             function->parameterTypes.size() ==
+                             function->parameter_types.size() ==
                                  (member ? 1u : 0u);
                     });
-    std::size_t cursorAfterName = 0;
-    if (insertCall) {
-      if (noArguments) {
-        cursorAfterName = 2;
+    std::size_t cursor_after_name = 0;
+    if (insert_call) {
+      if (no_arguments) {
+        cursor_after_name = 2;
       } else {
-        cursorAfterName = 1;
+        cursor_after_name = 1;
       }
     }
-    if (insertCall && !member) {
+    if (insert_call && !member) {
       const auto constructors =
-          MakeConstructorCompletions(name, candidate.constructors);
+          make_constructor_completions(name, candidate.constructors);
       if (!constructors.empty()) {
         for (const auto& constructor : constructors) {
-          auto overloadItem = item;
-          overloadItem.label = constructor.label;
-          overloadItem.signatures = {constructor.signature};
-          overloadItem.edit = {editStart, editEnd, constructor.text,
-                               editStart + constructor.cursor,
-                               constructor.snippet};
-          items.push_back(std::move(overloadItem));
+          auto overload_item = item;
+          overload_item.label = constructor.label;
+          overload_item.signatures = {constructor.signature};
+          overload_item.edit = {edit_start, edit_end, constructor.text,
+                                edit_start + constructor.cursor,
+                                constructor.snippet};
+          items.push_back(std::move(overload_item));
         }
         continue;
       }
     }
-    auto editText = name + (insertCall ? "()" : "");
-    auto editCursor = editStart + Utf16Length(name) + cursorAfterName;
-    item.edit = {editStart, editEnd, std::move(editText), editCursor,
+    auto edit_text = name + (insert_call ? "()" : "");
+    auto edit_cursor = edit_start + utf16_length(name) + cursor_after_name;
+    item.edit = {edit_start, edit_end, std::move(edit_text), edit_cursor,
                  std::nullopt};
     items.push_back(std::move(item));
   }

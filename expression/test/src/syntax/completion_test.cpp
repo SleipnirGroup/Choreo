@@ -19,7 +19,7 @@ namespace completion = choreo::expression::completion;
 
 namespace {
 
-completion::Catalog Catalog() {
+completion::Catalog make_catalog() {
   completion::Catalog catalog;
   catalog.types = {
       {"Length", {"Quantity", completion::Dimension{{"meter", 1}}}},
@@ -106,16 +106,16 @@ completion::Catalog Catalog() {
   return catalog;
 }
 
-completion::Result Complete(std::string source, bool manual = false,
+completion::Result complete(std::string source, bool manual = false,
                             std::optional<std::size_t> cursor = {}) {
   const auto position = cursor.value_or(source.size());
-  return completion::CompleteExpression(
+  return completion::complete_expression(
       {std::move(source), position, manual, completion::Type{"Pose", {}}},
-      Catalog());
+      make_catalog());
 }
 
-const completion::Item& Item(const completion::Result& result,
-                             std::string_view label) {
+const completion::Item& find_item(const completion::Result& result,
+                                  std::string_view label) {
   const auto found = std::find_if(
       result.items.begin(), result.items.end(), [&](const auto& item) {
         return item.label == label ||
@@ -127,7 +127,7 @@ const completion::Item& Item(const completion::Result& result,
   return *found;
 }
 
-void Require(bool condition, std::string_view message) {
+void require(bool condition, std::string_view message) {
   if (!condition) {
     throw std::runtime_error(std::string(message));
   }
@@ -146,157 +146,157 @@ int main(int argc, char** argv) {
     }
     const std::string_view test{argv[1]};
     if (test == "static-chain") {
-      const auto result = Complete("Translation(0 m, 0 m).Angle().");
-      Require(Item(result, "Radians").kind == "Method",
+      const auto result = complete("Translation(0 m, 0 m).Angle().");
+      require(find_item(result, "Radians").kind == "Method",
               "AST-derived return types must work without evaluating an "
               "undefined angle");
     } else if (test == "quantity-members") {
-      Require(Complete("1 m.").items.empty(),
+      require(complete("1 m.").items.empty(),
               "Quantity dot methods must not be suggested");
-      Require(Complete("Pose().X().").items.empty(),
+      require(complete("Pose().X().").items.empty(),
               "Quantity-returning methods must not offer dot calls");
     } else if (test == "overload-arguments") {
-      const auto result = Complete("Pose(Translation(1 m, 2 m), ");
-      const auto hasAngleOverload =
+      const auto result = complete("Pose(Translation(1 m, 2 m), ");
+      const auto has_angle_overload =
           std::any_of(result.signatures.begin(), result.signatures.end(),
                       [](const auto& signature) {
-                        return signature.parameterTypes ==
+                        return signature.parameter_types ==
                                std::vector<std::string>{"Translation", "Angle"};
                       });
-      const auto hasRotationOverload = std::any_of(
+      const auto has_rotation_overload = std::any_of(
           result.signatures.begin(), result.signatures.end(),
           [](const auto& signature) {
-            return signature.parameterTypes ==
+            return signature.parameter_types ==
                    std::vector<std::string>{"Translation", "Rotation"};
           });
-      Require(hasAngleOverload && hasRotationOverload &&
+      require(has_angle_overload && has_rotation_overload &&
                   result.signatures.size() == 2,
               "Completed AST arguments must retain only compatible outer "
               "overloads");
     } else if (test == "unit-dimension") {
-      const auto result = Complete("Pose(1 m, 2 m, 0 r");
-      Item(result, "rad");
-      Require(
+      const auto result = complete("Pose(1 m, 2 m, 0 r");
+      find_item(result, "rad");
+      require(
           std::none_of(result.items.begin(), result.items.end(),
                        [](const auto& item) { return item.label == "rpm"; }),
           "Angle suffixes must exclude angular velocity");
     } else if (test == "adjacent-unit-edit") {
-      const auto result = completion::CompleteExpression(
-          {"1rzzz", 2, false, completion::Type{"Angle", {}}}, Catalog());
-      const auto& edit = Item(result, "rad").edit;
-      Require(edit.start == 1 && edit.end == 5 && edit.text == "rad",
+      const auto result = completion::complete_expression(
+          {"1rzzz", 2, false, completion::Type{"Angle", {}}}, make_catalog());
+      const auto& edit = find_item(result, "rad").edit;
+      require(edit.start == 1 && edit.end == 5 && edit.text == "rad",
               "An adjacent unit edit must preserve the number and replace "
               "the complete unit identifier");
     } else if (test == "adjacent-unit-numbers") {
       for (const std::string source :
            {".5r", "1.25r", "1e3r", "1E+3r", "1e-3r"}) {
-        const auto result = completion::CompleteExpression(
+        const auto result = completion::complete_expression(
             {source, source.size(), false, completion::Type{"Angle", {}}},
-            Catalog());
-        const auto& edit = Item(result, "rad").edit;
-        Require(edit.start == source.size() - 1 && edit.end == source.size(),
+            make_catalog());
+        const auto& edit = find_item(result, "rad").edit;
+        require(edit.start == source.size() - 1 && edit.end == source.size(),
                 "Unit edits must preserve decimal and exponent literals");
       }
     } else if (test == "member-exact-collision") {
-      auto catalog = Catalog();
+      auto catalog = make_catalog();
       catalog.variables.emplace("R", completion::Type{"Quantity", {}});
       const auto result =
-          completion::CompleteExpression({"target.R", 8, false}, catalog);
-      Require(Item(result, "RotateBy").kind == "Method",
+          completion::complete_expression({"target.R", 8, false}, catalog);
+      require(find_item(result, "RotateBy").kind == "Method",
               "An unrelated exact global name must not suppress a receiver's "
               "member suggestions");
     } else if (test == "member-incompatible-exact") {
-      auto catalog = Catalog();
+      auto catalog = make_catalog();
       catalog.functions.push_back({"R", "Quantity", {"Rotation"}, false});
       const auto result =
-          completion::CompleteExpression({"target.R", 8, false}, catalog);
-      Require(Item(result, "RotateBy").kind == "Method",
+          completion::complete_expression({"target.R", 8, false}, catalog);
+      require(find_item(result, "RotateBy").kind == "Method",
               "An exact method for another receiver must not suppress this "
               "receiver's member suggestions");
     } else if (test == "expected-alias-unit-dimension") {
-      const auto result = completion::CompleteExpression(
-          {"0 r", 3, false, completion::Type{"Angle", {}}}, Catalog());
-      Item(result, "rad");
-      Require(
+      const auto result = completion::complete_expression(
+          {"0 r", 3, false, completion::Type{"Angle", {}}}, make_catalog());
+      find_item(result, "rad");
+      require(
           std::none_of(result.items.begin(), result.items.end(),
                        [](const auto& item) { return item.label == "rpm"; }),
           "Expected type aliases must filter incompatible unit dimensions");
     } else if (test == "unknown-unit-dimension") {
-      auto catalog = Catalog();
+      auto catalog = make_catalog();
       catalog.units.emplace("r_unknown", completion::Type{"Quantity", {}});
-      const auto result = completion::CompleteExpression(
+      const auto result = completion::complete_expression(
           {"0 r", 3, false,
            completion::Type{"Quantity", completion::Dimension{{"radian", 1}}}},
           catalog);
-      Item(result, "r_unknown");
+      find_item(result, "r_unknown");
     } else if (test == "dimension-overflow") {
-      auto catalog = Catalog();
+      auto catalog = make_catalog();
       catalog.functions.push_back({"Check", "Quantity", {"Length"}, false});
       const std::string source =
           "Check((((((((m^16)^16)^16)^16)^16)^16)^16)^16)";
-      const auto result = completion::CompleteExpression(
+      const auto result = completion::complete_expression(
           {source, source.size(), false}, catalog);
-      Require(!result.syntaxDiagnostic && !result.argumentDiagnostic,
+      require(!result.syntax_diagnostic && !result.argument_diagnostic,
               "Overflowing inferred dimensions must remain unknown rather "
               "than producing an incorrect diagnostic");
     } else if (test == "signed-unit-dimension") {
-      const auto result = Complete("Pose(1 m, 2 m, (-0) r");
-      Item(result, "rad");
-      Require(
+      const auto result = complete("Pose(1 m, 2 m, (-0) r");
+      find_item(result, "rad");
+      require(
           std::none_of(result.items.begin(), result.items.end(),
                        [](const auto& item) { return item.label == "rpm"; }),
           "Signed numeric suffixes must retain the expected argument "
           "dimension");
     } else if (test == "sentinel-collision") {
       const auto result =
-          Complete("Pose(__choreo_completion_cursor, 0 m, 0 rad).R");
-      Require(Item(result, "Rotation").kind == "Method",
+          complete("Pose(__choreo_completion_cursor, 0 m, 0 rad).R");
+      require(find_item(result, "Rotation").kind == "Method",
               "User identifiers must not collide with the native cursor "
               "placeholder");
     } else if (test == "dimension-diagnostic") {
-      const auto result = Complete("Pose(1 m / m, 2 m, 0 rad)");
-      Require(
-          result.argumentDiagnostic &&
-              result.argumentDiagnostic->find("argument 1: expected Length") !=
+      const auto result = complete("Pose(1 m / m, 2 m, 0 rad)");
+      require(
+          result.argument_diagnostic &&
+              result.argument_diagnostic->find("argument 1: expected Length") !=
                   std::string::npos &&
-              result.argumentDiagnostic->find("dimensionless") !=
+              result.argument_diagnostic->find("dimensionless") !=
                   std::string::npos,
           "AST dimensional arithmetic must identify the incompatible argument");
     } else if (test == "division-precedence") {
-      auto catalog = Catalog();
+      auto catalog = make_catalog();
       catalog.functions.push_back({"Check", "Quantity", {"Length"}, false});
       const auto complete = [&](const std::string& source) {
-        return completion::CompleteExpression({source, source.size(), false},
-                                              catalog);
+        return completion::complete_expression({source, source.size(), false},
+                                               catalog);
       };
       const auto inverse = complete("Check(2 / 3 m)");
       const auto length = complete("Check((2 / 3) m)");
-      Require(!inverse.syntaxDiagnostic && inverse.argumentDiagnostic &&
-                  !length.syntaxDiagnostic && !length.argumentDiagnostic,
+      require(!inverse.syntax_diagnostic && inverse.argument_diagnostic &&
+                  !length.syntax_diagnostic && !length.argument_diagnostic,
               "Dimension inference must follow implicit multiplication "
               "precedence for division");
     } else if (test == "unit-callable-distinction") {
-      auto catalog = Catalog();
+      auto catalog = make_catalog();
       catalog.functions.push_back({"Check", "Quantity", {"Length"}, false});
       catalog.functions.push_back({"m", "Quantity", {"double"}, false});
       catalog.functions.push_back({"min", "Length", {"double"}, false});
       for (const std::string source : {"Check(m(2))", "Check(min(2))"}) {
-        const auto result = completion::CompleteExpression(
+        const auto result = completion::complete_expression(
             {source, source.size(), false}, catalog);
-        Require(!result.syntaxDiagnostic && !result.argumentDiagnostic,
+        require(!result.syntax_diagnostic && !result.argument_diagnostic,
                 "Unit names and function calls must follow parser semantics");
       }
     } else if (test == "identifier-edit") {
-      const auto result = Complete("PosX", false, 3);
-      const auto& edit = Item(result, "Pose").edit;
-      Require(edit.start == 0 && edit.end == 4 &&
+      const auto result = complete("PosX", false, 3);
+      const auto& edit = find_item(result, "Pose").edit;
+      require(edit.start == 0 && edit.end == 4 &&
                   edit.text == "Pose(0 m, 0 m, 0 rad)" && edit.cursor == 8,
               "Constructor completion must insert valid defaults and place "
               "the cursor in the first argument");
     } else if (test == "constructor-completion") {
-      const auto result = Complete("Pos");
-      const auto& item = Item(result, "Pose");
-      const std::vector<std::array<std::string_view, 3>> poseCompletions{
+      const auto result = complete("Pos");
+      const auto& item = find_item(result, "Pose");
+      const std::vector<std::array<std::string_view, 3>> pose_completions{
           {"Pose(x, y, heading)", "Pose(0 m, 0 m, 0 rad)",
            "Pose(${1:0 m}, ${2:0 m}, ${3:0 rad})$0"},
           {"Pose(x, y, rotation)", "Pose(0 m, 0 m, Rotation(0 rad))",
@@ -314,22 +314,22 @@ int main(int argc, char** argv) {
           {"Pose(translation)", "Pose(Translation(0 m, 0 m))",
            "Pose(${1:Translation(0 m, 0 m)})$0"},
           {"Pose()", "Pose()", "Pose()$0"}};
-      const auto poseItems = std::count_if(
+      const auto pose_items = std::count_if(
           result.items.begin(), result.items.end(), [](const auto& completion) {
             return completion.label.starts_with("Pose(");
           });
-      Require(poseItems == poseCompletions.size(),
+      require(pose_items == pose_completions.size(),
               "Every Pose overload must be a separate completion");
-      for (const auto& [label, text, snippet] : poseCompletions) {
+      for (const auto& [label, text, snippet] : pose_completions) {
         const auto found = std::find_if(
             result.items.begin(), result.items.end(),
             [&](const auto& completion) { return completion.label == label; });
-        Require(found != result.items.end() && found->edit.text == text &&
-                    found->edit.snippetText == snippet,
+        require(found != result.items.end() && found->edit.text == text &&
+                    found->edit.snippet_text == snippet,
                 "Each Pose overload must insert its matching argument form");
       }
-      Require(item.edit.text == "Pose(0 m, 0 m, 0 rad)" &&
-                  item.edit.snippetText ==
+      require(item.edit.text == "Pose(0 m, 0 m, 0 rad)" &&
+                  item.edit.snippet_text ==
                       "Pose(${1:0 m}, ${2:0 m}, ${3:0 rad})$0" &&
                   std::find(item.signatures.begin(), item.signatures.end(),
                             "Pose(x: Length, y: Length, heading: Angle) -> "
@@ -337,44 +337,44 @@ int main(int argc, char** argv) {
               "Constructor completion must expose named arguments, valid "
               "defaults, and tab stops");
       for (const auto name : {"Inscribed", "Circumscribed"}) {
-        const auto polygonResult =
-            Complete(std::string(name).substr(0, 3), true);
-        const auto& polygonItem = Item(polygonResult, name);
-        Require(polygonItem.edit.text ==
+        const auto polygon_result =
+            complete(std::string(name).substr(0, 3), true);
+        const auto& polygon_item = find_item(polygon_result, name);
+        require(polygon_item.edit.text ==
                         std::string(name) + "(0 m, 0 m, 0 rad, 1 m, 6)" &&
-                    polygonItem.edit.snippetText ==
+                    polygon_item.edit.snippet_text ==
                         std::string(name) +
                             "(${1:0 m}, ${2:0 m}, ${3:0 rad}, ${4:1 m}, "
                             "${5:6})$0",
                 "Regular-polygon completions must expose every scalar "
                 "argument as a tab stop");
       }
-      const auto requireSnippet =
+      const auto require_snippet =
           [&](std::string_view prefix, std::string_view name,
               std::string_view text, std::string_view snippet) {
-            const auto constructorResult = Complete(std::string(prefix), true);
-            const auto& constructor = Item(constructorResult, name);
-            Require(constructor.edit.text == text &&
-                        constructor.edit.snippetText == snippet,
+            const auto constructor_result = complete(std::string(prefix), true);
+            const auto& constructor = find_item(constructor_result, name);
+            require(constructor.edit.text == text &&
+                        constructor.edit.snippet_text == snippet,
                     "Geometry constructor completion must provide defaults and "
                     "tab stops");
           };
-      requireSnippet("Tra", "Translation", "Translation(0 m, 0 m)",
-                     "Translation(${1:0 m}, ${2:0 m})$0");
-      requireSnippet("Rot", "Rotation", "Rotation(0 rad)",
-                     "Rotation(${1:0 rad})$0");
-      requireSnippet("Tra", "Transform", "Transform(0 m, 0 m, 0 rad)",
-                     "Transform(${1:0 m}, ${2:0 m}, ${3:0 rad})$0");
-      requireSnippet("Twi", "Twist", "Twist(0 m, 0 m, 0 rad)",
-                     "Twist(${1:0 m}, ${2:0 m}, ${3:0 rad})$0");
-      requireSnippet("Rec", "Rectangle", "Rectangle(0 m, 0 m, 1 m, 1 m)",
-                     "Rectangle(${1:0 m}, ${2:0 m}, ${3:1 m}, "
-                     "${4:1 m})$0");
-      requireSnippet("Ell", "Ellipse", "Ellipse(0 m, 0 m, 1 m, 1 m)",
-                     "Ellipse(${1:0 m}, ${2:0 m}, ${3:1 m}, "
-                     "${4:1 m})$0");
+      require_snippet("Tra", "Translation", "Translation(0 m, 0 m)",
+                      "Translation(${1:0 m}, ${2:0 m})$0");
+      require_snippet("Rot", "Rotation", "Rotation(0 rad)",
+                      "Rotation(${1:0 rad})$0");
+      require_snippet("Tra", "Transform", "Transform(0 m, 0 m, 0 rad)",
+                      "Transform(${1:0 m}, ${2:0 m}, ${3:0 rad})$0");
+      require_snippet("Twi", "Twist", "Twist(0 m, 0 m, 0 rad)",
+                      "Twist(${1:0 m}, ${2:0 m}, ${3:0 rad})$0");
+      require_snippet("Rec", "Rectangle", "Rectangle(0 m, 0 m, 1 m, 1 m)",
+                      "Rectangle(${1:0 m}, ${2:0 m}, ${3:1 m}, "
+                      "${4:1 m})$0");
+      require_snippet("Ell", "Ellipse", "Ellipse(0 m, 0 m, 1 m, 1 m)",
+                      "Ellipse(${1:0 m}, ${2:0 m}, ${3:1 m}, "
+                      "${4:1 m})$0");
     } else if (test == "constructor-colliding-labels") {
-      auto catalog = Catalog();
+      auto catalog = make_catalog();
       catalog.functions = {{"Ellipse",
                             "Ellipse",
                             {"Translation", "Length"},
@@ -386,33 +386,33 @@ int main(int argc, char** argv) {
                             false,
                             {"center", "radius"}}};
       const auto result =
-          completion::CompleteExpression({"Ell", 3, true}, catalog);
-      Require(result.items.size() == catalog.functions.size(),
+          completion::complete_expression({"Ell", 3, true}, catalog);
+      require(result.items.size() == catalog.functions.size(),
               "Overloads with identical parameter names must remain separate");
-      Require(result.items[0].label ==
+      require(result.items[0].label ==
                       "Ellipse(center: Translation, radius: Length)" &&
                   result.items[1].label ==
                       "Ellipse(center: Translation, radius: double)",
               "Types must disambiguate otherwise identical overload labels");
-      Require(result.items[0].edit.snippetText ==
+      require(result.items[0].edit.snippet_text ==
                       "Ellipse(${1:Translation(0 m, 0 m)}, ${2:1 m})$0" &&
-                  result.items[1].edit.snippetText ==
+                  result.items[1].edit.snippet_text ==
                       "Ellipse(${1:Translation(0 m, 0 m)}, ${2:1})$0",
               "Same-named arguments must receive defaults for their own types");
     } else if (test == "constructor-missing-names") {
-      auto catalog = Catalog();
+      auto catalog = make_catalog();
       catalog.functions = {
           {"Translation", "Translation", {"Length", "Angle"}, false}};
       const auto result =
-          completion::CompleteExpression({"Tra", 3, true}, catalog);
-      Require(result.items.size() == 1 &&
+          completion::complete_expression({"Tra", 3, true}, catalog);
+      require(result.items.size() == 1 &&
                   result.items.front().label == "Translation(Length, Angle)" &&
-                  result.items.front().edit.snippetText ==
+                  result.items.front().edit.snippet_text ==
                       "Translation(${1:0 m}, ${2:0 rad})$0",
               "Missing parameter metadata must fall back to type labels and "
               "typed argument defaults");
     } else if (test == "constructor-duplicate-signatures") {
-      auto catalog = Catalog();
+      auto catalog = make_catalog();
       catalog.functions = {
           {"Translation", "Translation", {"Length", "Length"}, false},
           {"Translation",
@@ -421,18 +421,18 @@ int main(int argc, char** argv) {
            false,
            {"x", "y"}}};
       const auto result =
-          completion::CompleteExpression({"Tra", 3, true}, catalog);
-      Require(result.items.size() == 1 &&
+          completion::complete_expression({"Tra", 3, true}, catalog);
+      require(result.items.size() == 1 &&
                   result.items.front().label == "Translation(x, y)",
               "Duplicate type signatures must appear once, preferring named "
               "parameter metadata");
     } else if (test == "candidate-constructor-order") {
-      auto catalog = Catalog();
+      auto catalog = make_catalog();
       catalog.variables.emplace("Position", completion::Type{"Pose", {}});
       catalog.types.emplace("PoseAlias", completion::Type{"Pose", {}});
-      const auto result = completion::CompleteExpression(
+      const auto result = completion::complete_expression(
           {"Pos", 3, true, completion::Type{"PoseAlias", {}}}, catalog);
-      Require(result.items.size() > 2 && result.items[0].label == "Position" &&
+      require(result.items.size() > 2 && result.items[0].label == "Position" &&
                   result.items[1].label == "Pose(x, y, heading)" &&
                   result.items[2].label == "Pose(x, y, rotation)",
               "Compatible variables must precede constructor overloads, "
@@ -440,39 +440,39 @@ int main(int argc, char** argv) {
     } else if (test == "existing-call-edit") {
       const std::string source = "Pos(0 m, 0 m, 0 rad)";
       const auto result =
-          completion::CompleteExpression({source, 3, true}, Catalog());
-      const auto& item = Item(result, "Pose");
-      Require(item.label == "Pose" && item.edit.start == 0 &&
+          completion::complete_expression({source, 3, true}, make_catalog());
+      const auto& item = find_item(result, "Pose");
+      require(item.label == "Pose" && item.edit.start == 0 &&
                   item.edit.end == 3 && item.edit.text == "Pose" &&
-                  item.edit.cursor == 4 && !item.edit.snippetText,
+                  item.edit.cursor == 4 && !item.edit.snippet_text,
               "Completion before an existing call must replace only the name "
               "without inserting another call or snippet");
     } else if (test == "namespace-edit") {
-      const auto result = Complete("field . ori");
-      const auto& edit = Item(result, "field.origin").edit;
-      Require(edit.start == 0 && edit.text == "field.origin",
+      const auto result = complete("field . ori");
+      const auto& edit = find_item(result, "field.origin").edit;
+      require(edit.start == 0 && edit.text == "field.origin",
               "Namespace edits must use AST spans");
     } else if (test == "numeric-signatures") {
-      const auto result = Complete("Rotation(1, ");
-      Require(std::any_of(result.signatures.begin(), result.signatures.end(),
+      const auto result = complete("Rotation(1, ");
+      require(std::any_of(result.signatures.begin(), result.signatures.end(),
                           [](const auto& signature) {
-                            return signature.parameterTypes ==
+                            return signature.parameter_types ==
                                    std::vector<std::string>{"double", "double"};
                           }),
               "Numeric-only signatures must remain visible");
     } else if (test == "literal-context") {
-      Require(Complete("\"Pose").items.empty(),
+      require(complete("\"Pose").items.empty(),
               "String contents must not offer expression completions");
     } else if (test == "utf16-edit") {
       const std::string prefix = "\"\xf0\x9f\x98\x80\" + ";
       const auto result =
-          completion::CompleteExpression({prefix + "Pos", 10}, Catalog());
-      const auto& edit = Item(result, "Pose").edit;
-      Require(edit.start == 7 && edit.end == 10,
+          completion::complete_expression({prefix + "Pos", 10}, make_catalog());
+      const auto& edit = find_item(result, "Pose").edit;
+      require(edit.start == 7 && edit.end == 10,
               "Edit positions must use UTF-16, not UTF-8 bytes");
     } else if (test == "invalid-cursor") {
       try {
-        completion::CompleteExpression({"Pose", 5}, Catalog());
+        completion::complete_expression({"Pose", 5}, make_catalog());
       } catch (const std::invalid_argument&) {
         return 0;
       }

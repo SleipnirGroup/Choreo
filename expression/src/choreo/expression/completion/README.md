@@ -13,7 +13,7 @@ the suggestions or implement the Language Server Protocol (LSP) itself.
 
 ## Inputs and outputs
 
-The host calls `CompleteExpression` with:
+The host calls `complete_expression` with:
 
 - A **request**: the expression text, cursor position, whether completion was
   explicitly requested, and an optional expected result type.
@@ -32,7 +32,7 @@ between arguments. The host chooses how to present and apply this information.
 ## Example results
 
 These examples use the catalog in
-[completion_test.cpp](../../../../tests/choreo/expression/completion/completion_test.cpp).
+[completion_test.cpp](../../../../test/src/syntax/completion_test.cpp).
 The JSON-like excerpts show selected fields, not complete serialized results.
 `|` marks the cursor in the examples; it is not part of the expression. All
 positions are zero-based UTF-16 code-unit offsets.
@@ -52,7 +52,7 @@ type is `Pose`. One item is:
     "end": 4,
     "text": "Pose(0 m, 0 m, 0 rad)",
     "cursor": 8,
-    "snippetText": "Pose(${1:0 m}, ${2:0 m}, ${3:0 rad})$0"
+    "snippet_text": "Pose(${1:0 m}, ${2:0 m}, ${3:0 rad})$0"
   }
 }
 ```
@@ -86,10 +86,10 @@ the `Pose` overloads. The result includes:
 
 ```json
 {
-  "activeParameter": 1,
+  "active_parameter": 1,
   "signatures": [
-    { "name": "Pose", "parameterTypes": ["Translation", "Angle"] },
-    { "name": "Pose", "parameterTypes": ["Translation", "Rotation"] }
+    { "name": "Pose", "parameter_types": ["Translation", "Angle"] },
+    { "name": "Pose", "parameter_types": ["Translation", "Rotation"] }
   ]
 }
 ```
@@ -188,5 +188,5 @@ UTF-16 surrogate pair.
 - [candidates.cpp](candidates.cpp) selects overloads and ranks candidates.
 - [format.cpp](format.cpp) creates display information, edits, and snippets.
 - [utf.cpp](utf.cpp) converts between UTF-8 byte and UTF-16 code-unit offsets.
-- [completion_test.cpp](../../../../tests/choreo/expression/completion/completion_test.cpp)
+- [completion_test.cpp](../../../../test/src/syntax/completion_test.cpp)
   exercises the behavior through the public API.

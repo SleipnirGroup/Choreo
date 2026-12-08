@@ -19,7 +19,7 @@ namespace choreo::expression::completion::detail {
 /// @param type Type to resolve.
 /// @param catalog Catalog containing type aliases.
 /// @return Canonical type with its dimension normalized, if present.
-Type Canonical(Type type, const Catalog& catalog);
+Type canonical(Type type, const Catalog& catalog);
 
 /// Check whether a type can match a parameter. Missing type or dimension
 /// information remains compatible so potentially valid completions survive.
@@ -28,7 +28,7 @@ Type Canonical(Type type, const Catalog& catalog);
 /// @param type Inferred argument type, if known.
 /// @param catalog Catalog used to resolve type aliases.
 /// @return Whether the argument is compatible with the parameter.
-bool Accepts(std::string_view parameter, const std::optional<Type>& type,
+bool accepts(std::string_view parameter, const std::optional<Type>& type,
              const Catalog& catalog);
 
 /// @param function Overload to check; non-variadic overloads must contain the
@@ -38,9 +38,9 @@ bool Accepts(std::string_view parameter, const std::optional<Type>& type,
 /// @param type Inferred argument type, if known.
 /// @param catalog Catalog used to resolve parameter types.
 /// @return Whether the overload accepts the argument.
-bool AcceptsArgument(const Function& function, std::size_t index,
-                     std::size_t offset, const std::optional<Type>& type,
-                     const Catalog& catalog);
+bool accepts_argument(const Function& function, std::size_t index,
+                      std::size_t offset, const std::optional<Type>& type,
+                      const Catalog& catalog);
 
 // Infer only from syntax and declared catalog types; never evaluate expressions
 // or initializers. Ambiguous or incomplete inference returns unknown.
@@ -60,7 +60,7 @@ class Types {
   /// @param depth Current recursion depth, used to limit inference.
   /// @return Name- and receiver-compatible overloads, or an empty list if no
   ///         overload matches or the recursion limit is exceeded.
-  std::vector<const Function*> Overloads(const Call& call,
+  std::vector<const Function*> overloads(const Call& call,
                                          unsigned depth = 0) const;
 
   /// Infer an expression's type without evaluating it.
@@ -68,7 +68,7 @@ class Types {
   /// @param node Expression subtree to inspect.
   /// @param depth Current recursion depth, used to limit inference.
   /// @return The inferred type, or std::nullopt if it cannot be determined.
-  std::optional<Type> Infer(const Node& node, unsigned depth = 0) const;
+  std::optional<Type> infer(const Node& node, unsigned depth = 0) const;
 
  private:
   const Catalog& m_catalog;
@@ -83,8 +83,8 @@ class Types {
 /// @param types Static type inference context.
 /// @param catalog Catalog used to resolve parameter types.
 /// @param diagnostic Receives the first mismatch; existing values are retained.
-void ArgumentDiagnostic(const Node& node, const Types& types,
-                        const Catalog& catalog,
-                        std::optional<std::string>& diagnostic);
+void argument_diagnostic(const Node& node, const Types& types,
+                         const Catalog& catalog,
+                         std::optional<std::string>& diagnostic);
 
 }  // namespace choreo::expression::completion::detail

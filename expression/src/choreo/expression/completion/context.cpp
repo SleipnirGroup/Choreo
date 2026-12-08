@@ -11,13 +11,13 @@
 
 namespace choreo::expression::completion::detail {
 
-bool Identifier(char character) {
+bool identifier(char character) {
   return std::isalnum(static_cast<unsigned char>(character)) ||
          character == '_';
 }
 
 // Find the numeric prefix of an adjacent unit literal, such as "2.5e-3m".
-std::size_t NumericEnd(std::string_view source, std::size_t start) {
+std::size_t numeric_end(std::string_view source, std::size_t start) {
   auto end = start;
   const auto digit = [&](std::size_t position) {
     return position < source.size() &&
@@ -51,26 +51,26 @@ std::size_t NumericEnd(std::string_view source, std::size_t start) {
   return end;
 }
 
-Token FindToken(std::string_view source, std::size_t cursor) {
+Token find_token(std::string_view source, std::size_t cursor) {
   auto start = cursor;
   auto end = cursor;
-  while (start > 0 && Identifier(source[start - 1])) {
+  while (start > 0 && identifier(source[start - 1])) {
     --start;
   }
-  while (end < source.size() && Identifier(source[end])) {
+  while (end < source.size() && identifier(source[end])) {
     ++end;
   }
   if (start < cursor &&
       std::isdigit(static_cast<unsigned char>(source[start]))) {
-    const auto numericEnd = NumericEnd(source, start);
-    if (numericEnd <= cursor && numericEnd < end) {
-      start = numericEnd;
+    const auto number_end = numeric_end(source, start);
+    if (number_end <= cursor && number_end < end) {
+      start = number_end;
     }
   }
   return {start, end, std::string{source.substr(start, cursor - start)}};
 }
 
-bool MemberPath(const Node& node, std::string& path) {
+bool member_path(const Node& node, std::string& path) {
   if (node.identifier == Kind::Id) {
     path = node.text;
     return true;
@@ -78,19 +78,19 @@ bool MemberPath(const Node& node, std::string& path) {
   const auto children = node.get_children();
   if (node.identifier == Kind::Dot_Access && children.size() == 2 &&
       children[1].get().identifier == Kind::Id &&
-      MemberPath(children[0].get(), path)) {
+      member_path(children[0].get(), path)) {
     path += "." + children[1].get().text;
     return true;
   }
   return false;
 }
 
-std::optional<Call> ReadCall(const Node& node) {
+std::optional<Call> read_call(const Node& node) {
   const auto children = node.get_children();
   // In "pose.RotateBy(x)", the dot node supplies the receiver and its right
   // child supplies the call; a bare "pose.X" has no explicit arguments.
   if (node.identifier == Kind::Dot_Access && children.size() == 2) {
-    if (auto call = ReadCall(children[1].get())) {
+    if (auto call = read_call(children[1].get())) {
       call->receiver = &children[0].get();
       return call;
     }
@@ -112,12 +112,12 @@ std::optional<Call> ReadCall(const Node& node) {
   return std::nullopt;
 }
 
-bool ContainsCursor(const Node& node, std::string_view cursor) {
+bool contains_cursor(const Node& node, std::string_view cursor) {
   if (node.identifier == Kind::Id && node.text == cursor) {
     return true;
   }
   for (const auto& child : node.get_children()) {
-    if (ContainsCursor(child.get(), cursor)) {
+    if (contains_cursor(child.get(), cursor)) {
       return true;
     }
   }
@@ -125,14 +125,14 @@ bool ContainsCursor(const Node& node, std::string_view cursor) {
 }
 
 // Append the marker's root-to-leaf path, or leave the path unchanged if absent.
-bool CursorPath(const Node& node, std::vector<const Node*>& path,
-                std::string_view cursor) {
+bool cursor_path(const Node& node, std::vector<const Node*>& path,
+                 std::string_view cursor) {
   path.push_back(&node);
   if (node.identifier == Kind::Id && node.text == cursor) {
     return true;
   }
   for (const auto& child : node.get_children()) {
-    if (CursorPath(child.get(), path, cursor)) {
+    if (cursor_path(child.get(), path, cursor)) {
       return true;
     }
   }
@@ -141,7 +141,7 @@ bool CursorPath(const Node& node, std::vector<const Node*>& path,
 }
 
 // Signed or parenthesized numeric literals also indicate a unit context.
-bool NumericLiteral(const Node& node) {
+bool numeric_literal(const Node& node) {
   if (node.identifier == Kind::Constant) {
     return !node.text.empty() &&
            (std::isdigit(static_cast<unsigned char>(node.text.front())) ||
@@ -152,10 +152,10 @@ bool NumericLiteral(const Node& node) {
          (node.identifier == Kind::Parenthesized ||
           (node.identifier == Kind::Prefix &&
            (node.text == "+" || node.text == "-"))) &&
-         NumericLiteral(children.front().get());
+         numeric_literal(children.front().get());
 }
 
-Balance BalanceSource(std::string_view source) {
+Balance balance_source(std::string_view source) {
   std::string stack;
   char quote = 0;
   bool escaped = false;
@@ -184,13 +184,13 @@ Balance BalanceSource(std::string_view source) {
   return {stack, quote != 0};
 }
 
-ParseOptions ParserOptions(const Catalog& catalog) {
+ParseOptions parser_options(const Catalog& catalog) {
   return ParseOptions{[&catalog](std::string_view name) {
     return catalog.units.contains(std::string(name));
   }};
 }
 
-std::string CursorIdentifier(std::string_view source) {
+std::string cursor_identifier(std::string_view source) {
   std::string cursor{"__choreo_completion_cursor"};
   while (source.find(cursor) != std::string_view::npos) {
     cursor += '_';
@@ -198,7 +198,7 @@ std::string CursorIdentifier(std::string_view source) {
   return cursor;
 }
 
-std::optional<SyntaxTree> Recover(std::string& source, const Request& request,
+std::optional<SyntaxTree> recover(std::string& source, const Request& request,
                                   const Token& token, std::string_view cursor,
                                   const Catalog& catalog,
                                   std::optional<std::string>& diagnostic) {
@@ -206,13 +206,13 @@ std::optional<SyntaxTree> Recover(std::string& source, const Request& request,
   source = request.expression.substr(0, token.start) + std::string{cursor} +
            request.expression.substr(token.end);
   try {
-    return SyntaxTree::parse(source, ParserOptions(catalog));
+    return SyntaxTree::parse(source, parser_options(catalog));
   } catch (const chaiscript::exception::eval_error&) {
     // Retry with the prefix and synthesized closers for incomplete drafts.
     source = request.expression.substr(0, token.start) + std::string{cursor};
-    source += BalanceSource(source).closers;
+    source += balance_source(source).closers;
     try {
-      return SyntaxTree::parse(source, ParserOptions(catalog));
+      return SyntaxTree::parse(source, parser_options(catalog));
     } catch (const chaiscript::exception::eval_error& error) {
       diagnostic = describe_parse_error(source, error).message;
       return std::nullopt;
@@ -220,10 +220,10 @@ std::optional<SyntaxTree> Recover(std::string& source, const Request& request,
   }
 }
 
-std::optional<CursorContext> FindCursorContext(const SyntaxTree& tree,
-                                               std::string_view cursor) {
+std::optional<CursorContext> find_cursor_context(const SyntaxTree& tree,
+                                                 std::string_view cursor) {
   std::vector<const Node*> path;
-  if (!CursorPath(tree.root(), path, cursor)) {
+  if (!cursor_path(tree.root(), path, cursor)) {
     return std::nullopt;
   }
   CursorContext context;
@@ -231,7 +231,7 @@ std::optional<CursorContext> FindCursorContext(const SyntaxTree& tree,
   for (auto position = path.rbegin(); position != path.rend(); ++position) {
     const auto children = (*position)->get_children();
     if ((*position)->identifier == Kind::Dot_Access && children.size() == 2) {
-      const auto target = ReadCall(children[1].get());
+      const auto target = read_call(children[1].get());
       if ((children[1].get().identifier == Kind::Id &&
            children[1].get().text == cursor) ||
           (target && target->name == cursor)) {
@@ -246,13 +246,13 @@ std::optional<CursorContext> FindCursorContext(const SyntaxTree& tree,
         continue;
       }
     }
-    if (auto candidate = ReadCall(**position);
+    if (auto candidate = read_call(**position);
         candidate && candidate->name != cursor) {
       for (std::size_t index = 0; index < candidate->arguments.size();
            ++index) {
-        if (ContainsCursor(*candidate->arguments[index], cursor)) {
+        if (contains_cursor(*candidate->arguments[index], cursor)) {
           context.call = std::move(candidate);
-          context.argumentIndex = index;
+          context.argument_index = index;
           break;
         }
       }
@@ -266,9 +266,9 @@ std::optional<CursorContext> FindCursorContext(const SyntaxTree& tree,
     const auto* parent = path[path.size() - 2];
     if (parent->identifier == Kind::Implicit_Multiply) {
       const auto children = parent->get_children();
-      context.unitContext = children.size() == 2 &&
-                            NumericLiteral(children[0].get()) &&
-                            children[1].get().text == cursor;
+      context.unit_context = children.size() == 2 &&
+                             numeric_literal(children[0].get()) &&
+                             children[1].get().text == cursor;
     }
   }
   return context;
