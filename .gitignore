@@ -6,7 +6,10 @@ trajoptlib/Cargo.lock
 
 # CMake
 CMakeUserPresets.json
-
+deps/
+_deps/
+build-clangcl
+build-*/
 # Python
 *.egg-info/
 __pycache__/
