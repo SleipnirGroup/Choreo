@@ -266,6 +266,26 @@ if(WPILIB_EXPRESSION_BUILD_BENCHMARKS)
     )
 endif()
 
+option(
+    WPILIB_EXPRESSION_BUILD_SERVICE_TESTS
+    "Build expression language server and service tests"
+    OFF
+)
+if(WPILIB_EXPRESSION_BUILD_SERVICE_TESTS)
+    enable_testing()
+    find_package(Python3 REQUIRED COMPONENTS Interpreter)
+    set(EXPRESSION_LSP_BUILD_TESTS ON)
+    set(WPILIB_EXPRESSION_SERVICE_BUILD_TESTS ON)
+    add_subdirectory(
+        "${CMAKE_CURRENT_SOURCE_DIR}/../expression-lsp/cpp"
+        expression-lsp
+    )
+    add_subdirectory(
+        "${CMAKE_CURRENT_SOURCE_DIR}/../wpilib-expression-service"
+        wpilib-expression-service
+    )
+endif()
+
 install(
     TARGETS wpilib_expression
     EXPORT wpilib-expression-targets

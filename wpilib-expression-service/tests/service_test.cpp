@@ -115,7 +115,6 @@ int main(int argc, char** argv) {
           ConstructorCase{"Rotation", 3, "Rotation(angle)", "Rotation"},
           ConstructorCase{"Transform", 10, "Transform(x, y, heading)",
                           "Transform"},
-          ConstructorCase{"Twist", 2, "Twist(dx, dy, dtheta)", "Twist"},
           ConstructorCase{"Rectangle", 4, "Rectangle(x, y, width, height)",
                           "Rectangle"},
           ConstructorCase{"Ellipse", 6, "Ellipse(x, y, xSemiAxis, ySemiAxis)",
@@ -205,6 +204,17 @@ int main(int argc, char** argv) {
       Require(items.front().at("textEdit").at("newText").get_string() ==
                   std::string{name} + "()",
               "Getter completion must not insert constructor arguments");
+    } else if (test == "unsupported-twist") {
+      const auto items = Complete(service, "Twist");
+      Require(std::none_of(items.begin(), items.end(),
+                           [](const auto& item) {
+                             return item.at("label").get_string().starts_with(
+                                 "Twist(");
+                           }),
+              "Removed geometry types must not be offered for completion");
+      const auto analysis = service.Analyze("Twist(0 m, 0 m, 0 rad)");
+      Require(!analysis.value && analysis.diagnostic.has_value(),
+              "Removed geometry types must be rejected during analysis");
     } else if (test == "legacy-geometry-names") {
       for (const auto name : {"Pose", "Translation", "Rotation", "Transform",
                               "Twist", "Rectangle", "Ellipse", "Polygon"}) {

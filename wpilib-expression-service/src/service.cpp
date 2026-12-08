@@ -42,23 +42,21 @@ completion::Dimension Dimension(const units::precise_unit& unit) {
 
 std::string TypeName(VariableType type) {
   switch (type) {
-    case VariableType::Quantity:
+    case VariableType::quantity:
       return "Quantity";
-    case VariableType::Pose:
+    case VariableType::pose:
       return "Pose";
-    case VariableType::Translation:
+    case VariableType::translation:
       return "Translation";
-    case VariableType::Polygon:
+    case VariableType::polygon:
       return "Polygon";
-    case VariableType::Rotation:
+    case VariableType::rotation:
       return "Rotation";
-    case VariableType::Transform:
+    case VariableType::transform:
       return "Transform";
-    case VariableType::Twist:
-      return "Twist";
-    case VariableType::Rectangle:
+    case VariableType::rectangle:
       return "Rectangle";
-    case VariableType::Ellipse:
+    case VariableType::ellipse:
       return "Ellipse";
   }
   throw std::invalid_argument("Unknown expression variable type");
@@ -66,15 +64,15 @@ std::string TypeName(VariableType type) {
 
 std::string RepresentationName(GeometryRepresentation representation) {
   switch (representation) {
-    case GeometryRepresentation::Standard:
+    case GeometryRepresentation::standard:
       return "standard";
-    case GeometryRepresentation::RectangleCorners:
+    case GeometryRepresentation::rectangle_corners:
       return "rectangle-corners";
-    case GeometryRepresentation::Circle:
+    case GeometryRepresentation::circle:
       return "circle";
-    case GeometryRepresentation::RegularPolygonInscribedCircle:
+    case GeometryRepresentation::regular_polygon_inscribed_circle:
       return "regular-polygon-inscribed-circle";
-    case GeometryRepresentation::RegularPolygonCircumscribedCircle:
+    case GeometryRepresentation::regular_polygon_circumscribed_circle:
       return "regular-polygon-circumscribed-circle";
   }
   throw std::invalid_argument("Unknown geometry representation");
@@ -93,9 +91,6 @@ Json SerializeValue(const VariableValue& value) {
         } else if constexpr (std::is_same_v<T, wpi::math::Transform2d>) {
           return Json::object("translation", item.Translation(), "rotation",
                               item.Rotation());
-        } else if constexpr (std::is_same_v<T, wpi::math::Twist2d>) {
-          return Json::object("dx", item.dx.value(), "dy", item.dy.value(),
-                              "dtheta", item.dtheta.value());
         } else if constexpr (std::is_same_v<T, wpi::math::Rectangle2d>) {
           return Json::object("center", item.Center(), "xWidth",
                               item.XWidth().value(), "yWidth",
@@ -114,7 +109,7 @@ Json SerializeValue(const VariableValue& value) {
 completion::Dimension ParseDimension(const Json& value) {
   completion::Dimension dimension;
   for (const auto& [name, exponent] : value.get_object()) {
-    if (!completion::IsDimensionBaseUnit(name) || !exponent.is_number() ||
+    if (!completion::is_dimension_base_unit(name) || !exponent.is_number() ||
         !std::isfinite(exponent.get_number()) ||
         std::abs(exponent.get_number()) > 16 ||
         std::floor(exponent.get_number()) != exponent.get_number()) {
@@ -140,14 +135,14 @@ completion::Catalog MakeCompletionCatalog(const ExpressionMetadata& metadata,
       {"double", {"Quantity", completion::Dimension{}}},
       {"float", {"Quantity", completion::Dimension{}}},
       {"long_double", {"Quantity", completion::Dimension{}}}};
-  for (const auto& [name, value] : choreo::expression::ConstantRegistry()) {
+  for (const auto& [name, value] : choreo::expression::constant_registry()) {
     catalog.variables.emplace(
         name, completion::Type{"Quantity", Dimension(value.units())});
   }
   for (const auto& [name, type] : variables) {
     if (type.dimension) {
       for (const auto& entry : *type.dimension) {
-        if (!completion::IsDimensionBaseUnit(entry.first)) {
+        if (!completion::is_dimension_base_unit(entry.first)) {
           throw std::invalid_argument("Unknown dimension base unit: " +
                                       entry.first);
         }
@@ -155,7 +150,7 @@ completion::Catalog MakeCompletionCatalog(const ExpressionMetadata& metadata,
     }
     const auto rootEnd = name.find_first_of(".:");
     const auto root = name.substr(0, rootEnd);
-    if (choreo::expression::ConstantRegistry().contains(root)) {
+    if (choreo::expression::constant_registry().contains(root)) {
       throw std::invalid_argument(
           "Declared variable conflicts with constant: " + name);
     }
@@ -164,13 +159,13 @@ completion::Catalog MakeCompletionCatalog(const ExpressionMetadata& metadata,
           "Declared variable conflicts with constant: " + name);
     }
   }
-  for (const auto& [name, unit] : metadata.unitDimensions) {
+  for (const auto& [name, unit] : metadata.unit_dimensions) {
     catalog.units.emplace(name, completion::Type{"Quantity", Dimension(unit)});
   }
   for (const auto& function : metadata.functions) {
-    catalog.functions.push_back({function.name, function.returnType,
-                                 function.parameterTypes, function.variadic,
-                                 function.parameterNames, function.isMethod});
+    catalog.functions.push_back({function.name, function.return_type,
+                                 function.parameter_types, function.variadic,
+                                 function.parameter_names, function.is_method});
   }
   return catalog;
 }
@@ -180,9 +175,9 @@ DeclaredVariables DeclaredVariablesFromMetadata(
   DeclaredVariables variables;
   for (const auto& variable : metadata.variables) {
     const auto& definition = variable.definition;
-    const auto name = definition.namespacePath.empty()
+    const auto name = definition.namespace_path.empty()
                           ? definition.name
-                          : definition.namespacePath + "." + definition.name;
+                          : definition.namespace_path + "." + definition.name;
     std::optional<completion::Dimension> dimension;
     if (variable.dimension) {
       dimension = Dimension(*variable.dimension);
@@ -207,11 +202,11 @@ Json SerializeAnalysis(const ExpressionAnalysis& analysis) {
   if (analysis.diagnostic) {
     using Kind = ExpressionDiagnostic::Kind;
     const auto kind = analysis.diagnostic->kind;
-    result["status"] = kind == Kind::Incomplete ? "incomplete" : "invalid";
+    result["status"] = kind == Kind::incomplete ? "incomplete" : "invalid";
     std::string_view diagnosticKind;
-    if (kind == Kind::Incomplete) {
+    if (kind == Kind::incomplete) {
       diagnosticKind = "incomplete";
-    } else if (kind == Kind::Syntax) {
+    } else if (kind == Kind::syntax) {
       diagnosticKind = "syntax";
     } else {
       diagnosticKind = "evaluation";
@@ -247,7 +242,7 @@ Json SerializeAnalysis(const ExpressionAnalysis& analysis) {
 ExpressionService::ExpressionService(EvaluationContext context)
     : m_context(std::move(context)),
       m_variables(
-          DeclaredVariablesFromMetadata(m_context.GetExpressionMetadata())) {}
+          DeclaredVariablesFromMetadata(m_context.get_expression_metadata())) {}
 
 void ExpressionService::SetContext(EvaluationContext context) {
   m_context = std::move(context);
@@ -256,13 +251,13 @@ void ExpressionService::SetContext(EvaluationContext context) {
 
 void ExpressionService::SetDeclaredVariables(DeclaredVariables variables) {
   // Validate before replacing the current declarations.
-  MakeCompletionCatalog(m_context.GetExpressionMetadata(), variables);
+  MakeCompletionCatalog(m_context.get_expression_metadata(), variables);
   m_variables = std::move(variables);
 }
 
 ExpressionAnalysis ExpressionService::Analyze(
     std::string_view expression) const {
-  return m_context.Analyze(expression);
+  return m_context.analyze(expression);
 }
 
 void ExpressionService::Receive(
@@ -275,7 +270,7 @@ void ExpressionService::Receive(
     m_server.Receive(
         message,
         [this](std::string_view) {
-          return MakeCompletionCatalog(m_context.GetExpressionMetadata(),
+          return MakeCompletionCatalog(m_context.get_expression_metadata(),
                                        m_variables);
         },
         send);
@@ -351,7 +346,7 @@ void ExpressionService::Receive(
               SerializeAnalysis(Analyze(params.at("expression").get_string()));
         } else if (method == "expression/analyzeGeometryHandles") {
           const auto& expression = params.at("expression").get_string();
-          const auto analysis = m_context.AnalyzeGeometryHandles(expression);
+          const auto analysis = m_context.analyze_geometry_handles(expression);
           if (!analysis) {
             throw std::invalid_argument(analysis.error());
           }
@@ -366,7 +361,7 @@ void ExpressionService::Receive(
                                 TypeName(analysis->type), "representation",
                                 RepresentationName(analysis->representation),
                                 "components", std::move(components),
-                                "canInsertVertex", analysis->canInsertVertex);
+                                "canInsertVertex", analysis->can_insert_vertex);
         } else if (method == "expression/editGeometryHandle" ||
                    method == "expression/insertPolygonVertex" ||
                    method == "expression/removePolygonVertex") {
@@ -386,8 +381,8 @@ void ExpressionService::Receive(
             const auto vertexIndex = static_cast<std::size_t>(index);
             edited =
                 inserting
-                    ? m_context.InsertPolygonVertex(expression, vertexIndex)
-                    : m_context.RemovePolygonVertex(expression, vertexIndex);
+                    ? m_context.insert_polygon_vertex(expression, vertexIndex)
+                    : m_context.remove_polygon_vertex(expression, vertexIndex);
           } else {
             std::vector<GeometryComponentEdit> edits;
             for (const auto& component : params.at("edits").get_array()) {
@@ -397,7 +392,7 @@ void ExpressionService::Receive(
             if (edits.empty()) {
               throw std::invalid_argument("A geometry component is required");
             }
-            edited = m_context.EditGeometryHandles(expression, edits);
+            edited = m_context.edit_geometry_handles(expression, edits);
           }
           if (!edited) {
             throw std::invalid_argument(edited.error());
@@ -427,10 +422,11 @@ void ExpressionService::Receive(
                                  {}});
           }
           auto context = m_context;
-          context.SetVariables(std::move(variables));
+          context.set_variables(std::move(variables));
           auto declarations =
-              DeclaredVariablesFromMetadata(context.GetExpressionMetadata());
-          MakeCompletionCatalog(context.GetExpressionMetadata(), declarations);
+              DeclaredVariablesFromMetadata(context.get_expression_metadata());
+          MakeCompletionCatalog(context.get_expression_metadata(),
+                                declarations);
           m_context = std::move(context);
           m_variables = std::move(declarations);
           m_geometryHandles.clear();
@@ -448,7 +444,7 @@ void ExpressionService::Receive(
   m_server.Receive(
       message,
       [this](std::string_view) {
-        return MakeCompletionCatalog(m_context.GetExpressionMetadata(),
+        return MakeCompletionCatalog(m_context.get_expression_metadata(),
                                      m_variables);
       },
       send);

@@ -8,7 +8,7 @@
 #include <string_view>
 
 #include <choreo/expression/language_server.hpp>
-#include <wpilib-expression/expression.hpp>
+#include <wpilib/expression/expression.hpp>
 
 namespace wpilib::expression {
 

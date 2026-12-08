@@ -45,6 +45,10 @@ ctest --test-dir .\wpilib-expression\build --output-on-failure
 cmake --install .\wpilib-expression\build --prefix C:\path\to\expression-install
 ```
 
+Configure with `-DWPILIB_EXPRESSION_BUILD_SERVICE_TESTS=ON` to include the
+language server and expression service tests. These tests require Python 3 for
+the stdio integration cases.
+
 To build and run the variable-replacement benchmark, configure with
 `-DWPILIB_EXPRESSION_BUILD_BENCHMARKS=ON`, build the
 `wpilib_expression_setup_replacement_benchmark` target, then run that executable.

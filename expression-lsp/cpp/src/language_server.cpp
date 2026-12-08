@@ -149,12 +149,12 @@ void LanguageServer::PublishDiagnostics(std::string_view uri,
                                         const Document& document,
                                         const CatalogProvider& catalog,
                                         const Sender& send) const {
-  const auto completed = completion::CompleteExpression(
+  const auto completed = completion::complete_expression(
       {document.text, 0, false, document.expected}, catalog(uri));
   Json diagnostics = Json::array();
-  const auto diagnostic = completed.argumentDiagnostic
-                              ? completed.argumentDiagnostic
-                              : completed.syntaxDiagnostic;
+  const auto diagnostic = completed.argument_diagnostic
+                              ? completed.argument_diagnostic
+                              : completed.syntax_diagnostic;
   if (diagnostic) {
     diagnostics.get_array().push_back(Json::object(
         "range", Range(document.text, 0, Length(document.text)), "severity", 1,
@@ -283,7 +283,7 @@ void LanguageServer::Receive(std::string_view message,
           completion::Dimension dimension;
           for (const auto& [name, exponent] :
                settings.at("expectedDimension").get_object()) {
-            if (!completion::IsDimensionBaseUnit(name) ||
+            if (!completion::is_dimension_base_unit(name) ||
                 !exponent.is_number() ||
                 !std::isfinite(exponent.get_number()) ||
                 std::abs(exponent.get_number()) > 16 ||
@@ -356,25 +356,25 @@ void LanguageServer::Receive(std::string_view message,
       }
       manual = trigger == 1;
     }
-    const auto completed = completion::CompleteExpression(
+    const auto completed = completion::complete_expression(
         {document.text, cursor, manual, document.expected}, catalog(uri));
     if (method == "textDocument/signatureHelp") {
       Json signatures = Json::array();
-      auto activeParameter = completed.activeParameter.value_or(0);
+      auto activeParameter = completed.active_parameter.value_or(0);
       for (const auto& signature : completed.signatures) {
         std::string label = signature.name + "(";
         Json parameters = Json::array();
-        for (std::size_t index = 0; index < signature.parameterTypes.size();
+        for (std::size_t index = 0; index < signature.parameter_types.size();
              ++index) {
           if (parameters.get_array().size() > 0) {
             label += ", ";
           }
           const auto start = Length(label);
-          if (signature.parameterNames.size() ==
-              signature.parameterTypes.size()) {
-            label += signature.parameterNames[index] + ": ";
+          if (signature.parameter_names.size() ==
+              signature.parameter_types.size()) {
+            label += signature.parameter_names[index] + ": ";
           }
-          label += signature.parameterTypes[index];
+          label += signature.parameter_types[index];
           parameters.get_array().push_back(
               Json::object("label", Json::array(start, Length(label))));
         }
@@ -391,7 +391,7 @@ void LanguageServer::Receive(std::string_view message,
           activeParameter =
               std::min(activeParameter, parameters.get_array().size() - 1);
         }
-        label += ") -> " + signature.returnType;
+        label += ") -> " + signature.return_type;
         signatures.get_array().push_back(
             Json::object("label", label, "parameters", std::move(parameters)));
       }
@@ -411,8 +411,8 @@ void LanguageServer::Receive(std::string_view message,
       const auto rank = std::to_string(index);
       auto text = item.edit.text;
       if (m_snippets) {
-        text = item.edit.snippetText ? *item.edit.snippetText
-                                     : Snippet(item.edit);
+        text = item.edit.snippet_text ? *item.edit.snippet_text
+                                      : Snippet(item.edit);
       }
       items.get_array().push_back(Json::object(
           "label", item.label, "kind", ItemKind(item.kind), "detail",
