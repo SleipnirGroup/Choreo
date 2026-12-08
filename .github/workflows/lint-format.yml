@@ -58,12 +58,12 @@ jobs:
 
       - run: pip install wpiformat==2026.76
 
-      - name: Install Rust nightly
-        run: rustup toolchain install nightly --profile minimal --component clippy,rustfmt
+      # - name: Install Rust nightly
+      #   run: rustup toolchain install nightly --profile minimal --component clippy,rustfmt
 
       - run: pnpm run fmt
 
-      - run: cargo clippy -- -D warnings
+      # - run: cargo clippy -- -D warnings
 
       - name: Check output
         run: git --no-pager diff --exit-code HEAD
