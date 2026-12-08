@@ -9,7 +9,11 @@ include(FetchContent)
 include("${CMAKE_CURRENT_LIST_DIR}/../cmake/FetchWPILib.cmake")
 include("${CMAKE_CURRENT_LIST_DIR}/../cmake/CopyRuntimeDlls.cmake")
 fetch_wpilib()
-get_target_property(CHOREO_USE_PREBUILT_WPILIB wpimath::wpimath CHOREO_PREBUILT_WPILIB)
+get_target_property(
+    CHOREO_USE_PREBUILT_WPILIB
+    wpimath::wpimath
+    CHOREO_PREBUILT_WPILIB
+)
 
 add_library(wpilib_extras INTERFACE)
 add_library(wpi::extras ALIAS wpilib_extras)

@@ -11,7 +11,8 @@ function(choreo_fetch_prebuilt_wpilib)
 
     foreach(library wpiutil telemetry tunables)
         if(TARGET ${library}::${library} OR TARGET ${library})
-            message(FATAL_ERROR
+            message(
+                FATAL_ERROR
                 "Cannot combine prebuilt WPILib with an existing ${library} target. "
                 "Provide a matching wpimath package or use CHOREO_WPILIB_SOURCE_BUILD."
             )
@@ -24,7 +25,10 @@ function(choreo_fetch_prebuilt_wpilib)
     if(CMAKE_SYSTEM_NAME STREQUAL "Darwin")
         foreach(architecture IN LISTS CMAKE_OSX_ARCHITECTURES)
             if(NOT architecture MATCHES "^(x86_64|arm64)$")
-                message(FATAL_ERROR "No prebuilt WPILib binaries for macOS ${architecture}")
+                message(
+                    FATAL_ERROR
+                    "No prebuilt WPILib binaries for macOS ${architecture}"
+                )
             endif()
         endforeach()
         set(platform osxuniversal)
@@ -43,7 +47,8 @@ function(choreo_fetch_prebuilt_wpilib)
         elseif(architecture MATCHES "^(aarch64|arm64)$")
             set(architecture arm64)
         else()
-            message(FATAL_ERROR
+            message(
+                FATAL_ERROR
                 "No prebuilt WPILib binaries for ${CMAKE_SYSTEM_NAME} ${architecture}. "
                 "Use CHOREO_WPILIB_SOURCE_BUILD or provide an installed WPILib package."
             )
@@ -53,7 +58,8 @@ function(choreo_fetch_prebuilt_wpilib)
         elseif(CMAKE_SYSTEM_NAME STREQUAL "Linux")
             set(os linux)
         else()
-            message(FATAL_ERROR
+            message(
+                FATAL_ERROR
                 "No prebuilt WPILib binaries for ${CMAKE_SYSTEM_NAME} with this toolchain. "
                 "Use CHOREO_WPILIB_SOURCE_BUILD or provide an installed WPILib package."
             )
@@ -86,11 +92,15 @@ function(choreo_fetch_prebuilt_wpilib)
             set(content "wp_${library}_${classifier}")
             set(hash "${wpilib_hash_${library}_${classifier}}")
             if(NOT hash)
-                message(FATAL_ERROR "No checksum for WPILib ${library} ${classifier}")
+                message(
+                    FATAL_ERROR
+                    "No checksum for WPILib ${library} ${classifier}"
+                )
             endif()
             FetchContent_Declare(
                 ${content}
-                URL "https://frcmaven.wpi.edu/artifactory/api/download/release/org/wpilib/${library}/${library}-cpp/${version}/${library}-cpp-${version}-${classifier}.zip"
+                URL
+                    "https://frcmaven.wpi.edu/artifactory/api/download/release/org/wpilib/${library}/${library}-cpp/${version}/${library}-cpp-${version}-${classifier}.zip"
                 URL_HASH "SHA256=${hash}"
                 SOURCE_SUBDIR no-cmake-project
             )
@@ -108,7 +118,10 @@ function(choreo_fetch_prebuilt_wpilib)
                 MAP_IMPORTED_CONFIG_MINSIZEREL RELEASE
         )
         if(MSVC)
-            target_compile_options(${library}::${library} INTERFACE /utf-8 /bigobj)
+            target_compile_options(
+                ${library}::${library}
+                INTERFACE /utf-8 /bigobj
+            )
         endif()
         foreach(config IN LISTS configurations)
             if(config STREQUAL "DEBUG")
@@ -120,32 +133,61 @@ function(choreo_fetch_prebuilt_wpilib)
             endif()
             set(source_dir "${${library}_${classifier}_dir}/${binary_dir}")
             # WPILib's shared libraries locate their dependencies beside themselves.
-            set(runtime_dir "${CMAKE_BINARY_DIR}/_deps/wpilib-prebuilt-${version}/${platform}/${config}")
+            set(runtime_dir
+                "${CMAKE_BINARY_DIR}/_deps/wpilib-prebuilt-${version}/${platform}/${config}"
+            )
             file(MAKE_DIRECTORY "${runtime_dir}")
             if(WIN32)
                 set(runtime_file "${library}${suffix}.dll")
                 set(import_file "${library}${suffix}.lib")
-                configure_file("${source_dir}/${import_file}" "${runtime_dir}/${import_file}" COPYONLY)
-                set_property(TARGET ${library}::${library} PROPERTY
-                    "IMPORTED_IMPLIB_${config}" "${runtime_dir}/${import_file}")
+                configure_file(
+                    "${source_dir}/${import_file}"
+                    "${runtime_dir}/${import_file}"
+                    COPYONLY
+                )
+                set_property(
+                    TARGET ${library}::${library}
+                    PROPERTY
+                        "IMPORTED_IMPLIB_${config}"
+                            "${runtime_dir}/${import_file}"
+                )
             elseif(APPLE)
                 set(runtime_file "lib${library}${suffix}.dylib")
             else()
                 set(runtime_file "lib${library}${suffix}.so")
             endif()
-            configure_file("${source_dir}/${runtime_file}" "${runtime_dir}/${runtime_file}" COPYONLY)
-            set_property(TARGET ${library}::${library} APPEND PROPERTY
-                IMPORTED_CONFIGURATIONS "${config}")
-            set_property(TARGET ${library}::${library} PROPERTY
-                "IMPORTED_LOCATION_${config}" "${runtime_dir}/${runtime_file}")
+            configure_file(
+                "${source_dir}/${runtime_file}"
+                "${runtime_dir}/${runtime_file}"
+                COPYONLY
+            )
+            set_property(
+                TARGET ${library}::${library}
+                APPEND
+                PROPERTY IMPORTED_CONFIGURATIONS "${config}"
+            )
+            set_property(
+                TARGET ${library}::${library}
+                PROPERTY
+                    "IMPORTED_LOCATION_${config}"
+                        "${runtime_dir}/${runtime_file}"
+            )
         endforeach()
     endforeach()
 
-    set_property(TARGET telemetry::telemetry PROPERTY
-        INTERFACE_LINK_LIBRARIES wpiutil::wpiutil)
-    set_property(TARGET tunables::tunables PROPERTY
-        INTERFACE_LINK_LIBRARIES wpiutil::wpiutil)
-    set_property(TARGET wpimath::wpimath PROPERTY
-        INTERFACE_LINK_LIBRARIES "telemetry::telemetry;tunables::tunables;wpiutil::wpiutil")
+    set_property(
+        TARGET telemetry::telemetry
+        PROPERTY INTERFACE_LINK_LIBRARIES wpiutil::wpiutil
+    )
+    set_property(
+        TARGET tunables::tunables
+        PROPERTY INTERFACE_LINK_LIBRARIES wpiutil::wpiutil
+    )
+    set_property(
+        TARGET wpimath::wpimath
+        PROPERTY
+            INTERFACE_LINK_LIBRARIES
+                "telemetry::telemetry;tunables::tunables;wpiutil::wpiutil"
+    )
     set_property(TARGET wpimath::wpimath PROPERTY CHOREO_PREBUILT_WPILIB TRUE)
 endfunction()

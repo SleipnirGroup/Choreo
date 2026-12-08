@@ -6,8 +6,10 @@ add_executable(installed_consumer main.cpp)
 target_link_libraries(installed_consumer PRIVATE wpilib::expression)
 if(WIN32)
     add_custom_command(
-        TARGET installed_consumer POST_BUILD
-        COMMAND ${CMAKE_COMMAND} -E copy_if_different
+        TARGET installed_consumer
+        POST_BUILD
+        COMMAND
+            ${CMAKE_COMMAND} -E copy_if_different
             $<TARGET_RUNTIME_DLLS:installed_consumer>
             $<TARGET_FILE_DIR:installed_consumer>
         COMMAND_EXPAND_LISTS

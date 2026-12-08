@@ -1,6 +1,10 @@
 include("${CMAKE_CURRENT_LIST_DIR}/PrebuiltWPILib.cmake")
 
-option(CHOREO_WPILIB_SOURCE_BUILD "Build WPILib from source instead of using prebuilt binaries" OFF)
+option(
+    CHOREO_WPILIB_SOURCE_BUILD
+    "Build WPILib from source instead of using prebuilt binaries"
+    OFF
+)
 
 macro(fetch_wpilib)
     if(NOT TARGET wpimath::wpimath AND NOT TARGET wpimath)
@@ -10,7 +14,11 @@ macro(fetch_wpilib)
         find_package(wpinet CONFIG QUIET)
     endif()
 
-    if(NOT TARGET wpimath::wpimath AND NOT TARGET wpimath AND NOT CHOREO_WPILIB_SOURCE_BUILD)
+    if(
+        NOT TARGET wpimath::wpimath
+        AND NOT TARGET wpimath
+        AND NOT CHOREO_WPILIB_SOURCE_BUILD
+    )
         choreo_fetch_prebuilt_wpilib()
     elseif(NOT TARGET wpimath::wpimath AND NOT TARGET wpimath)
         set(WPILIB_WITH_CSCORE OFF CACHE INTERNAL "With CSCore")
