@@ -33,7 +33,7 @@ option(
 )
 if(EXPRESSION_LSP_BUILD_TESTS)
     enable_testing()
-    add_executable(expression_lsp_test tests/language_server_test.cpp)
+    add_executable(expression_lsp_test test/src/lsp/language_server_test.cpp)
     include("${CMAKE_CURRENT_SOURCE_DIR}/../../cmake/CopyRuntimeDlls.cmake")
     choreo_copy_runtime_dlls(expression_lsp_test)
     target_link_libraries(expression_lsp_test PRIVATE choreo::expression_lsp)

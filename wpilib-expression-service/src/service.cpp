@@ -267,7 +267,7 @@ void ExpressionService::Receive(
   try {
     request = Json::parse_or_throw(message);
   } catch (const std::exception&) {
-    m_server.Receive(
+    m_server.receive(
         message,
         [this](std::string_view) {
           return MakeCompletionCatalog(m_context.get_expression_metadata(),
@@ -306,7 +306,7 @@ void ExpressionService::Receive(
                             Json::object("type", 1, "message", explanation)));
         }
       };
-      if (!m_server.IsReady()) {
+      if (!m_server.is_ready()) {
         fail(-32002, "Language server is not initialized or has shut down");
         return;
       }
@@ -441,7 +441,7 @@ void ExpressionService::Receive(
       return;
     }
   }
-  m_server.Receive(
+  m_server.receive(
       message,
       [this](std::string_view) {
         return MakeCompletionCatalog(m_context.get_expression_metadata(),

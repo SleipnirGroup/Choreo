@@ -14,7 +14,7 @@ namespace {
 
 using Json = wpi::util::json;
 
-std::size_t Length(std::string_view source) {
+std::size_t length(std::string_view source) {
   std::size_t result = 0;
   for (const unsigned char character : source) {
     if ((character & 0xc0) != 0x80) {
@@ -24,7 +24,7 @@ std::size_t Length(std::string_view source) {
   return result;
 }
 
-std::size_t Natural(const Json& value) {
+std::size_t natural(const Json& value) {
   if (!value.is_number() || !std::isfinite(value.get_number()) ||
       value.get_number() < 0 ||
       std::floor(value.get_number()) != value.get_number() ||
@@ -34,7 +34,7 @@ std::size_t Natural(const Json& value) {
   return static_cast<std::size_t>(value.get_number());
 }
 
-Json Position(std::string_view source, std::size_t offset) {
+Json position(std::string_view source, std::size_t offset) {
   std::size_t line = 0;
   std::size_t character = 0;
   for (const unsigned char byte : source) {
@@ -56,9 +56,9 @@ Json Position(std::string_view source, std::size_t offset) {
   return Json::object("line", line, "character", character);
 }
 
-std::size_t Offset(std::string_view source, const Json& position) {
-  const auto line = Natural(position.at("line"));
-  const auto character = Natural(position.at("character"));
+std::size_t offset(std::string_view source, const Json& position) {
+  const auto line = natural(position.at("line"));
+  const auto character = natural(position.at("character"));
   std::size_t start = 0;
   for (std::size_t index = 0; index < line; ++index) {
     const auto next = source.find('\n', start);
@@ -74,18 +74,18 @@ std::size_t Offset(std::string_view source, const Json& position) {
   if (end > start && source[end - 1] == '\r') {
     --end;
   }
-  if (character > Length(source.substr(start, end - start))) {
+  if (character > length(source.substr(start, end - start))) {
     throw std::invalid_argument("LSP character is outside the line");
   }
-  return Length(source.substr(0, start)) + character;
+  return length(source.substr(0, start)) + character;
 }
 
-Json Range(std::string_view source, std::size_t start, std::size_t end) {
-  return Json::object("start", Position(source, start), "end",
-                      Position(source, end));
+Json range(std::string_view source, std::size_t start, std::size_t end) {
+  return Json::object("start", position(source, start), "end",
+                      position(source, end));
 }
 
-int ItemKind(std::string_view kind) {
+int item_kind(std::string_view kind) {
   if (kind == "Method") {
     return 2;
   }
@@ -101,7 +101,7 @@ int ItemKind(std::string_view kind) {
   return 11;
 }
 
-std::string Join(const std::vector<std::string>& signatures) {
+std::string join(const std::vector<std::string>& signatures) {
   std::string result;
   for (const auto& signature : signatures) {
     result += (result.empty() ? "" : "\n") + signature;
@@ -109,7 +109,7 @@ std::string Join(const std::vector<std::string>& signatures) {
   return result;
 }
 
-std::string Snippet(const completion::Edit& edit) {
+std::string snippet(const completion::Edit& edit) {
   if (edit.cursor < edit.start) {
     throw std::logic_error("Completion cursor precedes the replacement");
   }
@@ -145,10 +145,10 @@ std::string Snippet(const completion::Edit& edit) {
 
 }  // namespace
 
-void LanguageServer::PublishDiagnostics(std::string_view uri,
-                                        const Document& document,
-                                        const CatalogProvider& catalog,
-                                        const Sender& send) const {
+void LanguageServer::publish_diagnostics(std::string_view uri,
+                                         const Document& document,
+                                         const CatalogProvider& catalog,
+                                         const Sender& send) const {
   const auto completed = completion::complete_expression(
       {document.text, 0, false, document.expected}, catalog(uri));
   Json diagnostics = Json::array();
@@ -157,7 +157,7 @@ void LanguageServer::PublishDiagnostics(std::string_view uri,
                               : completed.syntax_diagnostic;
   if (diagnostic) {
     diagnostics.get_array().push_back(Json::object(
-        "range", Range(document.text, 0, Length(document.text)), "severity", 1,
+        "range", range(document.text, 0, length(document.text)), "severity", 1,
         "source", "expression", "message", *diagnostic));
   }
   send(Json::object("jsonrpc", "2.0", "method",
@@ -166,7 +166,7 @@ void LanguageServer::PublishDiagnostics(std::string_view uri,
                                  "diagnostics", std::move(diagnostics))));
 }
 
-void LanguageServer::Receive(std::string_view message,
+void LanguageServer::receive(std::string_view message,
                              const CatalogProvider& catalog,
                              const Sender& send) {
   Json request;
@@ -177,9 +177,9 @@ void LanguageServer::Receive(std::string_view message,
                       Json::object("code", -32700, "message", error.what())));
     return;
   }
-  const bool hasId = request.is_object() && request.contains("id");
+  const bool has_id = request.is_object() && request.contains("id");
   const auto fail = [&](int code, std::string_view explanation) {
-    if (hasId) {
+    if (has_id) {
       send(Json::object("jsonrpc", "2.0", "id", request.at("id"), "error",
                         Json::object("code", code, "message", explanation)));
     } else {
@@ -193,7 +193,7 @@ void LanguageServer::Receive(std::string_view message,
         !request.at("jsonrpc").is_string() ||
         request.at("jsonrpc").get_string() != "2.0" ||
         !request.contains("method") || !request.at("method").is_string() ||
-        (hasId && !request.at("id").is_string() &&
+        (has_id && !request.at("id").is_string() &&
          !request.at("id").is_number() && !request.at("id").is_null())) {
       send(Json::object(
           "jsonrpc", "2.0", "id", nullptr, "error",
@@ -202,7 +202,7 @@ void LanguageServer::Receive(std::string_view message,
     }
     const auto method = request.at("method").get_string();
     const auto reply = [&](Json result) {
-      if (hasId) {
+      if (has_id) {
         send(Json::object("jsonrpc", "2.0", "id", request.at("id"), "result",
                           std::move(result)));
       }
@@ -251,7 +251,7 @@ void LanguageServer::Receive(std::string_view message,
       fail(-32600, "Language server is shut down");
       return;
     }
-    if (method == "initialized" || (!hasId && method.starts_with("$/"))) {
+    if (method == "initialized" || (!has_id && method.starts_with("$/"))) {
       return;
     }
     if (method == "shutdown") {
@@ -272,7 +272,7 @@ void LanguageServer::Receive(std::string_view message,
       const auto& settings = params.at("settings");
       const auto uri = settings.at("uri").get_string();
       auto& document = m_documents.at(uri);
-      const auto automaticCompletion =
+      const auto automatic_completion =
           settings.contains("automaticCompletion") &&
           settings.at("automaticCompletion").get_bool();
       std::optional<completion::Type> expected;
@@ -298,9 +298,9 @@ void LanguageServer::Receive(std::string_view message,
           expected->dimension = std::move(dimension);
         }
       }
-      document.automaticCompletion = automaticCompletion;
+      document.automatic_completion = automatic_completion;
       document.expected = std::move(expected);
-      PublishDiagnostics(uri, document, catalog, send);
+      publish_diagnostics(uri, document, catalog, send);
       return;
     }
     const auto& identifier = params.at("textDocument");
@@ -310,11 +310,11 @@ void LanguageServer::Receive(std::string_view message,
         throw std::invalid_argument("Document is already open");
       }
       Document document{identifier.at("text").get_string(),
-                        static_cast<int>(Natural(identifier.at("version"))),
+                        static_cast<int>(natural(identifier.at("version"))),
                         {}};
       catalog(uri);
       m_documents.emplace(uri, std::move(document));
-      PublishDiagnostics(uri, m_documents.at(uri), catalog, send);
+      publish_diagnostics(uri, m_documents.at(uri), catalog, send);
       return;
     }
     if (method == "textDocument/didClose") {
@@ -328,7 +328,7 @@ void LanguageServer::Receive(std::string_view message,
     }
     auto& document = m_documents.at(uri);
     if (method == "textDocument/didChange") {
-      const auto version = static_cast<int>(Natural(identifier.at("version")));
+      const auto version = static_cast<int>(natural(identifier.at("version")));
       if (version <= document.version) {
         throw std::invalid_argument("Document versions must increase");
       }
@@ -339,7 +339,7 @@ void LanguageServer::Receive(std::string_view message,
       }
       document.text = changes.front().at("text").get_string();
       document.version = version;
-      PublishDiagnostics(uri, document, catalog, send);
+      publish_diagnostics(uri, document, catalog, send);
       return;
     }
     if (method != "textDocument/completion" &&
@@ -347,10 +347,10 @@ void LanguageServer::Receive(std::string_view message,
       fail(-32601, "Method not found");
       return;
     }
-    const auto cursor = Offset(document.text, params.at("position"));
-    bool manual = !document.automaticCompletion;
+    const auto cursor = offset(document.text, params.at("position"));
+    bool manual = !document.automatic_completion;
     if (method == "textDocument/completion" && params.contains("context")) {
-      const auto trigger = Natural(params.at("context").at("triggerKind"));
+      const auto trigger = natural(params.at("context").at("triggerKind"));
       if (trigger < 1 || trigger > 3) {
         throw std::invalid_argument("Invalid completion trigger kind");
       }
@@ -360,7 +360,7 @@ void LanguageServer::Receive(std::string_view message,
         {document.text, cursor, manual, document.expected}, catalog(uri));
     if (method == "textDocument/signatureHelp") {
       Json signatures = Json::array();
-      auto activeParameter = completed.active_parameter.value_or(0);
+      auto active_parameter = completed.active_parameter.value_or(0);
       for (const auto& signature : completed.signatures) {
         std::string label = signature.name + "(";
         Json parameters = Json::array();
@@ -369,27 +369,27 @@ void LanguageServer::Receive(std::string_view message,
           if (parameters.get_array().size() > 0) {
             label += ", ";
           }
-          const auto start = Length(label);
+          const auto start = length(label);
           if (signature.parameter_names.size() ==
               signature.parameter_types.size()) {
             label += signature.parameter_names[index] + ": ";
           }
           label += signature.parameter_types[index];
           parameters.get_array().push_back(
-              Json::object("label", Json::array(start, Length(label))));
+              Json::object("label", Json::array(start, length(label))));
         }
         if (signature.variadic) {
           if (!parameters.get_array().empty()) {
             label += ", ";
           }
-          const auto start = Length(label);
+          const auto start = length(label);
           label += "...";
           parameters.get_array().push_back(
-              Json::object("label", Json::array(start, Length(label))));
+              Json::object("label", Json::array(start, length(label))));
         }
         if (signatures.get_array().empty() && !parameters.get_array().empty()) {
-          activeParameter =
-              std::min(activeParameter, parameters.get_array().size() - 1);
+          active_parameter =
+              std::min(active_parameter, parameters.get_array().size() - 1);
         }
         label += ") -> " + signature.return_type;
         signatures.get_array().push_back(
@@ -400,28 +400,28 @@ void LanguageServer::Receive(std::string_view message,
       } else {
         reply(Json::object("signatures", std::move(signatures),
                            "activeSignature", 0, "activeParameter",
-                           activeParameter));
+                           active_parameter));
       }
       return;
     }
     Json items = Json::array();
-    const auto rankWidth = std::to_string(completed.items.size()).size();
+    const auto rank_width = std::to_string(completed.items.size()).size();
     for (std::size_t index = 0; index < completed.items.size(); ++index) {
       const auto& item = completed.items[index];
       const auto rank = std::to_string(index);
       auto text = item.edit.text;
       if (m_snippets) {
         text = item.edit.snippet_text ? *item.edit.snippet_text
-                                      : Snippet(item.edit);
+                                      : snippet(item.edit);
       }
       items.get_array().push_back(Json::object(
-          "label", item.label, "kind", ItemKind(item.kind), "detail",
+          "label", item.label, "kind", item_kind(item.kind), "detail",
           item.detail, "documentation",
-          Json::object("kind", "plaintext", "value", Join(item.signatures)),
-          "sortText", std::string(rankWidth - rank.size(), '0') + rank,
+          Json::object("kind", "plaintext", "value", join(item.signatures)),
+          "sortText", std::string(rank_width - rank.size(), '0') + rank,
           "insertTextFormat", m_snippets ? 2 : 1, "textEdit",
           Json::object("range",
-                       Range(document.text, item.edit.start, item.edit.end),
+                       range(document.text, item.edit.start, item.edit.end),
                        "newText", text),
           "data", Json::object("version", document.version)));
     }
