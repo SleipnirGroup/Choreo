@@ -1,0 +1,412 @@
+--- a/include/chaiscript/dispatchkit/proxy_functions.hpp
++++ b/include/chaiscript/dispatchkit/proxy_functions.hpp
+@@ -410,7 +410,7 @@
+     public:
+       Dynamic_Proxy_Function_Impl(Callable t_f,
+                                   int t_arity = -1,
+-                                  std::shared_ptr<AST_Node> t_parsenode = AST_NodePtr(),
++                                  std::shared_ptr<AST_Node> t_parsenode = nullptr, // Use an explicit null default for an omitted parse node.
+                                   Param_Types t_param_types = Param_Types(),
+                                   Proxy_Function t_guard = Proxy_Function())
+           : Dynamic_Proxy_Function(t_arity, std::move(t_parsenode), std::move(t_param_types), std::move(t_guard))
+--- a/include/chaiscript/language/chaiscript_common.hpp
++++ b/include/chaiscript/language/chaiscript_common.hpp
+@@ -109,7 +109,10 @@
+     Const_Assign_Decl,
+     Using,
+     Enum,
+-    Namespace_Block
++    Namespace_Block,
++    Parenthesized, // Retain syntax distinctions needed by expression analysis and editing.
++    Power,
++    Implicit_Multiply,
+   };
+ 
+   enum class Operator_Precedence {
+@@ -130,7 +133,7 @@
+   namespace {
+     /// Helper lookup to get the name of each node type
+     constexpr const char *ast_node_type_to_string(AST_Node_Type ast_node_type) noexcept {
+-      constexpr std::array ast_node_types = {"Id", "Fun_Call", "Unused_Return_Fun_Call", "Arg_List", "Equation", "Var_Decl", "Assign_Decl", "Array_Call", "Dot_Access", "Lambda", "Block", "Scopeless_Block", "Def", "While", "If", "For", "Ranged_For", "Inline_Array", "Inline_Map", "Return", "File", "Prefix", "Break", "Continue", "Map_Pair", "Value_Range", "Inline_Range", "Try", "Catch", "Finally", "Method", "Attr_Decl", "Logical_And", "Logical_Or", "Reference", "Switch", "Case", "Default", "Noop", "Class", "Binary", "Arg", "Global_Decl", "Constant", "Compiled", "Const_Var_Decl", "Const_Assign_Decl", "Using", "Enum", "Namespace_Block"};
++      constexpr std::array ast_node_types = {"Id", "Fun_Call", "Unused_Return_Fun_Call", "Arg_List", "Equation", "Var_Decl", "Assign_Decl", "Array_Call", "Dot_Access", "Lambda", "Block", "Scopeless_Block", "Def", "While", "If", "For", "Ranged_For", "Inline_Array", "Inline_Map", "Return", "File", "Prefix", "Break", "Continue", "Map_Pair", "Value_Range", "Inline_Range", "Try", "Catch", "Finally", "Method", "Attr_Decl", "Logical_And", "Logical_Or", "Reference", "Switch", "Case", "Default", "Noop", "Class", "Binary", "Arg", "Global_Decl", "Constant", "Compiled", "Const_Var_Decl", "Const_Assign_Decl", "Using", "Enum", "Namespace_Block", "Parenthesized", "Power", "Implicit_Multiply"}; // Keep diagnostics aligned with the AST enum order.
+ 
+       return ast_node_types[static_cast<std::size_t>(ast_node_type)];
+     }
+--- a/include/chaiscript/language/chaiscript_eval.hpp
++++ b/include/chaiscript/language/chaiscript_eval.hpp
+@@ -318,6 +318,17 @@
+     };
+ 
+     template<typename T>
++    struct Parenthesized_AST_Node : AST_Node_Impl<T> {
++      Parenthesized_AST_Node(std::string t_text, Parse_Location t_loc, std::vector<AST_Node_Impl_Ptr<T>> t_children)
++          : AST_Node_Impl<T>(std::move(t_text), AST_Node_Type::Parenthesized, std::move(t_loc), std::move(t_children)) {
++      }
++      // Preserve source grouping for editing while evaluating the inner node.
++      Boxed_Value eval_internal(const chaiscript::detail::Dispatch_State &t_ss) const override {
++        return this->children[0]->eval(t_ss);
++      }
++    };
++
++    template<typename T>
+     struct Compiled_AST_Node : AST_Node_Impl<T> {
+       Compiled_AST_Node(AST_Node_Impl_Ptr<T> t_original_node,
+                         std::vector<AST_Node_Impl_Ptr<T>> t_children,
+@@ -421,6 +432,39 @@
+     };
+ 
+     template<typename T>
++    struct Power_AST_Node : AST_Node_Impl<T> { // Keep exponentiation distinct for parsing and analysis.
++      Power_AST_Node(std::string t_text, Parse_Location t_loc, std::vector<AST_Node_Impl_Ptr<T>> t_children)
++          : AST_Node_Impl<T>(std::move(t_text), AST_Node_Type::Power, std::move(t_loc), std::move(t_children)) {
++      }
++
++      Boxed_Value eval_internal(const chaiscript::detail::Dispatch_State &t_ss) const override {
++        const auto lhs = this->children[0]->eval(t_ss);
++        const auto rhs = this->children[1]->eval(t_ss);
++        return Binary_Operator_AST_Node<T>::do_oper(t_ss, Operators::Opers::invalid, "pow", lhs, rhs, m_loc);
++      }
++
++    private:
++      mutable std::atomic_uint_fast32_t m_loc = {0};
++    };
++
++    template<typename T>
++    struct Implicit_Multiply_AST_Node : AST_Node_Impl<T> { // Support adjacent factors such as a value and its unit.
++      Implicit_Multiply_AST_Node(std::string t_text, Parse_Location t_loc, std::vector<AST_Node_Impl_Ptr<T>> t_children)
++          : AST_Node_Impl<T>(std::move(t_text), AST_Node_Type::Implicit_Multiply, std::move(t_loc), std::move(t_children)) {
++      }
++
++      Boxed_Value eval_internal(const chaiscript::detail::Dispatch_State &t_ss) const override {
++        const auto lhs = this->children[0]->eval(t_ss);
++        const auto rhs = this->children[1]->eval(t_ss);
++        return Binary_Operator_AST_Node<T>::do_oper(t_ss, Operators::Opers::product, "*", lhs, rhs, m_loc);
++      }
++
++    private:
++      mutable std::atomic_uint_fast32_t m_loc = {0};
++    };
++
++
++    template<typename T>
+     struct Constant_AST_Node final : AST_Node_Impl<T> {
+       Constant_AST_Node(std::string t_ast_node_text, Parse_Location t_loc, Boxed_Value t_value)
+           : AST_Node_Impl<T>(t_ast_node_text, AST_Node_Type::Constant, std::move(t_loc))
+--- a/include/chaiscript/language/chaiscript_optimizer.hpp
++++ b/include/chaiscript/language/chaiscript_optimizer.hpp
+@@ -11,6 +11,13 @@
+ 
+ namespace chaiscript {
+   namespace optimizer {
++    struct No_Optimizer { // Preserve syntax nodes required by expression tooling.
++      template<typename Tracer>
++      auto optimize(eval::AST_Node_Impl_Ptr<Tracer> p) {
++        return p;
++      }
++    };
++
+     template<typename... T>
+     struct Optimizer : T... {
+       Optimizer() = default;
+--- a/include/chaiscript/language/chaiscript_parser.hpp
++++ b/include/chaiscript/language/chaiscript_parser.hpp
+@@ -13,8 +13,9 @@
+ #include <cctype>
+ #include <cstring>
+ #include <exception>
++#include <functional> // Unit predicates are supplied as callbacks.
+ #include <iostream>
+ #include <iterator>
+ #include <memory>
+ #include <sstream>
+ #include <string>
+@@ -85,7 +86,8 @@
+       };
+     } // namespace detail
+ 
+-    template<typename Tracer, typename Optimizer, std::size_t Parse_Depth = 512>
++    template<typename Tracer, typename Optimizer, std::size_t Parse_Depth = 512, bool Preserve_Parentheses = false,
++             bool Expression_Syntax = false> // Keep the restricted grammar opt-in for ordinary ChaiScript users.
+     class ChaiScript_Parser final : public ChaiScript_Parser_Base {
+       void *get_tracer_ptr() noexcept override { return &m_tracer; }
+ 
+@@ -411,6 +413,7 @@
+ 
+       Tracer m_tracer;
+       Optimizer m_optimizer;
++      std::function<bool(std::string_view)> m_unit_predicate; // Prevent unit symbols from being parsed as calls.
+ 
+       void validate_object_name(std::string_view name) const {
+         if (!Name_Validator::valid_object_name(name)) {
+@@ -430,3 +433,7 @@
+       Optimizer &get_optimizer() noexcept { return m_optimizer; }
++      // Supply the unit classifier used by expression parsing.
++      void set_expression_units(std::function<bool(std::string_view)> predicate) { // Configure unit-token recognition.
++        m_unit_predicate = std::move(predicate);
++      }
+ 
+       ChaiScript_Parser(const ChaiScript_Parser &) = delete;
+@@ -554,6 +562,6 @@
+             retval = true;
+-          } else if (SkipComment()) {
++          } else if (!Expression_Syntax && SkipComment()) { // Keep ChaiScript comments out of expression syntax.
+             retval = true;
+           } else {
+             break;
+           }
+@@ -836,6 +844,50 @@
+         } else {
+           return false;
+         }
++      }
++
++      bool Expression_Num() { // Recognize decimal and exponent forms used by expression literals.
++        SkipWS();
++        const auto start = m_position;
++        bool digits = false;
++        bool floating = false;
++        while (m_position.has_more() && std::isdigit(static_cast<unsigned char>(*m_position))) {
++          digits = true;
++          ++m_position;
++        }
++        if (m_position.has_more() && *m_position == '.' && m_position.remaining() > 1 &&
++            std::isdigit(static_cast<unsigned char>(*(m_position + 1)))) {
++          floating = true;
++          ++m_position;
++          while (m_position.has_more() && std::isdigit(static_cast<unsigned char>(*m_position))) {
++            digits = true;
++            ++m_position;
++          }
++        }
++        if (!digits) {
++          m_position = start;
++          return false;
++        }
++        if (m_position.has_more() && (*m_position == 'e' || *m_position == 'E')) {
++          const auto exponent_start = m_position;
++          ++m_position;
++          if (m_position.has_more() && (*m_position == '+' || *m_position == '-')) {
++            ++m_position;
++          }
++          const auto exponent_digits = m_position;
++          while (m_position.has_more() && std::isdigit(static_cast<unsigned char>(*m_position))) {
++            ++m_position;
++          }
++          if (m_position == exponent_digits) {
++            m_position = exponent_start;
++          } else {
++            floating = true;
++          }
++        }
++        const auto match = Position::str(start, m_position);
++        auto value = floating ? buildFloat(match) : buildInt(match.front() == '0' ? 8 : 10, match, false);
++        m_match_stack.push_back(make_node<eval::Constant_AST_Node<Tracer>>(match, start.line, start.col, std::move(value)));
++        return true;
+       }
+ 
+       /// Reads an identifier from input which conforms to C's identifier naming conventions, without skipping initial whitespace
+@@ -2437,15 +2489,23 @@
+         bool retval = false;
+ 
+         const auto prev_stack_top = m_match_stack.size();
+-        if (Lambda() || Num() || Raw_String() || Quoted_String() || Single_Quoted_String() || Paren_Expression() || Inline_Container() || Id(false)) {
++        if (Lambda() || (Expression_Syntax ? Expression_Num() : Num()) || Raw_String() || Quoted_String() || Single_Quoted_String() || Paren_Expression() || Inline_Container() || Id(false)) {
+           retval = true;
+           bool has_more = true;
++          bool callable = !Expression_Syntax || m_match_stack.back()->identifier == AST_Node_Type::Id; // Restrict calls to identifier targets.
++          if constexpr (Expression_Syntax) {
++            if (callable && m_unit_predicate &&
++                m_unit_predicate(m_match_stack.back()->text)) {
++              callable = false; // A unit name remains a value even when followed by '('.
++            }
++          }
+ 
+           while (has_more) {
+             has_more = false;
+ 
+-            if (Char('(')) {
++            if (callable && Char('(')) {
+               has_more = true;
++              callable = !Expression_Syntax;
+ 
+               Arg_List();
+               if (!Char(')')) {
+@@ -2488,14 +2548,19 @@
+               }
+             } else if (Char('[')) {
+               has_more = true;
++              callable = true; // Allow chained access after indexing.
+ 
+               if (!(Operator() && Char(']'))) {
+                 throw exception::eval_error("Incomplete array access", File_Position(m_position.line, m_position.col), *m_filename);
+               }
+ 
+               build_match<eval::Array_Call_AST_Node<Tracer>>(prev_stack_top);
+-            } else if (Symbol(".") || Symbol("::")) {
++            } else if ((!Expression_Syntax || !m_position.has_more() || *m_position != '.' ||
++                        m_position.remaining() < 2 ||
++                        !std::isdigit(static_cast<unsigned char>(*(m_position + 1)))) &&
++                       (Symbol(".") || Symbol("::"))) { // Do not parse a decimal point as member access.
+               has_more = true;
++              callable = true;
+               if (!(Id(true))) {
+                 throw exception::eval_error("Incomplete dot access fun call", File_Position(m_position.line, m_position.col), *m_filename);
+               }
+@@ -2591,12 +2656,19 @@
+       /// Reads an expression surrounded by parentheses from input
+       bool Paren_Expression() {
+         Depth_Counter dc{this};
++        const auto prev_stack_top = m_match_stack.size();
++        SkipWS();
++        const auto start = m_position; // Retain the full parenthesized source span.
+         if (Char('(')) {
+           if (!Operator()) {
+             throw exception::eval_error("Incomplete expression", File_Position(m_position.line, m_position.col), *m_filename);
+           }
+           if (!Char(')')) {
+             throw exception::eval_error("Missing closing parenthesis ')'", File_Position(m_position.line, m_position.col), *m_filename);
++          }
++          if constexpr (Preserve_Parentheses) {
++            build_match<eval::Parenthesized_AST_Node<Tracer>>(prev_stack_top);
++            m_match_stack.back()->location.start = File_Position(start.line, start.col);
+           }
+           return true;
+         } else {
+@@ -2683,6 +2755,11 @@
+       }
+ 
+       bool Operator_Helper(const size_t t_precedence, std::string &oper) {
++        if constexpr (Expression_Syntax) {
++          if (t_precedence == 4) { // Reserve this level for expression-specific operators.
++            return false;
++          }
++        }
+         return m_operator_matches.any_of(t_precedence, [&oper, this](const auto &elem) {
+           if (Symbol(elem)) {
+             oper = elem.c_str();
+@@ -2691,6 +2768,84 @@
+             return false;
+           }
+         });
++      }
++
++      bool Expression_Unary() { // Parse unary operators and right-associative powers.
++        Depth_Counter dc{this};
++        const auto prev_stack_top = m_match_stack.size();
++        SkipWS();
++        const auto start = m_position;
++        for (const auto oper : {utility::Static_String{"++"}, utility::Static_String{"--"}}) {
++          if (Symbol(oper)) {
++            if (!Expression_Unary()) {
++              throw exception::eval_error("Incomplete prefix expression",
++                                          File_Position(m_position.line, m_position.col), *m_filename);
++            }
++            build_match<eval::Prefix_AST_Node<Tracer>>(prev_stack_top, oper.c_str());
++            m_match_stack.back()->location.start = File_Position(start.line, start.col);
++            return true;
++          }
++        }
++        for (const char oper : {'+', '-', '!'}) {
++          if (Char(oper)) {
++            if (!Expression_Unary()) {
++              throw exception::eval_error("Incomplete prefix expression",
++                                          File_Position(m_position.line, m_position.col), *m_filename);
++            }
++            build_match<eval::Prefix_AST_Node<Tracer>>(prev_stack_top, std::string(1, oper));
++            m_match_stack.back()->location.start = File_Position(start.line, start.col);
++            return true;
++          }
++        }
++        if (!Dot_Fun_Array()) {
++          return false;
++        }
++        if (Symbol("^")) {
++          if (!Expression_Unary()) {
++            throw exception::eval_error("Incomplete power expression",
++                                        File_Position(m_position.line, m_position.col), *m_filename);
++          }
++          build_match<eval::Power_AST_Node<Tracer>>(prev_stack_top, "^");
++        }
++        return true;
++      }
++
++      bool Starts_Implicit_Operand(bool allow_number) { // Detect the next factor without consuming it.
++        SkipWS();
++        if (!m_position.has_more()) {
++          return false;
++        }
++        const auto character = static_cast<unsigned char>(*m_position);
++        return std::isalpha(character) || character == '_' || character == '(' ||
++               (allow_number && (std::isdigit(character) ||
++                                 (character == '.' && m_position.remaining() > 1 &&
++                                  std::isdigit(static_cast<unsigned char>(*(m_position + 1))))));
++      }
++
++      bool Expression_Product() { // Support adjacent factors such as "2 m".
++        const auto prev_stack_top = m_match_stack.size();
++        if (!Expression_Unary()) {
++          return false;
++        }
++        for (;;) {
++          auto *last_node = m_match_stack.back().get();
++          while (last_node->identifier == AST_Node_Type::Implicit_Multiply) {
++            last_node = last_node->children.back().get();
++          }
++          const auto &last = *last_node;
++          const bool allow_number = last.identifier != AST_Node_Type::Constant &&
++                                    last.identifier != AST_Node_Type::Prefix &&
++                                    last.identifier != AST_Node_Type::Power;
++          if (!Starts_Implicit_Operand(allow_number)) {
++            break;
++          }
++          if (!Expression_Unary()) {
++            throw exception::eval_error("Incomplete implicit product",
++                                        File_Position(m_position.line, m_position.col), *m_filename);
++          }
++          build_match<eval::Implicit_Multiply_AST_Node<Tracer>>(prev_stack_top, "*");
++        }
++        return true;
+       }
+ 
+       bool Operator(const size_t t_precedence = 0) {
+@@ -2755,6 +2910,9 @@
+             }
+           }
+         } else {
++          if constexpr (Expression_Syntax) {
++            return Expression_Product(); // Use expression-specific product precedence.
++          }
+           return Value();
+         }
+ 
+@@ -2920,7 +3078,8 @@
+       }
+ 
+       AST_NodePtr parse(const std::string &t_input, const std::string &t_fname) override {
+-        ChaiScript_Parser<Tracer, Optimizer> parser(m_tracer, m_optimizer);
++        ChaiScript_Parser<Tracer, Optimizer, Parse_Depth, Preserve_Parentheses, Expression_Syntax> parser(m_tracer, m_optimizer);
++        parser.m_unit_predicate = m_unit_predicate; // Preserve expression mode in nested parser instances.
+         return parser.parse_internal(t_input, t_fname);
+       }
+ 
+@@ -2948,4 +3107,4 @@
+-        if ((t_input.size() > 1) && (t_input[0] == '#') && (t_input[1] == '!')) {
++        if (!Expression_Syntax && (t_input.size() > 1) && (t_input[0] == '#') && (t_input[1] == '!')) { // Expression inputs are not scripts.
+           while (m_position.has_more() && (!Eol())) {
+             ++m_position;
+           }
+@@ -2957,6 +3116,8 @@
+           } else {
+             build_match<eval::File_AST_Node<Tracer>>(0);
+           }
++        } else if (Expression_Syntax && m_position.has_more()) { // Reject trailing tokens instead of accepting a valid prefix.
++          throw exception::eval_error("Unparsed input", File_Position(m_position.line, m_position.col), *m_filename);
+         } else {
+           m_match_stack.push_back(chaiscript::make_unique<eval::AST_Node_Impl<Tracer>, eval::Noop_AST_Node<Tracer>>());
+         }
+--- a/include/chaiscript/dispatchkit/dispatchkit.hpp
++++ b/include/chaiscript/dispatchkit/dispatchkit.hpp
+@@ -14,2 +14,3 @@
+ #include <algorithm>
++#include <exception>
+ #include <iostream>
