@@ -1,6 +1,7 @@
 // Copyright (c) Choreo contributors
 
 #include "choreo/expression/evaluation/expression.hpp"
+#include "choreo/expression/evaluation/variable_document.hpp"
 
 #include <algorithm>
 #include <array>
@@ -35,6 +36,8 @@ using wpilib::expression::from;
 using wpilib::expression::in;
 using wpilib::expression::try_as;
 using wpilib::expression::VariableDefinition;
+using wpilib::expression::VariableDocumentDiagnostic;
+using wpilib::expression::evaluate_variable_document;
 using wpilib::expression::VariableType;
 using Pose = wpi::math::Pose2d;
 
@@ -1702,6 +1705,417 @@ int test_variable_definitions_evaluate_expression_kinds() {
       !evaluates_to(context, "longer", 3.0, "m") ||
       !evaluates_to(context, "root", 3.0, "m")) {
     std::println(stderr, "variable definitions returned incorrect values");
+    return 1;
+  }
+  return 0;
+}
+
+int test_variable_document_declarations() {
+  const auto document = evaluate_variable_document(R"(
+    // Explicit scalar dimensions and the parametric quantity type.
+    Number count = 3;
+    Length distance = 4 m;
+    LinVel speed = distance / 2 s;
+    Angle heading = 90 deg;
+    Quantity<m/s> custom_speed = 5 m/s;
+    Pose origin = Pose(1 m, 2 m, heading);
+    Translation point = Translation(distance, 0 m);
+  )");
+  if (!document.declarations.empty() &&
+      std::any_of(document.declarations.begin(), document.declarations.end(),
+                  [](const auto& declaration) {
+                    return declaration.diagnostic.has_value();
+                  })) {
+    std::println(stderr, "valid declarations produced diagnostics");
+    return 1;
+  }
+  try {
+    if (!evaluates_to(document.context, "count", 3.0, "") ||
+        !evaluates_to(document.context, "speed", 2.0, "m/s") ||
+        !evaluates_to(document.context, "custom_speed", 5.0, "m/s") ||
+        !evaluates_to(document.context, "origin.X()", 1.0, "m") ||
+        !evaluates_to(document.context, "point.X()", 4.0, "m") ||
+        document.definitions.size() != 7) {
+      std::println(stderr, "declaration values or types were incorrect");
+      return 1;
+    }
+  } catch (const std::exception& error) {
+    std::println(stderr, "declaration evaluation failed: {}", error.what());
+    return 1;
+  }
+  return 0;
+}
+
+int test_variable_document_recovery_and_duplicates() {
+  const auto document = evaluate_variable_document(R"(
+    Length owned = ;
+    Bogus unsupported = 1;
+    Length unsupported = 2 m;
+    Length missing_terminator = 1 m
+      Length swallowed = 3 m;
+    Length after = 6 m;
+  )");
+  if (document.declarations.size() != 5 ||
+      document.declarations[0].diagnostic->kind !=
+          VariableDocumentDiagnostic::Kind::syntax ||
+      document.declarations[1].diagnostic->kind !=
+          VariableDocumentDiagnostic::Kind::invalid_type ||
+      document.declarations[2].diagnostic->kind !=
+          VariableDocumentDiagnostic::Kind::duplicate ||
+      document.declarations[3].diagnostic->kind !=
+          VariableDocumentDiagnostic::Kind::evaluation ||
+      document.declarations[4].diagnostic ||
+      !evaluates_to(document.context, "after", 6.0, "m")) {
+    std::println(stderr, "malformed declarations were not recovered as expected");
+    return 1;
+  }
+  const auto& range = document.declarations[0].diagnostic->range;
+  if (range.start >= range.end || range.end > std::string_view{R"(
+    Length owned = ;
+    Bogus unsupported = 1;
+    Length unsupported = 2 m;
+    Length missing_terminator = 1 m
+      Length swallowed = 3 m;
+    Length after = 6 m;
+  )"}.size()) {
+    std::println(stderr, "declaration diagnostic range was invalid");
+    return 1;
+  }
+  return 0;
+}
+
+int test_variable_document_partial_dependencies() {
+  const auto document = evaluate_variable_document(R"(
+    Length invalid = 3 s;
+    Length dependent = invalid + 1 m;
+    Number independent = 42;
+    Length downstream = dependent + 2 m;
+  )");
+  if (document.declarations.size() != 4 ||
+      document.declarations[0].diagnostic->kind !=
+          VariableDocumentDiagnostic::Kind::evaluation ||
+      document.declarations[1].diagnostic->kind !=
+          VariableDocumentDiagnostic::Kind::unavailable_dependency ||
+      document.declarations[3].diagnostic->kind !=
+          VariableDocumentDiagnostic::Kind::unavailable_dependency ||
+      !evaluates_to(document.context, "independent", 42.0, "") ||
+      document.definitions.size() != 1) {
+    std::println(stderr, "partial declaration evaluation lost independent values");
+    return 1;
+  }
+  return 0;
+}
+
+int test_variable_document_replaces_previous_definitions() {
+  EvaluationContext base;
+  base.set_variable("base_length", from(3.0, units::precise::m));
+  base.set_variables({variable("old-id", "", "old", "1 m")});
+  const auto replaced =
+      evaluate_variable_document("Length current = base_length + 2 m;", base);
+  if (!evaluates_to(replaced.context, "current", 5.0, "m") ||
+      !evaluates_to(replaced.context, "base_length", 3.0, "m") ||
+      replaced.context.analyze("old").diagnostic == std::nullopt ||
+      replaced.definitions.size() != 1) {
+    std::println(stderr, "document replacement retained stale definitions");
+    return 1;
+  }
+  const auto invalid = evaluate_variable_document("Length current = 2 s;", base);
+  if (!invalid.definitions.empty() ||
+      invalid.declarations.size() != 1 ||
+      !invalid.declarations[0].diagnostic ||
+      !evaluates_to(invalid.context, "base_length", 3.0, "m")) {
+    std::println(stderr, "invalid replacement restored stale definitions");
+    return 1;
+  }
+  const auto changed = evaluate_variable_document("Time current = 2 s;",
+                                                 replaced.context);
+  const auto empty = evaluate_variable_document("", replaced.context);
+  if (changed.declarations[0].diagnostic ||
+      !evaluates_to(changed.context, "current", 2.0, "s") ||
+      !empty.definitions.empty() ||
+      !evaluates_to(replaced.context, "current", 5.0, "m")) {
+    std::println(stderr, "replacement preserved a previous type or changed base");
+    return 1;
+  }
+  EvaluationContext globals;
+  globals.set_variable("owned", from(7.0, units::precise::m));
+  const auto no_fallback = evaluate_variable_document(
+      "Length owned = 3 s; Length dependent = owned;", globals);
+  if (!no_fallback.context.analyze("owned").diagnostic ||
+      no_fallback.definitions.size() != 0 ||
+      !no_fallback.declarations[1].diagnostic ||
+      !evaluates_to(globals, "owned", 7, "m")) {
+    std::println(stderr, "failed declaration fell back to a base global");
+    return 1;
+  }
+  return 0;
+}
+
+int test_variable_document_namespaces_and_builtins() {
+  const auto document = evaluate_variable_document(R"(
+    Length base = 100 m;
+    namespace robot {
+      /* namespace declarations may span lines */
+      Length local = 2 m;
+      namespace arm {
+        Length inherited = base * 2;
+      }
+      Length m = 3 m;
+      Length qualified_builtin_collision = robot.m + 1 m;
+      Length builtin_unit = 3 m;
+    }
+  )");
+  if (std::any_of(document.declarations.begin(), document.declarations.end(),
+                  [](const auto& declaration) {
+                    return declaration.diagnostic.has_value();
+                  }) ||
+      !evaluates_to(document.context, "robot.arm.inherited", 200.0, "m") ||
+      !evaluates_to(document.context,
+                    "robot.qualified_builtin_collision", 4.0, "m")) {
+    std::println(stderr, "namespace lookup or qualified built-in collision failed");
+    return 1;
+  }
+  return 0;
+}
+
+bool document_has_diagnostic(
+    const wpilib::expression::VariableDocumentResult& document,
+    std::string_view name, VariableDocumentDiagnostic::Kind kind) {
+  const auto found = std::find_if(
+      document.declarations.begin(), document.declarations.end(),
+      [&](const auto& declaration) { return declaration.name == name; });
+  if (found != document.declarations.end() && found->diagnostic &&
+      found->diagnostic->kind == kind) {
+    return true;
+  }
+  std::println(stderr, "missing expected diagnostic for '{}'", name);
+  return false;
+}
+
+int test_variable_document_lexical_members() {
+  const auto document = evaluate_variable_document(R"(
+    Length width = 28 in;
+    namespace field {
+      Length coordinate = target.X();
+      Pose target = Pose(width, 2 m, 90 deg);
+      namespace corners {
+        Length offset = 1 m;
+        Pose start = Pose(3 m, 4 m, 0 deg);
+        Number X = 100;
+      }
+      Length relative = corners.offset;
+      Length relative_member = corners.start.X();
+      Number qualified_collision = corners.X;
+      namespace deeper {
+        Length inherited = target.Translation().Norm();
+        Length method_argument = target.Distance(Pose(width, 2 m, 0 deg));
+      }
+      Length e3 = 7 m;
+      Length scientific = 2e3 m;
+    }
+  )");
+  for (const auto& declaration : document.declarations) {
+    if (declaration.diagnostic) {
+      std::println(stderr, "{}: {}", declaration.name,
+                   declaration.diagnostic->message);
+      return 1;
+    }
+  }
+  if (!evaluates_to(document.context, "field.coordinate", 0.7112, "m") ||
+      !evaluates_to(document.context, "field.relative", 1, "m") ||
+      !evaluates_to(document.context, "field.relative_member", 3, "m") ||
+      !evaluates_to(document.context, "field.qualified_collision", 100, "") ||
+      !evaluates_to(document.context, "field.deeper.method_argument", 0, "m") ||
+      !evaluates_to(document.context, "field.scientific", 2000, "m")) {
+    return 1;
+  }
+  const auto invalid = evaluate_variable_document(R"(
+    namespace field {
+      Length coordinate = target.X();
+      Pose target = 3 m;
+      Length chained = coordinate + 1 m;
+      Length valid = 4 m;
+    }
+  )");
+  return document_has_diagnostic(
+             invalid, "coordinate",
+             VariableDocumentDiagnostic::Kind::unavailable_dependency) &&
+                 document_has_diagnostic(
+                     invalid, "chained",
+                     VariableDocumentDiagnostic::Kind::unavailable_dependency) &&
+                 evaluates_to(invalid.context, "field.valid", 4, "m")
+             ? 0
+             : 1;
+}
+
+int test_variable_document_no_shadowing_or_fallback() {
+  const auto document = evaluate_variable_document(R"(
+    namespace child {
+      Length width = 2 m;
+      Length explicit_bad = child.width;
+      Length inherited = width;
+    }
+    Length width = 4 m;
+    Bogus first = 2;
+    Length first = 8 m;
+    Length dependent = first;
+    Number valid = 9;
+  )");
+  return document_has_diagnostic(
+             document, "width", VariableDocumentDiagnostic::Kind::duplicate) &&
+                 document_has_diagnostic(
+                     document, "explicit_bad",
+                     VariableDocumentDiagnostic::Kind::unavailable_dependency) &&
+                 document_has_diagnostic(
+                     document, "dependent",
+                     VariableDocumentDiagnostic::Kind::unavailable_dependency) &&
+                 document_has_diagnostic(
+                     document, "inherited",
+                     VariableDocumentDiagnostic::Kind::unavailable_dependency) &&
+                 evaluates_to(document.context, "width", 4, "m") &&
+                 evaluates_to(document.context, "valid", 9, "")
+             ? 0
+             : 1;
+}
+
+int test_variable_document_quantity_units() {
+  const auto document = evaluate_variable_document(R"(
+    Quantity<m /* distance */ / // duration
+             s> speed = 3 m / s;
+    Quantity<not_a_real_unit_xyz> invalid = 1;
+    Number dependent = invalid;
+    Quantity<kg*m^2> inertia = 2 kg * m^2;
+    Current current = 2 A;
+    KT torque_constant = 3 Nm / A;
+    KV velocity_constant = 4 V / (rad / s);
+    Number valid = 4;
+  )");
+  return document_has_diagnostic(
+             document, "invalid",
+             VariableDocumentDiagnostic::Kind::invalid_type) &&
+                 document_has_diagnostic(
+                     document, "dependent",
+                     VariableDocumentDiagnostic::Kind::unavailable_dependency) &&
+                 evaluates_to(document.context, "speed", 3, "m/s") &&
+                 evaluates_to(document.context, "inertia", 2, "kg*m^2") &&
+                 evaluates_to(document.context, "current", 2, "A") &&
+                 evaluates_to(document.context, "torque_constant", 3, "Nm/A") &&
+                 evaluates_to(document.context, "velocity_constant", 4,
+                              "V*s/rad")
+             ? 0
+             : 1;
+}
+
+int test_variable_document_cycles_and_recovery() {
+  const auto document = evaluate_variable_document(R"(
+    namespace field {
+      Length left = right;
+      Length right = left;
+      Length dependent = left;
+      Length missing = 2 m
+    }
+    Length missing = field.missing;
+    Length valid = 3 m;
+    Length malformed = { 1 m;
+    Length after = 4 m;
+  )");
+  return document_has_diagnostic(
+             document, "left",
+             VariableDocumentDiagnostic::Kind::cyclic_dependency) &&
+                 document_has_diagnostic(
+                     document, "right",
+                     VariableDocumentDiagnostic::Kind::cyclic_dependency) &&
+                 document_has_diagnostic(
+                     document, "dependent",
+                     VariableDocumentDiagnostic::Kind::unavailable_dependency) &&
+                 evaluates_to(document.context, "valid", 3, "m") &&
+                 evaluates_to(document.context, "after", 4, "m")
+             ? 0
+             : 1;
+}
+
+int test_variable_document_namespace_collisions() {
+  const auto document = evaluate_variable_document(R"(
+    namespace pi { Length unavailable = 2 m; }
+    namespace conflict { Length member = 3 m; }
+    Length conflict = 2 m;
+    Length dependent = conflict.member;
+    Number var = 2;
+    Number valid = 5;
+    /* unterminated
+  )");
+  return document_has_diagnostic(
+             document, "unavailable",
+             VariableDocumentDiagnostic::Kind::evaluation) &&
+                 document_has_diagnostic(
+                     document, "member",
+                     VariableDocumentDiagnostic::Kind::unavailable_dependency) &&
+                 document_has_diagnostic(
+                     document, "dependent",
+                     VariableDocumentDiagnostic::Kind::unavailable_dependency) &&
+                 document_has_diagnostic(
+                     document, "var",
+                     VariableDocumentDiagnostic::Kind::evaluation) &&
+                 evaluates_to(document.context, "valid", 5, "")
+             ? 0
+             : 1;
+}
+
+int test_variable_document_explicit_types() {
+  const auto document = evaluate_variable_document(R"(
+    LinAcc acceleration = 2 m / s^2;
+    AngVel angular_speed = 3 rad / s;
+    AngAcc angular_acceleration = 4 rad / s^2;
+    Time duration = 5 s;
+    Mass mass = 6 kg;
+    Torque torque = 7 Nm;
+    MoI inertia = 8 kg * m^2;
+    Rotation rotation = Rotation(90 deg);
+    Transform transform = Transform(1 m, 2 m, 0 deg);
+    Rectangle rectangle = Rectangle(Pose(), 2 m, 3 m);
+    Ellipse ellipse = Ellipse(0 m, 0 m, 1 m);
+    Polygon polygon = [Translation(), Translation(1 m, 0 m),
+                       Translation(0 m, 1 m)];
+  )");
+  for (const auto& declaration : document.declarations) {
+    if (declaration.diagnostic) {
+      std::println(stderr, "{}: {}", declaration.name,
+                   declaration.diagnostic->message);
+      return 1;
+    }
+  }
+  return document.definitions.size() == 12 &&
+                 evaluates_to(document.context, "acceleration", 2, "m/s^2") &&
+                 evaluates_to(document.context, "angular_speed", 3, "rad/s") &&
+                 evaluates_to(document.context, "angular_acceleration", 4,
+                              "rad/s^2") &&
+                 evaluates_to(document.context, "duration", 5, "s") &&
+                 evaluates_to(document.context, "mass", 6, "kg") &&
+                 evaluates_to(document.context, "torque", 7, "Nm") &&
+                 evaluates_to(document.context, "inertia", 8, "kg*m^2")
+             ? 0
+             : 1;
+}
+
+int test_variable_document_first_invalid_and_ranges() {
+  constexpr std::string_view source =
+      "// comment\nnamespace field { Length width = ; Length width = 2 m; "
+      "Length dependent = width; }\nLength valid = 3 m;";
+  const auto document = evaluate_variable_document(source);
+  if (document.declarations.size() != 4 ||
+      document.declarations[0].diagnostic->kind !=
+          VariableDocumentDiagnostic::Kind::syntax ||
+      document.declarations[1].diagnostic->kind !=
+          VariableDocumentDiagnostic::Kind::duplicate ||
+      document.declarations[2].diagnostic->kind !=
+          VariableDocumentDiagnostic::Kind::unavailable_dependency ||
+      document.definitions.size() != 1) {
+    return 1;
+  }
+  const auto& range = document.declarations[0].diagnostic->range;
+  if (source.substr(range.start, range.end - range.start) !=
+      "Length width = ;") {
+    std::println(stderr, "document range did not match original source");
     return 1;
   }
   return 0;
@@ -3578,6 +3992,26 @@ constexpr test_case tests[]{
     {"draft_analysis_incomplete_array", test_incomplete_array_draft_analysis},
     {"variable_definition_expression_kinds",
      test_variable_definitions_evaluate_expression_kinds},
+    {"variable_document_declarations", test_variable_document_declarations},
+    {"variable_document_recovery_and_duplicates",
+     test_variable_document_recovery_and_duplicates},
+    {"variable_document_partial_dependencies",
+     test_variable_document_partial_dependencies},
+    {"variable_document_replaces_previous_definitions",
+     test_variable_document_replaces_previous_definitions},
+    {"variable_document_namespaces_and_builtins",
+     test_variable_document_namespaces_and_builtins},
+    {"variable_document_lexical_members", test_variable_document_lexical_members},
+    {"variable_document_no_shadowing_or_fallback",
+     test_variable_document_no_shadowing_or_fallback},
+    {"variable_document_quantity_units", test_variable_document_quantity_units},
+    {"variable_document_cycles_and_recovery",
+     test_variable_document_cycles_and_recovery},
+    {"variable_document_namespace_collisions",
+     test_variable_document_namespace_collisions},
+    {"variable_document_explicit_types", test_variable_document_explicit_types},
+    {"variable_document_first_invalid_and_ranges",
+     test_variable_document_first_invalid_and_ranges},
     {"namespaced_geometry_definitions", test_namespaced_geometry_definitions},
     {"variable_definition_replacement_is_atomic",
      test_variable_definition_replacement_is_atomic},

@@ -5,10 +5,15 @@ import { ExpressionLanguageClient } from "@choreo/expression-lsp";
 import {
   ExpressionInput,
   GeometryHandles,
+  VariablesDocumentEditor,
+  useVariableDocument,
   type GeometryHandlesProps
 } from "@choreo/expression-ui";
 import type { GeometryHandles as GeometryHandleAnalysis } from "@choreo/expression-types";
-import { createExpressionProvider } from "../../ui-lsp/src/index.ts";
+import {
+  createExpressionProvider,
+  createVariableDocumentCompletionProvider
+} from "../../ui-lsp/src/index.ts";
 import "./style.css";
 import "./editor.css";
 
@@ -142,14 +147,25 @@ function Demo() {
     () => new ExpressionLanguageClient(() => url),
     [url, connection]
   );
-  const provider = useMemo(
-    () =>
-      createExpressionProvider({
-        client
-      }),
-    [client]
+  const variables = useVariableDocument(client, {
+    initialSource: "Length width = 2 m;"
+  });
+  const completionRevision = useRef(-1);
+  if (variables.published) completionRevision.current = variables.revision;
+  const variableCompletion = useMemo(
+    () => createVariableDocumentCompletionProvider(client),
+    [client, completionRevision.current]
   );
-  const [ready, setReady] = useState(false);
+  const variablesRef = useRef(variables);
+  variablesRef.current = variables;
+  const fileRequest = useRef(0);
+  const [fileError, setFileError] = useState("");
+  const ready = variables.published;
+  const editable = ready || (variables.updating && variables.hasPublished);
+  const provider = useMemo(
+    () => createExpressionProvider({ client }),
+    [client, variables.revision, ready]
+  );
   const [pending, setPending] = useState(false);
   const [error, setError] = useState("");
   const [geometryError, setGeometryError] = useState("");
@@ -167,6 +183,12 @@ function Demo() {
   } | null>(null);
   const analysisRef = useRef(analysis);
   const frame = useRef<SVGGElement | null>(null);
+  const context = useMemo(
+    () => (ready ? { client, revision: variables.revision } : null),
+    [client, variables.revision, ready]
+  );
+  const contextRef = useRef(context);
+  contextRef.current = context;
 
   /**
    * Updates the draft and invalidates its previous handle analysis.
@@ -191,30 +213,49 @@ function Demo() {
   }
 
   useEffect(() => {
-    const controller = new AbortController();
-    setReady(false);
     analysisRef.current = null;
     setAnalysis(null);
     setError("");
     setGeometryError("");
-    void client
-      .setVariables(
-        [{ id: "width", name: "width", expression: "2 m" }],
-        controller.signal
-      )
-      .then(() => {
-        if (!controller.signal.aborted) setReady(true);
-      })
-      .catch((failure: unknown) => {
-        if (!controller.signal.aborted) {
-          setError(message(failure));
-        }
-      });
-    return () => {
-      controller.abort();
-      client.dispose();
-    };
+    return () => client.dispose();
   }, [client]);
+
+  function changeVariables(source: string, apply = false) {
+    if (!apply && source === variables.source) return;
+    contextRef.current = null;
+    analysisRef.current = null;
+    setGeometryError("");
+    setError("");
+    if (apply) variables.apply(source);
+    else variables.update(source);
+  }
+
+  async function openVariables(file: File) {
+    const request = ++fileRequest.current;
+    const revision = variablesRef.current.revision;
+    setFileError("");
+    try {
+      const source = await file.text();
+      if (request !== fileRequest.current) return;
+      if (variablesRef.current.revision !== revision) {
+        throw new Error("The document changed while the file was loading.");
+      }
+      changeVariables(source);
+    } catch (failure) {
+      if (request === fileRequest.current) setFileError(message(failure));
+    }
+  }
+
+  function downloadVariables() {
+    const url = URL.createObjectURL(
+      new Blob([variables.source], { type: "text/plain;charset=utf-8" })
+    );
+    const link = document.createElement("a");
+    link.href = url;
+    link.download = "variables.txt";
+    link.click();
+    window.setTimeout(() => URL.revokeObjectURL(url), 0);
+  }
 
   useEffect(() => {
     if (!ready) {
@@ -230,7 +271,8 @@ function Demo() {
         (handles) => {
           if (
             !controller.signal.aborted &&
-            expressionRef.current === expression
+            expressionRef.current === expression &&
+            contextRef.current === context
           ) {
             const next = { expression, handles };
             analysisRef.current = next;
@@ -240,7 +282,8 @@ function Demo() {
         (failure: unknown) => {
           if (
             !controller.signal.aborted &&
-            expressionRef.current === expression
+            expressionRef.current === expression &&
+            contextRef.current === context
           ) {
             analysisRef.current = null;
             setAnalysis(null);
@@ -253,7 +296,7 @@ function Demo() {
       window.clearTimeout(timer);
       controller.abort();
     };
-  }, [client, expression, ready]);
+  }, [client, expression, ready, context]);
 
   /**
    * Applies a rewrite only if the analyzed expression remains current.
@@ -266,7 +309,8 @@ function Demo() {
     operation: (signal: AbortSignal) => Promise<string>
   ) {
     const current = analysisRef.current;
-    if (!current || current.handles !== handles) {
+    const originalContext = contextRef.current;
+    if (!current || current.handles !== handles || !originalContext) {
       setError("The expression changed before the geometry edit.");
       return;
     }
@@ -278,7 +322,8 @@ function Demo() {
       const rewritten = await operation(controller.signal);
       if (
         expressionRef.current !== original ||
-        analysisRef.current?.handles !== handles
+        analysisRef.current?.handles !== handles ||
+        contextRef.current !== originalContext
       ) {
         throw new Error("The expression changed during the geometry edit.");
       }
@@ -288,7 +333,8 @@ function Demo() {
       );
       if (
         expressionRef.current !== original ||
-        analysisRef.current?.handles !== current.handles
+        analysisRef.current?.handles !== current.handles ||
+        contextRef.current !== originalContext
       ) {
         throw new Error("The expression changed during the geometry edit.");
       }
@@ -303,7 +349,7 @@ function Demo() {
         setGeometryError("");
       });
     } catch (failure) {
-      setError(message(failure));
+      if (contextRef.current === originalContext) setError(message(failure));
     } finally {
       setPending(false);
     }
@@ -370,8 +416,53 @@ function Demo() {
           />
         </label>
         <button type="submit">Connect</button>
-        <span role="status">{ready ? "Connected" : "Disconnected"}</span>
+        <span role="status">{editable ? "Connected" : "Disconnected"}</span>
       </form>
+      <section className="editor-demo-field" aria-label="Variable document">
+        <h2>Variables</h2>
+        <p>
+          Changes are published live. Apply retries the current draft; Download
+          saves it even when it has diagnostics.
+        </p>
+        <label>
+          Open variables file
+          <input
+            type="file"
+            accept=".txt,text/plain"
+            onChange={(event) => {
+              const file = event.currentTarget.files?.[0];
+              event.currentTarget.value = "";
+              if (file) void openVariables(file);
+            }}
+          />
+        </label>
+        <button type="button" onClick={downloadVariables}>
+          Download variables
+        </button>
+        {fileError && <p role="alert">{fileError}</p>}
+        <VariablesDocumentEditor
+          ariaLabel="Variables"
+          value={variables.source}
+          onDraftChange={changeVariables}
+          onApply={(source) => changeVariables(source, true)}
+          diagnostics={variables.diagnostics}
+          completionProvider={variableCompletion}
+        />
+        <div
+          role="status"
+          aria-label="Variable document status"
+          aria-busy={variables.updating}
+        >
+          {variables.updating
+            ? "Updating variables..."
+            : variables.error
+              ? "Variables update failed."
+              : variables.diagnostics.items.length
+                ? "Variables updated with diagnostics."
+                : "Variables updated."}
+        </div>
+        {variables.error && <p role="alert">{variables.error}</p>}
+      </section>
       <label>
         Shape
         <select
@@ -418,7 +509,7 @@ function Demo() {
         <ExpressionInput
           ariaLabel="Expression"
           value={value}
-          enabled={ready}
+          enabled={editable}
           provider={provider}
           onDraftChange={changeDraft}
           onCommit={setValue}
@@ -426,9 +517,6 @@ function Demo() {
       </div>
       <p>
         Committed expression: <output>{value}</output>
-      </p>
-      <p>
-        Example context: <code>width = 2 m</code>
       </p>
       {error && <p role="alert">{error}</p>}
       {geometryError && (

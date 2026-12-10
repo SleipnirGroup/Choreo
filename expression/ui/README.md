@@ -50,6 +50,94 @@ schema. It retrieves declaration metadata once per context and computes
 completion, signature help, and parameter hints locally. Evaluation and
 geometry editing remain in the native service.
 
+## Variables document editor
+
+`VariablesDocumentEditor` is a separate multiline source editor. It does not
+parse, evaluate, or save the document. The host owns the source and must update
+`value` from `onDraftChange`; external changes to `value` replace the editor
+content, including while it is unfocused. External replacements reset undo
+history, while normal edits support undo and redo.
+
+```tsx
+<VariablesDocumentEditor
+  ariaLabel="Variables"
+  value={source}
+  onDraftChange={setSource}
+  onApply={(draft) => saveVariables(draft)}
+  diagnostics={{ source: analyzedSource, items: diagnostics }}
+/>
+```
+
+`onApply` receives the exact current text, including empty or invalid drafts,
+when Apply or Ctrl/Command+Enter is pressed. Enter inserts a newline when no
+completion is selected. Tab accepts a completion or advances through constructor
+arguments; otherwise it retains its normal focus-navigation behavior. The host handles persistence,
+errors, asynchronous work, and any conflict policy. Diagnostics are supplied as
+`{ message, from, to }` objects with half-open UTF-16 offsets; the `source`
+must be the exact source that was analyzed. Stale diagnostics are hidden.
+Zero-length and invalid ranges still show their messages but are not underlined.
+`enabled={false}` makes the editor read-only and disables Apply, and
+`inputClassName` styles the editable element. The component exports
+`VariablesDocumentEditorProps` and `VariablesDocumentDiagnostic`.
+The editor only renders supplied diagnostics; it does not schedule analysis or
+resolve asynchronous revision or context races. An adapter should discard stale
+responses, associate each result with its analyzed source, and map service
+`start`/`end` offsets to `from`/`to`.
+
+Pass a stable `completionProvider` to enable completion while typing or with
+Ctrl+Space. It receives the complete source and UTF-16 caret position and
+returns completion edits in document-relative UTF-16 offsets. Errors are
+displayed by the editor; stale responses and edits are discarded. The optional
+`@choreo/expression-ui-lsp` adapter exports
+`createVariableDocumentCompletionProvider(client)`, which uses the service's
+last published catalog and supplies declaration types, units, variables,
+namespaces, functions, and constructor snippets. Replace the provider when the
+published context changes. Until then, completion can reflect the previous
+context while the document is updating.
+
+For live publication, the optional `useVariableDocument(provider, options)`
+hook provides a reusable adapter. Its stable provider implements
+`setVariableDocument(source, signal)` and returns diagnostics with UTF-16
+`start`/`end` offsets. The hook parses each draft locally, debounces
+publication, combines current syntax and service diagnostics, and ignores
+aborted or stale results and errors. The provider must serialize
+context-changing operations, including requests already sent when aborted;
+`ExpressionLanguageClient` does this. The host owns the provider and its
+connection lifetime.
+
+```tsx
+const document = useVariableDocument(client, {
+  initialSource: "Length width = 2 m;",
+  debounceMs: 150
+});
+const publishedRevision = useRef(-1);
+if (document.published) publishedRevision.current = document.revision;
+const completionProvider = useMemo(
+  () => createVariableDocumentCompletionProvider(client),
+  [client, publishedRevision.current]
+);
+<VariablesDocumentEditor
+  ariaLabel="Variables"
+  value={document.source}
+  onDraftChange={document.update}
+  onApply={document.apply}
+  diagnostics={document.diagnostics}
+  completionProvider={completionProvider}
+/>;
+```
+
+`initialSource` is read on mount; call `update(source)` for later replacements.
+Changes to `debounceMs` apply to subsequent revisions.
+`apply(source)` requests another publication even when unchanged. The hook
+exposes `revision`, `updating`, `published`, `hasPublished`, and `error` so
+hosts can warn while a previous context is in use, disable context-dependent
+edits when appropriate, and refresh results after each successful revision.
+`published` is true even when the service reports diagnostics, since it may
+have published valid independent declarations. `hasPublished` also remains
+true for the previous successful revision while the next revision is pending.
+The standalone demo can open a text file and download the current draft,
+including invalid drafts. It does not save to or watch a project file.
+
 Quantity dimensions use the shared `ScalarDimension` type, exported by
 `@choreo/expression-lsp` and `@choreo/expression-types`. It maps the supported
 base-unit names (`meter`, `kilogram`, `second`, `ampere`, `kelvin`, `mole`,
@@ -82,6 +170,12 @@ previous overlay remains visible but cannot be edited. Expressions without
 supported geometry still show editor assistance and evaluation previews. The
 example context defines `width = 2 m`. Press Ctrl+Space for completion, Tab to navigate snippet
 arguments, Enter to save, or Escape to discard changes.
+The Variables editor starts with `Length width = 2 m;`. Edits are parsed
+locally and sent live to the service, which publishes valid independent
+declarations even when other declarations have diagnostics. The status shows
+when a revision is updating; Apply retries the current draft. Geometry and
+expression assistance refresh after publication, and geometry edits are
+disabled until their context is current. This demo does not persist documents.
 The Shape and Representation selectors include regular polygons with inscribed and
 circumscribed circles, flat shape constructors, editable polygons, and
 examples of locked components and variable offsets.
@@ -201,6 +295,10 @@ From the repository root, install the pnpm workspace dependencies and build
 pnpm exec playwright install chromium
 $env:EXPRESSION_SERVICE_BIN = "C:\path\to\choreo_expression_server.exe"
 pnpm exec tsc --noEmit
+node --test expression/ui/test/variables-editor.test.mjs
+node --test expression/ui/test/variable-document-hook.test.mjs
+node --test expression/ui/test/variable-document-demo.test.mjs
+node --test expression/ui/test/variable-document-native.test.mjs
 pnpm --filter @choreo/expression-language exec tsx --test test/*.test.ts
 node --test expression/service/websocket/tests/host.test.mjs scripts/tests/geometry-demo.test.mjs
 pnpm exec playwright test

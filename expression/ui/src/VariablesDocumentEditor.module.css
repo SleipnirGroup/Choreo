@@ -1,0 +1,27 @@
+.Control {
+  min-width: 0;
+}
+
+.Editor :global(.cm-editor) {
+  min-height: 6rem;
+  border: 1px solid var(--expression-editor-border, #888);
+}
+
+.Editor :global(.cm-scroller) {
+  overflow: auto;
+  font: inherit;
+}
+
+.Editor :global(.cm-content) {
+  caret-color: var(--expression-caret-color, currentColor);
+}
+
+.Editor :global(.cm-variable-diagnostic) {
+  text-decoration: underline wavy var(--expression-invalid-color, red);
+  text-underline-offset: 3px;
+}
+
+.Diagnostics {
+  color: var(--expression-diagnostic-color, #d33);
+  overflow-wrap: anywhere;
+}

@@ -8,7 +8,8 @@ import {
   isDimensionBaseUnit,
   isGeometryComponentId,
   isGeometryRepresentation,
-  isGeometryType
+  isGeometryType,
+  utf8ByteOffsetToUtf16
 } from "@choreo/expression-types";
 import type {
   ExpressionCatalog,
@@ -39,6 +40,13 @@ export interface ExpressionVariableDefinition {
   expression: string;
   /** Optional namespace containing the variable. */
   namespacePath?: string;
+}
+
+/** A document diagnostic, with UTF-16 offsets into the submitted source. */
+export interface VariableDocumentDiagnostic {
+  message: string;
+  start: number;
+  end: number;
 }
 
 /** Declared variable types and optional dimensions keyed by qualified name. */
@@ -241,6 +249,8 @@ export class ExpressionLanguageClient {
   private geometryHandles = new Map<string, string>();
   private nextGeometryHandle = 0;
   private variables: ExpressionVariableDefinition[] | null = null;
+  private variableDocument: string | null = null;
+  private contextQueue: Promise<void> = Promise.resolve();
   private declarations: ExpressionDeclarations | null = null;
   private completionCatalog: Promise<ExpressionCatalog> | null = null;
 
@@ -261,6 +271,15 @@ export class ExpressionLanguageClient {
       request.reject(error);
     }
     this.pending.clear();
+  }
+
+  private updateContext<T>(update: () => Promise<T>): Promise<T> {
+    const operation = this.contextQueue.then(update);
+    this.contextQueue = operation.then(
+      () => undefined,
+      () => undefined
+    );
+    return operation;
   }
 
   /**
@@ -329,6 +348,11 @@ export class ExpressionLanguageClient {
         if (this.variables !== null) {
           await this.request("expression/setVariables", {
             variables: this.variables
+          });
+        }
+        if (this.variableDocument !== null) {
+          await this.request("expression/setVariableDocument", {
+            source: this.variableDocument
           });
         }
         if (this.declarations !== null) {
@@ -407,14 +431,50 @@ export class ExpressionLanguageClient {
     signal: AbortSignal
   ): Promise<void> {
     const snapshot = variables.map((variable) => ({ ...variable }));
-    await this.connect();
-    signal.throwIfAborted();
-    await this.request("expression/setVariables", { variables: snapshot });
-    this.completionCatalog = null;
-    this.geometryHandles.clear();
-    this.variables = snapshot;
-    this.declarations = null;
-    signal.throwIfAborted();
+    return this.updateContext(async () => {
+      await this.connect();
+      signal.throwIfAborted();
+      await this.request("expression/setVariables", { variables: snapshot });
+      this.completionCatalog = null;
+      this.geometryHandles.clear();
+      this.variables = snapshot;
+      this.variableDocument = null;
+      this.declarations = null;
+      signal.throwIfAborted();
+    });
+  }
+
+  /**
+   * Partially evaluates a variable document and publishes its valid definitions.
+   * Requests are serialized so older drafts cannot replace newer ones.
+   */
+  async setVariableDocument(
+    source: string,
+    signal: AbortSignal
+  ): Promise<VariableDocumentDiagnostic[]> {
+    return this.updateContext(async () => {
+      await this.connect();
+      signal.throwIfAborted();
+      const result = record(
+        await this.request("expression/setVariableDocument", { source })
+      );
+      this.completionCatalog = null;
+      this.geometryHandles.clear();
+      this.variables = null;
+      this.variableDocument = source;
+      this.declarations = null;
+      const diagnostics = array(result.diagnostics).map((value) => {
+        const diagnostic = record(value);
+        const start = utf8ByteOffsetToUtf16(source, integer(diagnostic.start));
+        const end = utf8ByteOffsetToUtf16(source, integer(diagnostic.end));
+        if (start === undefined || end === undefined || end < start) {
+          throw new Error("Invalid variable document diagnostic range");
+        }
+        return { message: string(diagnostic.message), start, end };
+      });
+      signal.throwIfAborted();
+      return diagnostics;
+    });
   }
 
   /**
@@ -437,12 +497,14 @@ export class ExpressionLanguageClient {
         }
       ])
     );
-    await this.connect();
-    signal.throwIfAborted();
-    await this.request("expression/setDeclarations", { variables: snapshot });
-    this.completionCatalog = null;
-    this.declarations = snapshot;
-    signal.throwIfAborted();
+    return this.updateContext(async () => {
+      await this.connect();
+      signal.throwIfAborted();
+      await this.request("expression/setDeclarations", { variables: snapshot });
+      this.completionCatalog = null;
+      this.declarations = snapshot;
+      signal.throwIfAborted();
+    });
   }
 
   /**

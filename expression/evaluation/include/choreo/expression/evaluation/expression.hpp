@@ -138,6 +138,8 @@ struct GeometryComponentEdit {
   bool format_degrees = false;
 };
 
+struct VariableDocumentResult;
+
 class EvaluationContext {
  public:
   EvaluationContext();
@@ -203,6 +205,10 @@ class EvaluationContext {
       std::string_view source, std::size_t vertex_index) const;
 
  private:
+  friend VariableDocumentResult evaluate_variable_document(
+      std::string_view source, const EvaluationContext& base_context);
+  EvaluationContext variable_document_base(
+      std::span<const std::string> owned_roots) const;
   bool has_geometry_variable(std::string_view path) const;
   struct Impl;
   struct EngineCache;

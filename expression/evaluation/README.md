@@ -101,6 +101,9 @@ Choose a way to populate the context according to where values come from:
 - `set_variables` replaces a collection of definitions with stable IDs, optional
   namespace paths, names, and expressions. Use this for structured project
   variables.
+- `evaluate_variable_document` parses C++-style declarations and returns
+  diagnostics for each declaration plus a context containing all successful
+  independent declarations.
 
 Variable rules:
 
@@ -139,6 +142,53 @@ auto result = context.evaluate("distance + target.X()");
 context.rename_variable("distance-id", "length");
 auto references = context.find_references("distance-id");
 ```
+
+### C++ variable declaration documents
+
+Include `choreo/expression/evaluation/variable_document.hpp` for the
+document-oriented API. It supports semicolon-terminated declarations using
+`Number`, `Length`, `LinVel`, `LinAcc`, `Angle`, `AngVel`, `AngAcc`, `Time`,
+`Mass`, `Torque`, `MoI`, `Current`, `KT`, `KV`, geometry types (`Pose`,
+`Translation`, `Polygon`, `Rotation`, `Transform`, `Rectangle`, and `Ellipse`),
+and `Quantity<unit-expression>`. Namespaces use `namespace name { ... }`;
+line and block comments and multiline declarations are accepted.
+
+```cpp
+auto document = wpilib::expression::evaluate_variable_document(R"(
+    Length wheelbase = 24 in;
+    namespace robot {
+      Length track = wheelbase * 2;
+      Pose origin = Pose(0 m, 0 m, 0 deg);
+    }
+)");
+for (const auto& declaration : document.declarations) {
+  if (declaration.diagnostic) {
+    // Diagnostic range is a half-open byte range in the original document.
+  }
+}
+auto evaluated_context = document.context;
+```
+
+`VariableDocumentResult::definitions` contains the resulting context's
+evaluated definitions; `context` is the corresponding usable evaluation
+snapshot. A failed declaration does not discard independent successful
+declarations. The first declaration of a qualified name owns it even if it is
+malformed or fails evaluation; dependents receive an unavailable-dependency
+diagnostic. Nested declarations that shadow an enclosing declaration are
+rejected, including when the enclosing declaration appears later. Unqualified
+references resolve through the current and parent namespaces; member receivers
+and relative namespace paths follow the same rule.
+Built-in-colliding nested names (for example a member named `m`) must be
+referenced with a qualified path. Structured definitions already in the
+optional base context are replaced rather than retained; directly assigned
+`set_variable` values remain as base globals unless the document owns their root
+name. Prior values and types never fall back after failure or replacement.
+`KT` means torque/current (`N*m/A`), and `KV` means voltage/angular velocity
+(`V*s/rad`). `Quantity` annotations use LLNL unit syntax, accept comments, and
+reject invalid units. Recovery skips malformed input through the next semicolon
+or enclosing brace; missing terminators can therefore swallow the following
+declaration. Diagnostics use whole-declaration, half-open UTF-8 byte ranges,
+not editor UTF-16 offsets; each declaration has at most one diagnostic.
 
 Related operations:
 

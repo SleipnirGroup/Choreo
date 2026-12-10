@@ -52,7 +52,27 @@ int main(int argc, char** argv) {
     }
     const std::string_view test{argv[1]};
     wpilib::expression::ExpressionService service;
-    if (test == "unsupported-twist") {
+    if (test == "rpc-variable-document") {
+      Initialize(service);
+      const auto response =
+          Request(service, "expression/setVariableDocument",
+                  Json::object("source",
+                               "Length broken = missing; Length good = 2 m;"));
+      Require(response.contains("result"), "Document request must succeed");
+      Require(!response.at("result").at("diagnostics").get_array().empty(),
+              "Invalid declaration must produce a diagnostic");
+      Require(service.Analyze("good").value.has_value(),
+              "Independent valid declaration must be published");
+      Require(!service.Analyze("broken").value.has_value(),
+              "Invalid declaration must not be published");
+      const auto replacement =
+          Request(service, "expression/setVariableDocument",
+                  Json::object("source", "Length next = 3 m;"));
+      Require(replacement.contains("result") &&
+                  service.Analyze("next").value.has_value() &&
+                  !service.Analyze("good").value.has_value(),
+              "A document update must replace the prior context");
+    } else if (test == "unsupported-twist") {
       const auto analysis = service.Analyze("Twist(0 m, 0 m, 0 rad)");
       Require(!analysis.value && analysis.diagnostic.has_value(),
               "Removed geometry types must be rejected during analysis");

@@ -52,6 +52,7 @@ add_library(
     STATIC
     src/expression/expression.cpp
     src/expression/expression_engine.cpp
+    src/expression/variable_document.cpp
     src/geometry/geometry_editing.cpp
     src/geometry/geometry_bindings.cpp
     src/quantity/quantity.cpp
@@ -191,6 +192,18 @@ if(CHOREO_EXPRESSION_EVALUATION_BUILD_TESTS)
             draft_analysis_incomplete_call
             draft_analysis_incomplete_array
             variable_definition_expression_kinds
+            variable_document_declarations
+            variable_document_recovery_and_duplicates
+            variable_document_partial_dependencies
+            variable_document_replaces_previous_definitions
+            variable_document_namespaces_and_builtins
+            variable_document_lexical_members
+            variable_document_no_shadowing_or_fallback
+            variable_document_quantity_units
+            variable_document_cycles_and_recovery
+            variable_document_namespace_collisions
+            variable_document_explicit_types
+            variable_document_first_invalid_and_ranges
             namespaced_geometry_definitions
             variable_definition_replacement_is_atomic
             quantity_dimension_is_preserved

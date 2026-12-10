@@ -10,6 +10,7 @@
 #include <utility>
 #include <vector>
 
+#include <choreo/expression/evaluation/variable_document.hpp>
 #include <choreo/expression/quantity.hpp>
 
 namespace wpilib::expression {
@@ -374,6 +375,7 @@ void ExpressionService::Receive(std::string_view message, const Sender& send) {
   }
   if (method == "expression/analyze" || method == "expression/catalog" ||
       method == "expression/setVariables" ||
+      method == "expression/setVariableDocument" ||
       method == "expression/setDeclarations" ||
       method == "expression/analyzeGeometryHandles" ||
       method == "expression/editGeometryHandle" ||
@@ -474,6 +476,28 @@ void ExpressionService::Receive(std::string_view message, const Sender& send) {
           throw std::invalid_argument(edited.error());
         }
         result = Json::object("expression", *edited);
+      } else if (method == "expression/setVariableDocument") {
+        const auto& source = params.at("source").get_string();
+        auto document = evaluate_variable_document(source, m_context);
+        auto declarations = DeclaredVariablesFromMetadata(
+            document.context.get_expression_metadata());
+        MakeCompletionCatalog(document.context.get_expression_metadata(),
+                              declarations);
+        auto diagnostics = Json::array();
+        for (const auto& declaration : document.declarations) {
+          if (!declaration.diagnostic) {
+            continue;
+          }
+          const auto& diagnostic = *declaration.diagnostic;
+          diagnostics.get_array().push_back(Json::object(
+              "message", diagnostic.message, "start",
+              static_cast<std::int64_t>(diagnostic.range.start), "end",
+              static_cast<std::int64_t>(diagnostic.range.end)));
+        }
+        m_context = std::move(document.context);
+        m_variables = std::move(declarations);
+        m_geometryHandles.clear();
+        result = Json::object("diagnostics", std::move(diagnostics));
       } else if (method == "expression/setDeclarations") {
         DeclaredVariables variables;
         for (const auto& [name, value] : params.at("variables").get_object()) {

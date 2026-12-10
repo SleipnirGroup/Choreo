@@ -38,6 +38,16 @@ project-specific protocol subset.
 
 After an `initialize` request, the service accepts these JSON-RPC requests:
 
+- `expression/setVariableDocument`: `{ "source": "Length width = 2 m;" }`.
+  Parses and evaluates a declaration document and replaces the context with
+  its valid independent definitions, retaining directly assigned context
+  values. Returns `{ "diagnostics": [{ "message",
+  "start", "end" }] }`; offsets are UTF-8 bytes and the end is exclusive.
+  The caller must serialize updates and associate results with the submitted
+  source. Every successful update invalidates geometry handles. The
+  TypeScript client's `setVariableDocument` serializes context updates,
+  converts diagnostic positions to UTF-16, and restores the document on
+  reconnect.
 - `expression/setVariables`: `{ "variables": [{ "id": "distance", "name":
   "distance", "expression": "2 m", "namespacePath": "" }] }`. Replaces the
   evaluation context atomically and updates completion declarations from the

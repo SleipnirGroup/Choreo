@@ -1,5 +1,21 @@
 export { ExpressionSyntaxError, parseExpression, tokenize } from "./parser.ts";
 export type { Expression, Token } from "./parser.ts";
+export {
+  declarationTypeNames,
+  parseDeclarationDocument,
+  completeDeclarationDocument
+} from "./declarationParser.ts";
+export type {
+  DeclarationDiagnostic,
+  DeclarationCompletionRequest,
+  DeclarationDocument,
+  DeclarationNamespace,
+  DeclarationNode,
+  DeclarationParserOptions,
+  DeclarationSpan,
+  DeclarationType,
+  TypeDeclaration
+} from "./declarationParser.ts";
 export type {
   ExpressionCatalog,
   ExpressionFunction,

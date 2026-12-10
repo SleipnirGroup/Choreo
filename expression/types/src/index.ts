@@ -28,6 +28,26 @@ export function isDimensionBaseUnit(value: string): value is DimensionBaseUnit {
 }
 
 /**
+ * Converts a UTF-8 byte boundary to a UTF-16 position in the same source.
+ * Returns undefined for out-of-range offsets and offsets inside a character.
+ */
+export function utf8ByteOffsetToUtf16(
+  source: string,
+  byteOffset: number
+): number | undefined {
+  if (!Number.isInteger(byteOffset) || byteOffset < 0) return undefined;
+  const encoder = new TextEncoder();
+  let bytes = 0;
+  let position = 0;
+  for (const character of source) {
+    if (bytes >= byteOffset) break;
+    bytes += encoder.encode(character).length;
+    position += character.length;
+  }
+  return bytes === byteOffset ? position : undefined;
+}
+
+/**
  * Compares dimension exponents, treating omitted units as zero.
  * @param left - First sparse dimension.
  * @param right - Second sparse dimension.

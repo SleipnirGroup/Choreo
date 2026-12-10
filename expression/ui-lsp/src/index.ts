@@ -1,6 +1,7 @@
 import {
   formatExpressionAnalysis,
   type AssistanceProvider,
+  type VariableDocumentCompletionProvider,
   type AnalysisResult
 } from "@choreo/expression-ui";
 import {
@@ -10,8 +11,22 @@ import {
 } from "@choreo/expression-lsp";
 import {
   completeExpression,
+  completeDeclarationDocument,
   expressionInlayHints
 } from "@choreo/expression-language";
+
+/** Creates document completion from the service's current expression catalog. */
+export function createVariableDocumentCompletionProvider(
+  client: ExpressionLanguageClient
+): VariableDocumentCompletionProvider {
+  return {
+    async complete(request, signal) {
+      const catalog = await client.getCatalog(signal);
+      signal.throwIfAborted();
+      return completeDeclarationDocument(request, catalog);
+    }
+  };
+}
 
 /** Configuration for an editor's language-server assistance provider. */
 export interface ExpressionProviderOptions {

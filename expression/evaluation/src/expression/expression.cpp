@@ -1458,6 +1458,19 @@ EvaluationContext::Impl& EvaluationContext::mutable_impl() {
   return *m_impl;
 }
 
+EvaluationContext EvaluationContext::variable_document_base(
+    std::span<const std::string> owned_roots) const {
+  EvaluationContext result = *this;
+  result.set_variables({});
+  if (!owned_roots.empty()) {
+    auto& variables = result.mutable_impl().variables;
+    for (const auto& root : owned_roots) {
+      variables.erase(root);
+    }
+  }
+  return result;
+}
+
 /// Directly assigned values share the same storage path and copy-on-write
 /// policy.
 void EvaluationContext::set_variable(std::string name,

@@ -68,6 +68,7 @@ if(CHOREO_EXPRESSION_SERVICE_BUILD_TESTS)
         rpc-lifecycle
         rpc-analysis
         rpc-variables
+        rpc-variable-document
         rpc-invalid-variables
         rpc-declarations
         rpc-catalog
