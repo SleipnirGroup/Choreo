@@ -137,6 +137,9 @@ test("suggestions remain visible but cannot be applied while refreshing", async 
   await input.press("Enter");
   await expect(input).toHaveText("ab");
   await expect(input).toBeFocused();
+  await input.press("Tab");
+  await expect(input).toHaveText("ab");
+  await expect(input).toBeFocused();
   expect(await page.evaluate(() => window.fixture.commits)).toEqual([]);
   await expect
     .poll(() => page.evaluate(() => window.fixture.requests.length))
@@ -272,6 +275,86 @@ test("CodeMirror keyboard selection applies the chosen completion", async ({
   );
   await input.press("Tab");
   await expect(input).toHaveText("second");
+});
+
+test("Tab accepts a completion inside a snippet before advancing", async ({
+  page,
+  fixtureUrl
+}) => {
+  await page.goto(`${fixtureUrl}?value=`);
+  const input = page.getByRole("textbox", { name: "Test expression" });
+  await input.fill("P");
+  await expect
+    .poll(() => page.evaluate(() => window.fixture.requests.length))
+    .toBe(1);
+  await page.evaluate(() =>
+    window.fixture.resolveCompletion(0, {
+      items: [
+        {
+          label: "Pose",
+          kind: "Constructor",
+          detail: "",
+          signatures: [],
+          edit: {
+            start: 0,
+            end: 1,
+            text: "Pose(0, 0)",
+            cursor: 10,
+            tabstops: [
+              { index: 1, start: 5, end: 6 },
+              { index: 2, start: 8, end: 9 }
+            ]
+          }
+        }
+      ],
+      signatures: []
+    })
+  );
+  await expect(page.getByRole("option", { name: "Pose" })).toBeVisible();
+  await input.press("Tab");
+  await expect(input).toHaveText("Pose(0, 0)");
+  await input.pressSequentially("wid");
+  await expect
+    .poll(() =>
+      page.evaluate(() =>
+        window.fixture.requests.findIndex(
+          ({ request }) => request.expression === "Pose(wid, 0)"
+        )
+      )
+    )
+    .toBeGreaterThanOrEqual(0);
+  const index = await page.evaluate(() =>
+    window.fixture.requests.findIndex(
+      ({ request }) => request.expression === "Pose(wid, 0)"
+    )
+  );
+  await page.evaluate(
+    (requestIndex) =>
+      window.fixture.resolveCompletion(requestIndex, {
+        items: [
+          {
+            label: "width",
+            kind: "Variable",
+            detail: "",
+            signatures: [],
+            edit: { start: 5, end: 8, text: "width", cursor: 10 }
+          }
+        ],
+        signatures: []
+      }),
+    index
+  );
+  await expect(page.getByRole("option", { name: "width" })).toBeVisible();
+  await input.press("Tab");
+  await expect(input).toHaveText("Pose(width, 0)");
+  await input.press("Tab");
+  await expect
+    .poll(() => input.evaluate(() => document.getSelection().toString()))
+    .toBe("0");
+  await input.press("Shift+Tab");
+  await expect
+    .poll(() => input.evaluate(() => document.getSelection().toString()))
+    .toBe("width");
 });
 
 test("deleting after dismissal requests fresh completion", async ({

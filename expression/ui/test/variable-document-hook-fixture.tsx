@@ -32,7 +32,7 @@ function Fixture() {
   const [selected, setSelected] = useState(first);
   const [debounceMs, setDebounceMs] = useState(0);
   const document = useVariableDocument(selected, {
-    initialSource: "Length width = 2 m;",
+    initialSource: "width: Length = 2 m;",
     debounceMs
   });
   return (
@@ -42,6 +42,7 @@ function Fixture() {
           source: document.source,
           revision: document.revision,
           published: document.published,
+          hasPublished: document.hasPublished,
           updating: document.updating,
           error: document.error,
           diagnostics: document.diagnostics.items
@@ -51,10 +52,10 @@ function Fixture() {
       <button onClick={() => setSelected(second)}>Second provider</button>
       <button onClick={() => setSelected(failing)}>Failing provider</button>
       <button onClick={() => setDebounceMs(10)}>Change delay</button>
-      <button onClick={() => document.update("Length width = 3 m;")}>
+      <button onClick={() => document.update("width: Length = 3 m;")}>
         Update once
       </button>
-      <button onClick={() => document.update("Length width = 4 m;")}>
+      <button onClick={() => document.update("width: Length = 4 m;")}>
         Update again
       </button>
       <button onClick={() => document.apply(document.source)}>Retry</button>

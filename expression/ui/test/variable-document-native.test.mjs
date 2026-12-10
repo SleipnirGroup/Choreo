@@ -17,7 +17,7 @@ after(async () => {
 });
 
 test(
-  "native service publishes valid variables from a document with errors",
+  "native service retains the last valid document while a draft has errors",
   { skip: !executable && "Set EXPRESSION_SERVICE_BIN to the native server" },
   async () => {
     const result = await build({
@@ -71,18 +71,65 @@ test(
     await expect(preview).toContainText("3");
     await page
       .getByRole("textbox", { name: "Variables" })
-      .fill("Length broken = missing;\nLength width = 4 m;");
-    await expect(status).toHaveText("Variables updated with diagnostics.");
-    await expect(preview).toContainText("5");
+      .fill("broken: Length = missing;\nwidth: Length = 4 m;");
+    await expect(status).toHaveText(
+      "Invalid document; using last valid variables."
+    );
+    await expect(preview).toContainText("3");
     await expect(page.getByLabel("Document diagnostics")).toBeVisible();
     const editor = page.getByRole("textbox", { name: "Variables" });
-    await editor.fill(
-      "namespace field {\n  Length track = 4 m;\n  Length height = tra"
-    );
-    await expect(status).toHaveText("Variables updated with diagnostics.");
-    await page.keyboard.press("Control+Space");
-    await expect(page.getByRole("option", { name: /track/ })).toBeVisible();
+    await editor.fill("width: Length = 4 m;");
+    await expect(status).toHaveText("Variables updated.");
+    await expect(preview).toContainText("5");
+    await editor.fill("width: Length = 4 m;\nheight");
+    await expect(
+      page.getByRole("option", { name: /height: Number = 0;/ })
+    ).toBeVisible();
     await page.keyboard.press("Tab");
-    await expect(editor).toContainText("Length height = track");
+    await expect(editor).toContainText("height: Number = 0;");
+    await page.keyboard.type("Length");
+    await page.keyboard.press("Tab");
+    await page.keyboard.type("3 m");
+    await page.keyboard.press("Tab");
+    await expect(editor).toContainText("height: Length = 3 m;");
+    await expect(status).toHaveText("Variables updated.");
+    await editor.fill("width: Length = 2 m\nbad: Length = 1 + * 2;");
+    await expect(status).toHaveText(
+      "Invalid document; using last valid variables."
+    );
+    await expect(page.getByLabel("Document diagnostics")).toContainText(
+      "Expected ';' after declaration"
+    );
+    await expect
+      .poll(async () => [
+        ...new Set(
+          await editor.locator(".cm-variable-diagnostic").allTextContents()
+        )
+      ])
+      .toEqual(["bad", "*"]);
+    await editor.fill("distance: Length = width;\nwidth: Length = 4 m;");
+    await expect(status).toHaveText(
+      "Invalid document; using last valid variables."
+    );
+    await expect(page.getByLabel("Document diagnostics")).toContainText(
+      "declaration must appear before it is referenced"
+    );
+    await expect(preview).toContainText("5");
+    await editor.fill(
+      "namespace field {\n  track: Length = 4 m;\n  height: Length = field.tra"
+    );
+    await expect(status).toHaveText(
+      "Invalid document; using last valid variables."
+    );
+    await expect(
+      page.getByRole("option", { name: /field\.track/ })
+    ).toBeVisible();
+    await page.keyboard.press("Tab");
+    await expect(editor).toContainText("height: Length = field.track");
+    await editor.fill('speed: Quantity("met');
+    await page.keyboard.press("Control+Space");
+    await expect(page.getByRole("option", { name: /meter/ })).toBeVisible();
+    await page.keyboard.press("Tab");
+    await expect(editor).toContainText('speed: Quantity("meter');
   }
 );

@@ -105,19 +105,19 @@ test("accepts completion edits and navigates constructor snippet arguments", asy
   await page.keyboard.press("Tab");
   await expect(page.getByTestId("source")).toHaveText("Length");
 
-  await editor.fill("Pose target = Po");
+  await editor.fill("target: Pose = Po");
   await page.keyboard.press("Control+Space");
   await expect(page.getByRole("option", { name: /Pose/ })).toBeVisible();
   await page.keyboard.press("Tab");
   await expect(page.getByTestId("source")).toHaveText(
-    "Pose target = Pose(0 m, 0 m)"
+    "target: Pose = Pose(0 m, 0 m)"
   );
   await page.getByRole("button", { name: "Refresh completion" }).click();
   await page.keyboard.type("2 m");
   await page.keyboard.press("Tab");
   await page.keyboard.type("3 m");
   await expect(page.getByTestId("source")).toHaveText(
-    "Pose target = Pose(2 m, 3 m)"
+    "target: Pose = Pose(2 m, 3 m)"
   );
   await editor.fill("slow");
   await page.keyboard.press("Control+Space");
@@ -130,4 +130,50 @@ test("accepts completion edits and navigates constructor snippet arguments", asy
   await editor.fill("failure");
   await page.keyboard.press("Control+Space");
   await expect(page.getByRole("alert")).toHaveText("Completion unavailable");
+});
+
+test("Tab accepts completion inside a snippet before advancing", async () => {
+  const editor = page.getByRole("textbox", { name: "Variables" });
+  await page.getByRole("button", { name: "Reset" }).click();
+  await editor.fill("target: Pose = Po");
+  await expect(page.getByRole("option", { name: /Pose/ })).toBeVisible();
+  await page.keyboard.press("Tab");
+  await expect(page.getByTestId("source")).toHaveText(
+    "target: Pose = Pose(0 m, 0 m)"
+  );
+  await page.keyboard.type("Len");
+  await expect(page.getByRole("option", { name: /Length/ })).toBeVisible();
+  await page.keyboard.press("Tab");
+  await expect(page.getByTestId("source")).toHaveText(
+    "target: Pose = Pose(Length, 0 m)"
+  );
+  await page.keyboard.press("Tab");
+  await page.keyboard.type("3 m");
+  await expect(page.getByTestId("source")).toHaveText(
+    "target: Pose = Pose(Length, 3 m)"
+  );
+  await page.keyboard.press("Shift+Tab");
+  await expect
+    .poll(() => editor.evaluate(() => document.getSelection().toString()))
+    .toBe("Length");
+});
+
+test("Tab cannot apply a stale visible completion while refreshing", async () => {
+  const editor = page.getByRole("textbox", { name: "Variables" });
+  await page.getByRole("button", { name: "Reset" }).click();
+  await editor.fill("Len");
+  await expect(page.getByRole("option", { name: /Length/ })).toBeVisible();
+  await page.keyboard.type("slow");
+  await expect(page.locator(".cm-tooltip-autocomplete")).toHaveClass(
+    /cm-tooltip-autocomplete-disabled/
+  );
+  await page.keyboard.press("Tab");
+  await expect(page.getByTestId("source")).toHaveText("Lenslow");
+  await expect(editor).toBeFocused();
+  await expect(page.getByRole("option", { name: /slowResult/ })).toBeVisible();
+  await page.keyboard.press("Tab");
+  await expect(page.getByTestId("source")).toHaveText("LenslowResult");
+  await page.keyboard.press("Escape");
+  await page.keyboard.press("Tab");
+  await expect(editor).not.toBeFocused();
 });

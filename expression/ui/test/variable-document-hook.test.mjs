@@ -86,8 +86,33 @@ test("keeps revisions and provider generations fresh and retries errors", async 
   await page.evaluate(() => window.variableDocumentCalls[5].resolve([]));
   await expect.poll(async () => (await state()).published).toBe(true);
 
+  await page.getByRole("button", { name: "Update once" }).click();
+  await expect.poll(count).toBe(7);
+  await page.evaluate(() =>
+    window.variableDocumentCalls[6].resolve([
+      { message: "Invalid", start: 0, end: 1 }
+    ])
+  );
+  await expect.poll(async () => (await state()).updating).toBe(false);
+  assert.equal((await state()).published, false);
+  assert.equal((await state()).hasPublished, true);
+  await page.getByRole("button", { name: "Retry" }).click();
+  await expect.poll(count).toBe(8);
+  await page.evaluate(() => window.variableDocumentCalls[7].resolve([]));
+  await expect.poll(async () => (await state()).published).toBe(true);
+
   await page.getByRole("button", { name: "Failing provider" }).click();
   await expect
     .poll(async () => (await state()).error)
     .toBe("Synchronous failure");
+  await page.getByRole("button", { name: "Second provider" }).click();
+  await expect.poll(count).toBe(9);
+  await page.evaluate(() =>
+    window.variableDocumentCalls[8].resolve([
+      { message: "Invalid initial document", start: 0, end: 1 }
+    ])
+  );
+  await expect.poll(async () => (await state()).updating).toBe(false);
+  assert.equal((await state()).published, false);
+  assert.equal((await state()).hasPublished, false);
 });

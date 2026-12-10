@@ -3,13 +3,12 @@
 #include "choreo/expression/evaluation/variable_document.hpp"
 
 #include <algorithm>
-#include <cctype>
-#include <functional>
 #include <map>
 #include <set>
 #include <string_view>
 #include <utility>
 
+#include <chaiscript/language/chaiscript_document_parser.hpp>
 #include <choreo/expression/quantity_bindings.hpp>
 #include <units/units.hpp>
 
@@ -18,179 +17,8 @@
 namespace wpilib::expression {
 namespace {
 
-struct Token {
-  enum class Kind { identifier, string, symbol, other };
-  Kind kind;
-  std::string_view text;
-  std::size_t start;
-  std::size_t end;
-};
-
-bool is_identifier_start(char value) {
-  return std::isalpha(static_cast<unsigned char>(value)) != 0 || value == '_';
-}
-
-bool is_identifier_continue(char value) {
-  return std::isalnum(static_cast<unsigned char>(value)) != 0 || value == '_';
-}
-
-std::vector<Token> tokenize(std::string_view source) {
-  std::vector<Token> result;
-  for (std::size_t index = 0; index < source.size();) {
-    const auto start = index;
-    const char value = source[index];
-    if (std::isspace(static_cast<unsigned char>(value)) != 0) {
-      ++index;
-      continue;
-    }
-    if (value == '/' && index + 1 < source.size() && source[index + 1] == '/') {
-      index = source.find('\n', index + 2);
-      if (index == std::string_view::npos) {
-        break;
-      }
-      continue;
-    }
-    if (value == '/' && index + 1 < source.size() && source[index + 1] == '*') {
-      const auto end = source.find("*/", index + 2);
-      if (end == std::string_view::npos) {
-        result.push_back(
-            {Token::Kind::other, source.substr(start), start, source.size()});
-      }
-      index = end == std::string_view::npos ? source.size() : end + 2;
-      continue;
-    }
-    if (std::isdigit(static_cast<unsigned char>(value)) ||
-        (value == '.' && index + 1 < source.size() &&
-         std::isdigit(static_cast<unsigned char>(source[index + 1])))) {
-      while (index < source.size() &&
-             (std::isdigit(static_cast<unsigned char>(source[index])) ||
-              source[index] == '.')) {
-        ++index;
-      }
-      if (index < source.size() &&
-          (source[index] == 'e' || source[index] == 'E')) {
-        auto exponent = index + 1;
-        if (exponent < source.size() &&
-            (source[exponent] == '+' || source[exponent] == '-')) {
-          ++exponent;
-        }
-        const auto digits = exponent;
-        while (exponent < source.size() &&
-               std::isdigit(static_cast<unsigned char>(source[exponent]))) {
-          ++exponent;
-        }
-        if (exponent != digits) {
-          index = exponent;
-        }
-      }
-      result.push_back({Token::Kind::other, source.substr(start, index - start),
-                        start, index});
-      continue;
-    }
-    if (is_identifier_start(value)) {
-      ++index;
-      while (index < source.size() && is_identifier_continue(source[index])) {
-        ++index;
-      }
-      result.push_back({Token::Kind::identifier,
-                        source.substr(start, index - start), start, index});
-      continue;
-    }
-    if (value == '"' || value == '\'') {
-      const char quote = value;
-      ++index;
-      while (index < source.size()) {
-        if (source[index] == '\\' && index + 1 < source.size()) {
-          index += 2;
-        } else if (source[index++] == quote) {
-          break;
-        }
-      }
-      result.push_back({Token::Kind::string,
-                        source.substr(start, index - start), start, index});
-      continue;
-    }
-    ++index;
-    result.push_back({value == '.' || value == ';' || value == '{' ||
-                              value == '}' || value == '<' || value == '>' ||
-                              value == '=' || value == '(' || value == ')' ||
-                              value == '[' || value == ']' || value == ',' ||
-                              value == '+' || value == '-' || value == '*' ||
-                              value == '/' || value == '^'
-                          ? Token::Kind::symbol
-                          : Token::Kind::other,
-                      source.substr(start, 1), start, index});
-  }
-  return result;
-}
-
-std::string mask_comments(std::string_view source) {
-  std::string result{source};
-  bool in_string = false;
-  bool in_character = false;
-  bool escaped = false;
-  for (std::size_t index = 0; index < result.size(); ++index) {
-    if (in_string || in_character) {
-      if (escaped) {
-        escaped = false;
-      } else if (result[index] == '\\') {
-        escaped = true;
-      } else if ((in_string && result[index] == '"') ||
-                 (in_character && result[index] == '\'')) {
-        in_string = false;
-        in_character = false;
-      }
-      continue;
-    }
-    if (result[index] == '"') {
-      in_string = true;
-      continue;
-    }
-    if (result[index] == '\'') {
-      in_character = true;
-      continue;
-    }
-    if (result[index] == '/' && index + 1 < result.size() &&
-        result[index + 1] == '/') {
-      while (index < result.size() && result[index] != '\n') {
-        result[index++] = ' ';
-      }
-      if (index == result.size()) {
-        break;
-      }
-    } else if (result[index] == '/' && index + 1 < result.size() &&
-               result[index + 1] == '*') {
-      result[index++] = ' ';
-      result[index++] = ' ';
-      while (index < result.size()) {
-        if (result[index] == '*' && index + 1 < result.size() &&
-            result[index + 1] == '/') {
-          result[index++] = ' ';
-          result[index] = ' ';
-          break;
-        }
-        if (result[index] != '\n') {
-          result[index] = ' ';
-        }
-        ++index;
-      }
-    }
-  }
-  return result;
-}
-
-std::string trim(std::string value) {
-  const auto first = std::find_if_not(value.begin(), value.end(), [](char ch) {
-    return std::isspace(static_cast<unsigned char>(ch)) != 0;
-  });
-  const auto last = std::find_if_not(value.rbegin(), value.rend(), [](char ch) {
-                      return std::isspace(static_cast<unsigned char>(ch)) != 0;
-                    }).base();
-  if (first >= last) {
-    return {};
-  }
-  return {first, last};
-}
+using chaiscript::parser::document_detail::Token;
+using chaiscript::parser::document_detail::tokenize;
 
 std::string qualified_name(std::string_view namespace_path,
                            std::string_view name) {
@@ -199,19 +27,7 @@ std::string qualified_name(std::string_view namespace_path,
              : std::string{namespace_path} + "." + std::string{name};
 }
 
-std::string namespace_path(const std::vector<std::string>& parts) {
-  std::string result;
-  for (const auto& part : parts) {
-    if (!result.empty()) {
-      result += '.';
-    }
-    result += part;
-  }
-  return result;
-}
-
 struct TypeInfo {
-  std::string name;
   std::optional<VariableType> expected_type;
   std::optional<units::precise_unit> dimension;
 };
@@ -225,7 +41,7 @@ std::optional<TypeInfo> parse_type(std::string_view name) {
       {"Torque", N * m},         {"MoI", kg * m * m},  {"Current", A},
       {"KT", N * m / A},         {"KV", V / (rad / s)}};
   if (auto found = scalar_types.find(name); found != scalar_types.end()) {
-    return TypeInfo{std::string{name}, VariableType::quantity,
+    return TypeInfo{VariableType::quantity,
                     units::precise_unit{found->second.base_units()}};
   }
   static const std::map<std::string_view, VariableType> geometry_types{
@@ -237,38 +53,84 @@ std::optional<TypeInfo> parse_type(std::string_view name) {
       {"Rectangle", VariableType::rectangle},
       {"Ellipse", VariableType::ellipse}};
   if (auto found = geometry_types.find(name); found != geometry_types.end()) {
-    return TypeInfo{std::string{name}, found->second, std::nullopt};
+    return TypeInfo{found->second, std::nullopt};
   }
   return std::nullopt;
 }
 
-std::string remove_whitespace(std::string_view value) {
-  std::string result;
-  for (const auto ch : value) {
-    if (std::isspace(static_cast<unsigned char>(ch)) == 0) {
-      result += ch;
-    }
-  }
-  return result;
-}
-
-void validate_document_name(const std::string& name, bool nested) {
+void validate_document_name(const std::string& name) {
   if (!chaiscript::Name_Validator::valid_object_name(name)) {
     throw std::invalid_argument("reserved expression identifier: " + name);
   }
   detail::Variables identifiers;
-  detail::store_variable(identifiers, name, units::precise_measurement{},
-                         nullptr, {}, {}, nested);
+  detail::store_variable(identifiers, name, units::precise_measurement{});
 }
 
 class DocumentParser {
  public:
   explicit DocumentParser(std::string_view source)
-      : m_source{source}, m_tokens{tokenize(source)} {}
+      : m_ast{chaiscript::parser::Document_Parser{
+            source, [](std::string_view name) {
+              return choreo::expression::unit_registry().contains(
+                  std::string{name});
+            }}.parse()} {}
 
   std::vector<VariableDocumentDeclaration> parse() {
-    parse_scope({}, false);
-    return std::move(m_declarations);
+    for (const auto& entry : m_ast.namespaces) {
+      m_namespaces.insert(entry.path);
+      m_namespace_ranges.try_emplace(entry.path, entry.start, entry.end);
+    }
+    std::vector<VariableDocumentDeclaration> declarations;
+    for (const auto& node : m_ast.declarations) {
+      const auto id = "document@" + std::to_string(node.start);
+      const auto full_name = qualified_name(node.namespace_path, node.name);
+      const VariableDocumentSourceRange range{node.start, node.end};
+      std::optional<VariableDocumentDiagnostic> diagnostic;
+      if (!node.name.empty() && m_owners.contains(full_name)) {
+        diagnostic = VariableDocumentDiagnostic{
+            VariableDocumentDiagnostic::Kind::duplicate,
+            "duplicate declaration; the first declaration owns '" + full_name +
+                "'",
+            range};
+      } else {
+        if (!node.name.empty())
+          m_owners.emplace(full_name, declarations.size());
+        std::optional<TypeInfo> type;
+        if (node.quantity && node.error.empty()) {
+          auto unit = units::unit_from_string(node.unit);
+          if (!node.unit.empty() && units::is_valid(unit) &&
+              !units::is_error(unit)) {
+            type = TypeInfo{VariableType::quantity,
+                            units::precise_unit{unit.base_units()}};
+          }
+        } else if (!node.type.empty()) {
+          type = parse_type(node.type);
+        }
+        if (!node.error.empty()) {
+          const auto error_range =
+              node.error_range
+                  ? VariableDocumentSourceRange{node.error_range->first,
+                                                node.error_range->second}
+                  : range;
+          diagnostic = VariableDocumentDiagnostic{
+              node.expression_error
+                  ? VariableDocumentDiagnostic::Kind::evaluation
+                  : VariableDocumentDiagnostic::Kind::syntax,
+              node.error, error_range};
+        } else if (!type) {
+          diagnostic = VariableDocumentDiagnostic{
+              VariableDocumentDiagnostic::Kind::invalid_type,
+              node.quantity ? "invalid Quantity unit expression"
+                            : "unsupported declaration type: " + node.type,
+              range};
+        } else {
+          m_types.emplace(id, std::move(*type));
+        }
+      }
+      declarations.push_back({id, node.namespace_path, node.name, node.type,
+                              node.expression, range, std::move(diagnostic)});
+    }
+    return declarations;
   }
 
   const std::map<std::string, std::size_t>& owners() const { return m_owners; }
@@ -277,221 +139,10 @@ class DocumentParser {
       const {
     return m_namespace_ranges;
   }
-
- private:
-  void add_error(std::string id, std::string path, std::string name,
-                 std::string type, std::string expression, std::size_t start,
-                 std::size_t end, VariableDocumentDiagnostic::Kind kind,
-                 std::string message) {
-    VariableDocumentDeclaration declaration{
-        std::move(id),
-        std::move(path),
-        std::move(name),
-        std::move(type),
-        std::move(expression),
-        {start, end},
-        VariableDocumentDiagnostic{kind, std::move(message), {start, end}}};
-    m_declarations.push_back(std::move(declaration));
-  }
-
-  void parse_scope(std::vector<std::string> scope, bool enclosed) {
-    while (m_position < m_tokens.size()) {
-      const auto& token = m_tokens[m_position];
-      if (token.text == ";") {
-        ++m_position;
-        continue;
-      }
-      if (token.text == "}") {
-        if (enclosed) {
-          ++m_position;
-          return;
-        }
-        add_error("document@" + std::to_string(token.start), {}, {}, {}, {},
-                  token.start, token.end,
-                  VariableDocumentDiagnostic::Kind::syntax,
-                  "unmatched closing namespace brace");
-        ++m_position;
-        continue;
-      }
-      if (token.kind == Token::Kind::identifier && token.text == "namespace") {
-        parse_namespace(scope);
-        continue;
-      }
-      parse_declaration(scope);
-    }
-    if (enclosed) {
-      const auto offset = m_source.size();
-      add_error("document@" + std::to_string(offset), namespace_path(scope), {},
-                {}, {}, offset, offset,
-                VariableDocumentDiagnostic::Kind::syntax,
-                "namespace is missing its closing brace");
-    }
-  }
-
-  void parse_namespace(const std::vector<std::string>& scope) {
-    const auto keyword = m_tokens[m_position++];
-    if (m_position + 1 >= m_tokens.size() ||
-        m_tokens[m_position].kind != Token::Kind::identifier ||
-        m_tokens[m_position + 1].text != "{") {
-      while (m_position < m_tokens.size() && m_tokens[m_position].text != ";" &&
-             m_tokens[m_position].text != "}") {
-        ++m_position;
-      }
-      const auto end =
-          m_position < m_tokens.size() && m_tokens[m_position].text == ";"
-              ? m_tokens[m_position++].end
-              : keyword.end;
-      add_error("document@" + std::to_string(keyword.start),
-                namespace_path(scope), {}, {}, {}, keyword.start, end,
-                VariableDocumentDiagnostic::Kind::syntax,
-                "expected namespace name followed by '{'");
-      return;
-    }
-    auto nested = scope;
-    nested.emplace_back(m_tokens[m_position].text);
-    const auto path = namespace_path(nested);
-    m_namespaces.insert(path);
-    auto [range, inserted] = m_namespace_ranges.emplace(
-        path, VariableDocumentSourceRange{keyword.start,
-                                          m_tokens[m_position + 1].end});
-    m_position += 2;
-    parse_scope(std::move(nested), true);
-    if (inserted) {
-      range->second.end = m_position < m_tokens.size()
-                              ? m_tokens[m_position - 1].end
-                              : m_source.size();
-    }
-  }
-
-  void parse_declaration(const std::vector<std::string>& scope) {
-    const auto first = m_position;
-    auto terminator = m_position;
-    while (terminator < m_tokens.size() && m_tokens[terminator].text != ";" &&
-           m_tokens[terminator].text != "}") {
-      ++terminator;
-    }
-    const bool semicolon =
-        terminator < m_tokens.size() && m_tokens[terminator].text == ";";
-    const auto start = m_tokens[first].start;
-    const auto end = semicolon                      ? m_tokens[terminator].end
-                     : terminator < m_tokens.size() ? m_tokens[terminator].start
-                                                    : m_source.size();
-    const auto path = namespace_path(scope);
-    const auto id = "document@" + std::to_string(start);
-
-    std::size_t name_index = first + 1;
-    bool quantity_type = m_tokens[first].text == "Quantity";
-    std::size_t type_end = first + 1;
-    std::string type_name{m_tokens[first].text};
-    std::string quantity_unit;
-    bool valid_quantity_syntax = true;
-    if (quantity_type) {
-      if (type_end >= terminator || m_tokens[type_end].text != "<") {
-        valid_quantity_syntax = false;
-      } else {
-        std::size_t closing = type_end + 1;
-        int depth = 1;
-        for (; closing < terminator && depth > 0; ++closing) {
-          if (m_tokens[closing].text == "<") {
-            ++depth;
-          } else if (m_tokens[closing].text == ">") {
-            --depth;
-          }
-        }
-        if (depth != 0) {
-          valid_quantity_syntax = false;
-        } else {
-          const auto close_index = closing - 1;
-          quantity_unit = trim(mask_comments(m_source.substr(
-              m_tokens[type_end].end,
-              m_tokens[close_index].start - m_tokens[type_end].end)));
-          type_name = "Quantity<" + remove_whitespace(quantity_unit) + ">";
-          name_index = closing;
-        }
-      }
-    }
-    if (name_index < terminator &&
-        m_tokens[name_index].kind == Token::Kind::identifier) {
-      const std::string name{m_tokens[name_index].text};
-      const auto full_name = qualified_name(path, name);
-      const auto existing = m_owners.find(full_name);
-      const auto own_index = m_declarations.size();
-      if (existing != m_owners.end()) {
-        add_error(id, path, name, type_name, {}, start, end,
-                  VariableDocumentDiagnostic::Kind::duplicate,
-                  "duplicate declaration; the first declaration owns '" +
-                      full_name + "'");
-      } else {
-        m_owners.emplace(full_name, own_index);
-        const auto expression_end =
-            semicolon ? m_tokens[terminator].start : end;
-        const auto expression_start = name_index + 1 < terminator
-                                          ? m_tokens[name_index + 1].end
-                                          : expression_end;
-        const auto expression = trim(mask_comments(m_source.substr(
-            expression_start, expression_end - expression_start)));
-        std::optional<TypeInfo> type;
-        if (quantity_type && valid_quantity_syntax && !quantity_unit.empty()) {
-          try {
-            auto unit = units::unit_from_string(quantity_unit);
-            if (units::is_valid(unit) && !units::is_error(unit)) {
-              type = TypeInfo{type_name, VariableType::quantity,
-                              units::precise_unit{unit.base_units()}};
-            }
-          } catch (const std::exception&) {
-          }
-        } else if (!quantity_type) {
-          type = parse_type(type_name);
-        }
-        if (!semicolon) {
-          add_error(id, path, name, type_name, expression, start, end,
-                    VariableDocumentDiagnostic::Kind::syntax,
-                    "declaration must end with a semicolon");
-        } else if (!type) {
-          add_error(id, path, name, type_name, expression, start, end,
-                    VariableDocumentDiagnostic::Kind::invalid_type,
-                    quantity_type
-                        ? "invalid Quantity unit expression"
-                        : "unsupported declaration type: " + type_name);
-        } else if (name_index + 1 >= terminator ||
-                   m_tokens[name_index + 1].text != "=" || expression.empty()) {
-          add_error(id, path, name, type_name, expression, start, end,
-                    VariableDocumentDiagnostic::Kind::syntax,
-                    "expected an initializer after '='");
-        } else {
-          m_declarations.push_back({id,
-                                    path,
-                                    name,
-                                    type_name,
-                                    expression,
-                                    {start, end},
-                                    std::nullopt});
-          m_types.emplace(id, std::move(*type));
-        }
-      }
-    } else {
-      add_error(id, path, {}, type_name, {}, start, end,
-                VariableDocumentDiagnostic::Kind::syntax,
-                "expected a declaration name");
-    }
-    if (semicolon) {
-      m_position = terminator + 1;
-    } else if (terminator < m_tokens.size() &&
-               m_tokens[terminator].text == "}") {
-      m_position = terminator;
-    } else {
-      m_position = m_tokens.size();
-    }
-  }
-
- public:
   const std::map<std::string, TypeInfo>& types() const { return m_types; }
 
  private:
-  std::string_view m_source;
-  std::vector<Token> m_tokens;
-  std::size_t m_position = 0;
-  std::vector<VariableDocumentDeclaration> m_declarations;
+  chaiscript::parser::Document_AST m_ast;
   std::map<std::string, std::size_t> m_owners;
   std::map<std::string, TypeInfo> m_types;
   std::set<std::string> m_namespaces;
@@ -513,24 +164,12 @@ std::set<std::string> builtin_names(const EvaluationContext& context) {
   return result;
 }
 
-std::string resolve_expression(const VariableDocumentDeclaration& declaration,
-                               const std::map<std::string, std::size_t>& owners,
-                               const std::set<std::string>& namespaces,
-                               const std::set<std::string>& builtins,
-                               std::set<std::size_t>& dependencies) {
+std::set<std::size_t> find_document_dependencies(
+    const VariableDocumentDeclaration& declaration,
+    const std::map<std::string, std::size_t>& owners,
+    const std::set<std::string>& builtins) {
   const auto tokens = tokenize(declaration.expression);
-  std::vector<std::pair<Token, std::string>> replacements;
-  std::vector<std::string> scopes;
-  std::size_t start = 0;
-  while (start < declaration.namespace_path.size()) {
-    const auto end = declaration.namespace_path.find('.', start);
-    scopes.push_back(declaration.namespace_path.substr(
-        start, end == std::string::npos ? std::string::npos : end - start));
-    if (end == std::string::npos) {
-      break;
-    }
-    start = end + 1;
-  }
+  std::set<std::size_t> dependencies;
   for (std::size_t index = 0; index < tokens.size(); ++index) {
     const auto& token = tokens[index];
     if (token.kind != Token::Kind::identifier) {
@@ -551,32 +190,9 @@ std::string resolve_expression(const VariableDocumentDeclaration& declaration,
         builtins.contains(std::string{token.text})) {
       continue;
     }
-    // Resolve only the receiver/root, never geometry method names. Namespace
-    // receivers use the same lexical lookup as ordinary variable receivers.
-    std::string found_path;
-    for (std::size_t remaining = scopes.size() + 1; remaining > 0;
-         --remaining) {
-      const auto prefix_count = remaining - 1;
-      std::string candidate;
-      for (std::size_t part = 0; part < prefix_count; ++part) {
-        if (!candidate.empty()) {
-          candidate += '.';
-        }
-        candidate += scopes[part];
-      }
-      if (!candidate.empty()) {
-        candidate += '.';
-      }
-      candidate += token.text;
-      if (owners.contains(candidate) || namespaces.contains(candidate)) {
-        found_path = std::move(candidate);
-        break;
-      }
-    }
-    if (found_path.empty()) {
-      continue;
-    }
-    auto prefix = found_path + explicit_path.substr(token.text.size());
+    // A dotted path may end in geometry members or methods rather than a
+    // variable; the longest declared prefix is its dependency.
+    auto prefix = std::move(explicit_path);
     while (true) {
       if (auto found = owners.find(prefix); found != owners.end()) {
         dependencies.insert(found->second);
@@ -588,15 +204,8 @@ std::string resolve_expression(const VariableDocumentDeclaration& declaration,
       }
       prefix.resize(separator);
     }
-    replacements.emplace_back(token, std::move(found_path));
   }
-  std::string result{declaration.expression};
-  for (auto replacement = replacements.rbegin();
-       replacement != replacements.rend(); ++replacement) {
-    result.replace(replacement->first.start, replacement->first.text.size(),
-                   replacement->second);
-  }
-  return result;
+  return dependencies;
 }
 
 void set_diagnostic(VariableDocumentDeclaration& declaration,
@@ -627,7 +236,7 @@ VariableDocumentResult evaluate_variable_document(
       continue;
     }
     try {
-      validate_document_name(declaration.name, false);
+      validate_document_name(declaration.name);
     } catch (const std::logic_error&) {
       builtins.insert(declaration.name);
     }
@@ -638,9 +247,13 @@ VariableDocumentResult evaluate_variable_document(
   for (const auto& path : namespaces) {
     try {
       const auto separator = path.rfind('.');
-      validate_document_name(
-          separator == std::string::npos ? path : path.substr(separator + 1),
-          separator != std::string::npos);
+      const auto name =
+          separator == std::string::npos ? path : path.substr(separator + 1);
+      validate_document_name(name);
+      if (builtins.contains(name)) {
+        throw std::invalid_argument("namespace collides with a built-in: " +
+                                    name);
+      }
     } catch (const std::logic_error& error) {
       invalid_namespaces.emplace(path, result.declarations.size());
       const auto range = parser.namespace_ranges().at(path);
@@ -674,34 +287,21 @@ VariableDocumentResult evaluate_variable_document(
       const auto separator = scope.rfind('.');
       scope = separator == std::string::npos ? "" : scope.substr(0, separator);
     }
-    if (!declaration.diagnostic) {
-      scope = declaration.namespace_path;
-      while (!scope.empty()) {
-        const auto separator = scope.rfind('.');
-        const auto parent =
-            separator == std::string::npos ? "" : scope.substr(0, separator);
-        const auto ancestor = qualified_name(parent, declaration.name);
-        if (owners.contains(ancestor)) {
-          set_diagnostic(
-              declaration, VariableDocumentDiagnostic::Kind::duplicate,
-              "declaration shadows enclosing declaration: " + ancestor);
-          break;
-        }
-        scope = parent;
-      }
-    }
     if (declaration.diagnostic) {
       continue;
     }
     try {
-      validate_document_name(declaration.name,
-                             !declaration.namespace_path.empty());
+      validate_document_name(declaration.name);
+      if (builtins.contains(declaration.name)) {
+        throw std::invalid_argument("declaration collides with a built-in: " +
+                                    declaration.name);
+      }
       std::size_t start = 0;
       while (start < declaration.namespace_path.size()) {
         const auto end = declaration.namespace_path.find('.', start);
         const auto part = declaration.namespace_path.substr(
             start, end == std::string::npos ? std::string::npos : end - start);
-        validate_document_name(part, start != 0);
+        validate_document_name(part);
         if (end == std::string::npos) {
           break;
         }
@@ -725,73 +325,23 @@ VariableDocumentResult evaluate_variable_document(
                      "declaration has no supported type");
       continue;
     }
-    const auto path =
-        qualified_name(declaration.namespace_path, declaration.name);
-    if (declaration.namespace_path.empty() && builtins.contains(path)) {
-      set_diagnostic(declaration, VariableDocumentDiagnostic::Kind::evaluation,
-                     "top-level declaration collides with a built-in: " + path);
+    auto references = find_document_dependencies(declaration, owners, builtins);
+    dependencies[index].insert(references.begin(), references.end());
+    const auto forward = references.lower_bound(index);
+    if (forward != references.end()) {
+      const auto& referenced = result.declarations[*forward];
+      set_diagnostic(
+          declaration, VariableDocumentDiagnostic::Kind::forward_reference,
+          "declaration must appear before it is referenced: " +
+              qualified_name(referenced.namespace_path, referenced.name));
       continue;
     }
-    auto expression = resolve_expression(declaration, owners, namespaces,
-                                         builtins, dependencies[index]);
     definitions[index] = VariableDefinition{declaration.id,
                                             declaration.namespace_path,
                                             declaration.name,
-                                            std::move(expression),
+                                            declaration.expression,
                                             type->second.expected_type,
                                             type->second.dimension};
-  }
-
-  // Detect dependency cycles before the atomic evaluator is invoked so they
-  // can be reported per declaration without discarding independent values.
-  std::vector<int> discovery(result.declarations.size(), -1);
-  std::vector<int> low(result.declarations.size());
-  std::vector<bool> on_stack(result.declarations.size());
-  std::vector<std::size_t> stack;
-  int next_discovery = 0;
-  std::function<void(std::size_t)> visit = [&](std::size_t node) {
-    discovery[node] = low[node] = next_discovery++;
-    stack.push_back(node);
-    on_stack[node] = true;
-    for (const auto dependency : dependencies[node]) {
-      if (dependency >= result.declarations.size()) {
-        continue;
-      }
-      if (discovery[dependency] == -1) {
-        visit(dependency);
-        low[node] = (std::min)(low[node], low[dependency]);
-      } else if (on_stack[dependency]) {
-        low[node] = (std::min)(low[node], discovery[dependency]);
-      }
-    }
-    if (low[node] != discovery[node]) {
-      return;
-    }
-    std::vector<std::size_t> component;
-    while (!stack.empty()) {
-      const auto member = stack.back();
-      stack.pop_back();
-      on_stack[member] = false;
-      component.push_back(member);
-      if (member == node) {
-        break;
-      }
-    }
-    const bool self_cycle =
-        component.size() == 1 &&
-        dependencies[component.front()].contains(component.front());
-    if (component.size() > 1 || self_cycle) {
-      for (const auto member : component) {
-        set_diagnostic(result.declarations[member],
-                       VariableDocumentDiagnostic::Kind::cyclic_dependency,
-                       "declaration participates in a dependency cycle");
-      }
-    }
-  };
-  for (std::size_t index = 0; index < result.declarations.size(); ++index) {
-    if (discovery[index] == -1) {
-      visit(index);
-    }
   }
 
   auto propagate_unavailable = [&] {

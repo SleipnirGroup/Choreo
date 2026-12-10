@@ -12,10 +12,10 @@ function typed(node: TypeDeclaration) {
 }
 
 test("parses multiline declarations, built-in types, and geometry names", () => {
-  const source = `LinVel speed = 3 m / s;
-Pose pose = Pose(1 m, 2 m, 0 rad);
-Current motorCurrent = 12 A;
-Quantity<kg * m^2 / s^2> torque = 3 kg * m^2 / s^2;`;
+  const source = `speed: LinVel = 3 m / s;
+pose: Pose = Pose(1 m, 2 m, 0 rad);
+motorCurrent: Current = 12 A;
+torque: Quantity("kg * m^2 / s^2") = 3 kg * m^2 / s^2;`;
   const result = parseDeclarationDocument(source);
   assert.equal(result.diagnostics.length, 0);
   assert.equal(result.declarations.length, 4);
@@ -28,8 +28,8 @@ Quantity<kg * m^2 / s^2> torque = 3 kg * m^2 / s^2;`;
   assert.deepEqual(typed(declarations[0]), {
     kind: "named",
     name: "LinVel",
-    from: 0,
-    to: 6
+    from: 7,
+    to: 13
   });
   assert.deepEqual(typed(declarations[1]).kind, "named");
   assert.equal(typed(declarations[2]).kind, "named");
@@ -67,9 +67,9 @@ Quantity<kg * m^2 / s^2> torque = 3 kg * m^2 / s^2;`;
 
 test("parses nested namespaces and returns UTF-16 ranges", () => {
   const source = `namespace robot {
-  Mass mass = 60 kg;
+  mass: Mass = 60 kg;
   namespace geometry {
-    Translation offset = Translation(1 m, 2 m);
+    offset: Translation = Translation(1 m, 2 m);
   }
 }`;
   const result = parseDeclarationDocument(source);
@@ -84,20 +84,20 @@ test("parses nested namespaces and returns UTF-16 ranges", () => {
   assert.deepEqual(declaration.namespace, ["robot", "geometry"]);
   assert.equal(
     source.slice(declaration.from, declaration.to),
-    "Translation offset = Translation(1 m, 2 m);"
+    "offset: Translation = Translation(1 m, 2 m);"
   );
 
-  const validUnicode = parseDeclarationDocument(`// 😀\nNumber value = 2;`);
+  const validUnicode = parseDeclarationDocument(`// 😀\nvalue: Number = 2;`);
   const unicodeDeclaration = validUnicode.declarations[0] as TypeDeclaration;
   assert.equal(unicodeDeclaration.from, 6);
   assert.equal(validUnicode.diagnostics.length, 0);
 });
 
 test("comments are ignored between tokens and strings do not start comments", () => {
-  const source = `/* before */ Quantity<
-    kg /* unit */ * m^2 // line comment
-  > /* type/name */ torque = /* initializer */ 3 kg * m^2; // after
-Number label = "/* not a comment */"; // trailing
+  const source = `/* before */ torque /* name */ : Quantity(
+    "kg * m^2" /* unit */
+  ) = /* initializer */ 3 kg * m^2; // after
+label: Number = "/* not a comment */"; // trailing
 `;
   const result = parseDeclarationDocument(source);
   assert.equal(result.diagnostics.length, 0);
@@ -116,12 +116,12 @@ Number label = "/* not a comment */"; // trailing
 });
 
 test("reports per-declaration syntax eligibility and recovers at semicolon or brace", () => {
-  const source = `Length bad = ;
-Number good = 2;
+  const source = `bad: Length = ;
+good: Number = 2;
 namespace nested {
-  Quantity<m/s> broken = 1 + ;
-  Length after = 1 in;
-  Mass missing = 1
+  broken: Quantity("m/s") = 1 + ;
+  after: Length = 1 in;
+  missing: Mass = 1
 }`;
   const result = parseDeclarationDocument(source);
   const top = result.declarations[0] as TypeDeclaration;
@@ -139,9 +139,9 @@ namespace nested {
   );
 });
 
-test("rejects malformed unit expressions and reports unterminated namespaces", () => {
+test("rejects empty unit annotations and reports unterminated namespaces", () => {
   const result = parseDeclarationDocument(
-    "Quantity<kg + *> bad = 1; namespace open { Number value = 1;"
+    'bad: Quantity("") = 1; namespace open { value: Number = 1;'
   );
   assert.equal((result.declarations[0] as TypeDeclaration).eligible, false);
   assert.ok(
@@ -157,9 +157,9 @@ test("rejects malformed unit expressions and reports unterminated namespaces", (
 });
 
 test("validates initializer syntax and recovers to following declarations", () => {
-  const source = `Length invalid = 3 /* preserve offsets */ + * 2;
-Length valid = 28 in;
-Quantity<m/s> speed = 3 m / s;`;
+  const source = `invalid: Length = 3 /* preserve offsets */ + * 2;
+valid: Length = 28 in;
+speed: Quantity("m/s") = 3 m / s;`;
   const result = parseDeclarationDocument(source);
   assert.equal(result.declarations.length, 3);
   const [invalid, valid, speed] = result.declarations as TypeDeclaration[];
@@ -180,8 +180,58 @@ Quantity<m/s> speed = 3 m / s;`;
   );
 });
 
-test("accepts a catalog unit predicate for initializers and Quantity types", () => {
-  const source = `Quantity<meters / seconds> speed = 3 meters / seconds;`;
+test("places missing semicolons on the following token without masking errors", () => {
+  const source = `// 😀
+width: Length = 2 m
+bad: Length = 1 + * 2;
+valid: Length = 3 m;`;
+  const result = parseDeclarationDocument(source);
+  const [width, bad, valid] = result.declarations as TypeDeclaration[];
+  assert.deepEqual(
+    [width.name, bad.name, valid.name],
+    ["width", "bad", "valid"]
+  );
+  const missing = width.diagnostics.find(
+    (item) => item.code === "missing-semicolon"
+  );
+  assert.ok(missing);
+  assert.equal(source.slice(missing.from, missing.to), "bad");
+  const invalid = bad.diagnostics.find(
+    (item) => item.code === "invalid-initializer"
+  );
+  assert.ok(invalid);
+  assert.equal(source.slice(invalid.from, invalid.to), "*");
+  assert.equal(valid.eligible, true);
+
+  const incomplete = parseDeclarationDocument("width: Length = 1 + *");
+  assert.ok(
+    incomplete.diagnostics.some((item) => item.code === "invalid-initializer")
+  );
+  const eof = incomplete.diagnostics.find(
+    (item) => item.code === "missing-semicolon"
+  );
+  assert.deepEqual([eof?.from, eof?.to], [21, 21]);
+});
+
+test("recovers before namespaces and marks a closing brace", () => {
+  const source = `width: Length = 2 m
+namespace field { height: Length = 3 m
+}`;
+  const result = parseDeclarationDocument(source);
+  const width = result.declarations[0] as TypeDeclaration;
+  const namespace = result.declarations[1] as DeclarationNamespace;
+  const height = namespace.declarations[0] as TypeDeclaration;
+  const ranges = [width, height].map((node) =>
+    node.diagnostics.find((item) => item.code === "missing-semicolon")
+  );
+  assert.deepEqual(
+    ranges.map((item) => source.slice(item!.from, item!.to)),
+    ["namespace", "}"]
+  );
+});
+
+test("accepts a catalog unit predicate for initializers", () => {
+  const source = `speed: Quantity("meters / seconds") = 3 meters / seconds;`;
   const result = parseDeclarationDocument(source, {
     isUnit: (name) => name === "meters" || name === "seconds"
   });
@@ -189,11 +239,48 @@ test("accepts a catalog unit predicate for initializers and Quantity types", () 
   assert.equal((result.declarations[0] as TypeDeclaration).eligible, true);
 });
 
+test("keeps unit text opaque and retains names in malformed declarations", () => {
+  const result = parseDeclarationDocument(
+    'speed: Quantity("kg/m3") = 1; owned: = 2; owned: Length = 3 m;'
+  );
+  const [speed, malformed, duplicate] =
+    result.declarations as TypeDeclaration[];
+  assert.equal(speed.eligible, true);
+  assert.equal(speed.type?.kind, "quantity");
+  if (speed.type?.kind === "quantity") {
+    assert.equal(speed.type.unitExpression, "kg/m3");
+  }
+  assert.equal(malformed.name, "owned");
+  assert.equal(malformed.eligible, false);
+  assert.equal(duplicate.name, "owned");
+  assert.equal(
+    (
+      parseDeclarationDocument("Length width = 2 m;")
+        .declarations[0] as TypeDeclaration
+    ).eligible,
+    false
+  );
+});
+
+test("recovers after an unterminated unit string", () => {
+  const result = parseDeclarationDocument(
+    'broken: Quantity("m/s; valid: Length = 2 m;'
+  );
+  assert.ok(
+    result.diagnostics.some((item) => item.code === "unterminated-string")
+  );
+  const [broken, valid] = result.declarations as TypeDeclaration[];
+  assert.equal(broken.name, "broken");
+  assert.equal(broken.eligible, false);
+  assert.equal(valid.name, "valid");
+  assert.equal(valid.eligible, true);
+});
+
 test("propagates unexpected catalog failures", () => {
   const failure = new Error("catalog unavailable");
   assert.throws(
     () =>
-      parseDeclarationDocument("Quantity<m> length = 1 m;", {
+      parseDeclarationDocument('length: Quantity("m") = 1 m;', {
         isUnit: () => {
           throw failure;
         }
@@ -204,7 +291,7 @@ test("propagates unexpected catalog failures", () => {
 
 test("ignores empty declarations between valid declarations", () => {
   const result = parseDeclarationDocument(
-    "; Length width = 1 m; ; namespace field { ; Length height = 2 m; }"
+    "; width: Length = 1 m; ; namespace field { ; height: Length = 2 m; }"
   );
   assert.deepEqual(result.diagnostics, []);
   assert.equal(result.declarations.length, 2);

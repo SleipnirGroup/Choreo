@@ -227,7 +227,7 @@ export default function ExpressionInput({
       scrollIntoView: true
     });
     setCompletion(null);
-    setSnippet(nextSnippet);
+    if (nextSnippet) setSnippet(nextSnippet);
     setDismissed(false);
     manualRef.current = false;
     setManual(false);
@@ -352,6 +352,27 @@ export default function ExpressionInput({
         if (editorRef.current) startCompletion(editorRef.current);
         return;
       }
+      const editor = editorRef.current;
+      const status = editor ? completionStatus(editor.state) : null;
+      const hasPopup = Boolean(
+        editor?.dom.querySelector(".cm-tooltip-autocomplete")
+      );
+      if (
+        event.key === "Tab" &&
+        !event.shiftKey &&
+        !event.ctrlKey &&
+        !event.altKey &&
+        !event.metaKey
+      ) {
+        if (status === "pending" && (hasPopup || manual)) {
+          event.preventDefault();
+          return;
+        }
+        if (status === "active" && editor && acceptCompletion(editor)) {
+          event.preventDefault();
+          return;
+        }
+      }
       if (event.key === "Tab" && snippet) {
         event.preventDefault();
         const next = nextSnippetStop(snippet, event.shiftKey);
@@ -388,11 +409,6 @@ export default function ExpressionInput({
         setManual(false);
         return;
       }
-      const editor = editorRef.current;
-      const status = editor ? completionStatus(editor.state) : null;
-      const hasPopup = Boolean(
-        editor?.dom.querySelector(".cm-tooltip-autocomplete")
-      );
       if (
         status === "pending" &&
         (hasPopup || manual) &&
@@ -401,11 +417,6 @@ export default function ExpressionInput({
         )
       ) {
         event.preventDefault();
-        return;
-      }
-      if (status === "active" && event.key === "Tab" && editor) {
-        event.preventDefault();
-        acceptCompletion(editor);
         return;
       }
       if (event.key === "Enter") {

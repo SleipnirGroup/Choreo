@@ -351,9 +351,16 @@ export class ExpressionLanguageClient {
           });
         }
         if (this.variableDocument !== null) {
-          await this.request("expression/setVariableDocument", {
-            source: this.variableDocument
-          });
+          const restored = record(
+            await this.request("expression/setVariableDocument", {
+              source: this.variableDocument
+            })
+          );
+          if (array(restored.diagnostics).length !== 0) {
+            throw new Error(
+              "The published variable document could not be restored"
+            );
+          }
         }
         if (this.declarations !== null) {
           await this.request("expression/setDeclarations", {
@@ -445,7 +452,7 @@ export class ExpressionLanguageClient {
   }
 
   /**
-   * Partially evaluates a variable document and publishes its valid definitions.
+   * Publishes a variable document only when it has no diagnostics.
    * Requests are serialized so older drafts cannot replace newer ones.
    */
   async setVariableDocument(
@@ -458,11 +465,6 @@ export class ExpressionLanguageClient {
       const result = record(
         await this.request("expression/setVariableDocument", { source })
       );
-      this.completionCatalog = null;
-      this.geometryHandles.clear();
-      this.variables = null;
-      this.variableDocument = source;
-      this.declarations = null;
       const diagnostics = array(result.diagnostics).map((value) => {
         const diagnostic = record(value);
         const start = utf8ByteOffsetToUtf16(source, integer(diagnostic.start));
@@ -472,6 +474,13 @@ export class ExpressionLanguageClient {
         }
         return { message: string(diagnostic.message), start, end };
       });
+      if (diagnostics.length === 0) {
+        this.completionCatalog = null;
+        this.geometryHandles.clear();
+        this.variables = null;
+        this.variableDocument = source;
+        this.declarations = null;
+      }
       signal.throwIfAborted();
       return diagnostics;
     });

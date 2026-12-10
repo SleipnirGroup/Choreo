@@ -245,13 +245,13 @@ export default function VariablesDocumentEditor({
                           annotations: pickedCompletion.of(selected),
                           scrollIntoView: true
                         });
-                        snippet.current = first
-                          ? {
-                              tabstops,
-                              activeTabstop: 0,
-                              finalCursor: edit.cursor
-                            }
-                          : null;
+                        if (first) {
+                          snippet.current = {
+                            tabstops,
+                            activeTabstop: 0,
+                            finalCursor: edit.cursor
+                          };
+                        }
                         editor.focus();
                       }
                     }))
@@ -271,6 +271,13 @@ export default function VariablesDocumentEditor({
             {
               key: "Tab",
               run: (view) => {
+                const status = completionStatus(view.state);
+                if (status === "active" && acceptCompletion(view)) return true;
+                if (
+                  status === "pending" &&
+                  view.dom.querySelector(".cm-tooltip-autocomplete")
+                )
+                  return true;
                 if (snippet.current) {
                   const next = nextSnippetStop(snippet.current, false);
                   snippet.current =
@@ -287,10 +294,7 @@ export default function VariablesDocumentEditor({
                   }
                   return true;
                 }
-                return (
-                  completionStatus(view.state) === "active" &&
-                  acceptCompletion(view)
-                );
+                return false;
               }
             },
             {

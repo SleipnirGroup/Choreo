@@ -55,16 +55,22 @@ before(async () => {
         if (request.method === "expression/setVariableDocument") {
           const source = request.params.source;
           const missing = source.indexOf("missing");
+          const syntax = source.indexOf("= ;");
           const diagnostics =
-            missing < 0
+            missing < 0 && syntax < 0
               ? []
               : [
                   {
-                    message: "Unknown variable",
-                    start: new TextEncoder().encode(source.slice(0, missing))
-                      .length,
+                    message:
+                      missing < 0 ? "Missing expression" : "Unknown variable",
+                    start: new TextEncoder().encode(
+                      source.slice(0, missing < 0 ? syntax : missing)
+                    ).length,
                     end: new TextEncoder().encode(
-                      source.slice(0, missing + "missing".length)
+                      source.slice(
+                        0,
+                        missing < 0 ? syntax + 3 : missing + "missing".length
+                      )
                     ).length
                   }
                 ];
@@ -161,21 +167,25 @@ test("publishes live revisions, reports current diagnostics, and refreshes geome
     );
   const initialGeometryRequests = await geometryRequests();
 
-  await editor.fill("Length broken = ;\nLength width = 4 m;");
+  await editor.fill("broken: Length = ;\nwidth: Length = 4 m;");
   await expect(editor).toHaveAttribute("aria-invalid", "true");
-  await expect(status).toHaveText("Variables updated with diagnostics.");
+  await expect(status).toHaveText(
+    "Invalid document; using last valid variables."
+  );
   await expect.poll(geometryRequests).toBeGreaterThan(initialGeometryRequests);
 
-  await editor.fill("// hold\nLength width = 5 m;");
+  await editor.fill("// hold\nwidth: Length = 5 m;");
   await expect(status).toHaveText("Updating variables...");
   await expect(geometry).toHaveAttribute("aria-busy", "true");
   await expect
     .poll(() => page.evaluate(() => window.mockService.held.length))
     .toBe(1);
-  const latest = "// 😀\nLength broken = missing;\nLength width = 6 m;";
+  const latest = "// 😀\nbroken: Length = missing;\nwidth: Length = 6 m;";
   await editor.fill(latest);
   await page.evaluate(() => window.mockService.held.shift().resolve());
-  await expect(status).toHaveText("Variables updated with diagnostics.");
+  await expect(status).toHaveText(
+    "Invalid document; using last valid variables."
+  );
   await expect(page.getByText("Unknown variable")).toBeVisible();
   await expect(page.getByText("Stale", { exact: true })).toHaveCount(0);
   await expect(page.locator(".cm-variable-diagnostic")).toHaveText("missing");
@@ -186,17 +196,17 @@ test("publishes live revisions, reports current diagnostics, and refreshes geome
   );
   assert.equal(requests.at(-1), latest);
 
-  await editor.fill("// fail\nLength width = 2 m;");
+  await editor.fill("// fail\nwidth: Length = 2 m;");
   await expect(status).toHaveText("Variables update failed.");
   await expect(page.getByRole("alert")).toHaveText("Document update failed");
-  await editor.fill("Length width = 2 m;");
+  await editor.fill("width: Length = 2 m;");
   await expect(status).toHaveText("Variables updated.");
   await expect(page.getByRole("alert")).toHaveCount(0);
 
   await page.evaluate(() => {
     window.mockService.holdNext = true;
   });
-  await editor.fill("// hold\nLength width = 3 m;");
+  await editor.fill("// hold\nwidth: Length = 3 m;");
   await expect
     .poll(() => page.evaluate(() => window.mockService.held.length))
     .toBe(1);
@@ -210,9 +220,9 @@ test("publishes live revisions, reports current diagnostics, and refreshes geome
 
 test("the demo supplies catalog completion to the document editor", async () => {
   const editor = page.getByRole("textbox", { name: "Variables" });
-  await editor.fill("Length distance = wid");
+  await editor.fill("distance: Length = wid");
   await page.keyboard.press("Control+Space");
   await expect(page.getByRole("option", { name: /width/ })).toBeVisible();
   await page.keyboard.press("Tab");
-  await expect(editor).toHaveText("Length distance = width");
+  await expect(editor).toHaveText("distance: Length = width");
 });

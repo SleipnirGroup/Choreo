@@ -104,7 +104,11 @@ test("reconnect restores the last published document", async () => {
       this.requests.push(request);
       const result =
         request.method === "expression/setVariableDocument"
-          ? { diagnostics: [] }
+          ? {
+              diagnostics: request.params.source.startsWith("broken")
+                ? [{ message: "Invalid", start: 0, end: 6 }]
+                : []
+            }
           : request.method === "expression/catalog"
             ? { variables: {}, units: {}, types: {}, functions: [] }
             : {};
@@ -126,14 +130,20 @@ test("reconnect restores the last published document", async () => {
   const client = new ExpressionLanguageClient(() => "ws://localhost");
   try {
     const signal = new AbortController().signal;
-    await client.setVariableDocument("Length width = 2 m;", signal);
+    await client.setVariableDocument("width: Length = 2 m;", signal);
+    const catalog = await client.getCatalog(signal);
+    assert.deepEqual(
+      await client.setVariableDocument("broken: Length = missing;", signal),
+      [{ message: "Invalid", start: 0, end: 6 }]
+    );
+    assert.equal(await client.getCatalog(signal), catalog);
     sockets[0].close();
     await client.getCatalog(signal);
     assert.deepEqual(
       sockets[1].requests.map(({ method }) => method),
       ["initialize", "expression/setVariableDocument", "expression/catalog"]
     );
-    assert.equal(sockets[1].requests[1].params.source, "Length width = 2 m;");
+    assert.equal(sockets[1].requests[1].params.source, "width: Length = 2 m;");
   } finally {
     client.dispose();
     globalThis.WebSocket = originalWebSocket;

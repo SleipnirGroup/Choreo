@@ -36,7 +36,7 @@ export type DeclarationType =
   | ({
       kind: "quantity";
       name: "Quantity";
-      /** Unit expression without the surrounding angle brackets. */
+      /** Unit expression without the surrounding quotes. */
       unitExpression: string;
       unitSpan: DeclarationSpan;
     } & DeclarationSpan);
@@ -112,7 +112,19 @@ type Lexeme = {
   text: string;
   from: number;
   to: number;
+  terminated?: boolean;
 };
+
+function startsDeclaration(tokens: Lexeme[], index: number): boolean {
+  const token = tokens[index];
+  return (
+    token?.kind === "identifier" &&
+    (tokens[index + 1]?.text === ":" ||
+      (token.text === "namespace" &&
+        tokens[index + 1]?.kind === "identifier" &&
+        tokens[index + 2]?.text === "{"))
+  );
+}
 
 class DeclarationParseError extends Error {
   constructor(readonly diagnostic: DeclarationDiagnostic) {
@@ -177,11 +189,16 @@ function lex(source: string): {
             break;
           }
         }
+        if (!closed) {
+          const boundary = source.slice(from + 1).search(/[;}]/);
+          if (boundary >= 0) position = from + 1 + boundary;
+        }
         tokens.push({
           kind: "string",
           text: source.slice(from, position),
           from,
-          to: position
+          to: position,
+          terminated: closed
         });
         if (!closed) {
           diagnostics.push({
@@ -401,6 +418,8 @@ class DeclarationParser {
     let end = start;
     let terminated = false;
     while (this.current().kind !== "end" && this.current().text !== "}") {
+      if (this.index > startIndex && startsDeclaration(this.tokens, this.index))
+        break;
       const token = this.take();
       end = token.to;
       if (token.text === ";") {
@@ -417,8 +436,8 @@ class DeclarationParser {
       localDiagnostics.push({
         code: "missing-semicolon",
         message: "Expected ';' after declaration",
-        from: end,
-        to: end
+        from: this.current().from,
+        to: this.current().to
       });
     } else {
       end = this.tokens[this.index - 1].to;
@@ -451,33 +470,34 @@ class DeclarationParser {
     if (first.kind !== "identifier") {
       localDiagnostics.push({
         code: "expected-declaration",
-        message: "Expected a declaration in the form 'Type name = expression;'",
+        message:
+          "Expected a declaration in the form 'name: Type = expression;'",
         from: first.from,
         to: segment[1]?.to ?? first.to
       });
     } else {
+      name = first.text;
       try {
-        type = this.parseType(segment, 0);
-        const nameToken = segment[this.typeEndIndex];
-        if (nameToken?.kind !== "identifier") {
+        const colon = segment[1];
+        if (colon?.text !== ":") {
           localDiagnostics.push({
             code: "expected-declaration",
-            message: "Expected a declaration name after its type",
-            from: nameToken?.from ?? segment[segment.length - 1].to,
-            to: nameToken?.to ?? segment[segment.length - 1].to
+            message: "Expected ':' after declaration name",
+            from: colon?.from ?? first.to,
+            to: colon?.to ?? first.to
           });
         } else {
-          name = nameToken.text;
-          const equals = segment[this.typeEndIndex + 1];
+          type = this.parseType(segment, 2);
+          const equals = segment[this.typeEndIndex];
           if (equals?.text !== "=") {
             localDiagnostics.push({
               code: "expected-declaration",
-              message: "Expected '=' after declaration name",
-              from: equals?.from ?? nameToken.to,
-              to: equals?.to ?? nameToken.to
+              message: "Expected '=' after declaration type",
+              from: equals?.from ?? type?.to ?? colon.to,
+              to: equals?.to ?? type?.to ?? colon.to
             });
           } else {
-            const firstInitializer = segment[this.typeEndIndex + 2];
+            const firstInitializer = segment[this.typeEndIndex + 1];
             const lastInitializer = segment[segment.length - 1];
             if (!firstInitializer) {
               localDiagnostics.push({
@@ -565,47 +585,35 @@ class DeclarationParser {
       };
     }
     const open = segment[at + 1];
-    const closeIndex = segment.findIndex(
-      (value, index) => index > at + 1 && value.text === ">"
-    );
-    if (open?.text !== "<" || closeIndex < 0) {
+    const unit = segment[at + 2];
+    const close = segment[at + 3];
+    if (
+      open?.text !== "(" ||
+      unit?.kind !== "string" ||
+      !unit.terminated ||
+      !unit.text.startsWith('"') ||
+      unit.text.length < 2 ||
+      !unit.text.endsWith('"') ||
+      close?.text !== ")"
+    ) {
       throw new DeclarationParseError({
         code: "expected-type",
-        message: "Expected 'Quantity<unit expression>'",
+        message: "Expected 'Quantity(\"unit expression\")'",
         from: token.from,
         to: segment[segment.length - 1].to
       });
     }
-    const close = segment[closeIndex];
-    const firstUnit = segment[at + 2];
-    const lastUnit = segment[closeIndex - 1];
-    if (!firstUnit || !lastUnit || closeIndex === at + 2) {
+    const unitSpan = { from: unit.from + 1, to: unit.to - 1 };
+    const unitExpression = this.source.slice(unitSpan.from, unitSpan.to);
+    if (!unitExpression.trim()) {
       throw new DeclarationParseError({
         code: "invalid-unit-expression",
-        message: "Expected a unit expression inside Quantity<>",
-        from: open.to,
-        to: close.from
+        message: "Expected a unit expression inside Quantity",
+        from: unitSpan.from,
+        to: unitSpan.to
       });
     }
-    const unitSpan = { from: firstUnit.from, to: lastUnit.to };
-    const unitExpression = this.source.slice(unitSpan.from, unitSpan.to).trim();
-    try {
-      parseExpression(
-        blankComments(unitExpression),
-        this.isUnit ?? (() => true)
-      );
-    } catch (error) {
-      if (error instanceof ExpressionSyntaxError) {
-        throw new DeclarationParseError({
-          code: "invalid-unit-expression",
-          message: error.message,
-          from: unitSpan.from + error.offset,
-          to: unitSpan.from + (error.endOffset ?? error.offset)
-        });
-      }
-      throw error;
-    }
-    this.typeEndIndex = closeIndex + 1;
+    this.typeEndIndex = at + 4;
     return {
       kind: "quantity",
       name: "Quantity",
@@ -618,16 +626,15 @@ class DeclarationParser {
 }
 
 /**
- * Parses a declaration document. Grammar: `Type name = expression;`, where
- * `Type` is an identifier or `Quantity<unit expression>`. Namespaces use
+ * Parses a declaration document. Grammar: `name: Type = expression;`, where
+ * `Type` is an identifier or `Quantity("unit expression")`. Namespaces use
  * `namespace name { declarations }`. Comments use the line or block form.
  * Invalid declarations recover at the next semicolon or namespace close.
  *
- * The initializer and quantity unit expression use the expression parser;
- * comments are masked while preserving source offsets. `isUnit` lets callers
- * provide their catalog's unit-name predicate; without it, unit-expression
- * names are treated as units. This is syntax-only: named types and units are
- * not otherwise resolved, and no expression is evaluated.
+ * The initializer uses the expression parser; comments are masked while
+ * preserving source offsets. `isUnit` supplies its unit-name predicate.
+ * Quantity unit text is opaque here and is validated by the native evaluator.
+ * No expression is evaluated.
  * @param source - Declaration source text.
  * @param options - Optional catalog hooks for expression parsing.
  * @returns Source-positioned declarations and diagnostics.
@@ -656,8 +663,8 @@ export interface DeclarationCompletionRequest {
 
 /**
  * Completes declaration types, quantity units and initializer expressions.
- * The catalog represents the last published context; namespace aliases follow
- * the document's lexical scope without shadowing built-ins.
+ * The catalog represents the last published context. Variable references use
+ * their full paths from the document root.
  */
 export function completeDeclarationDocument(
   { source, cursor, manual }: DeclarationCompletionRequest,
@@ -681,17 +688,13 @@ export function completeDeclarationDocument(
       ({ from, to }) =>
         cursor > from &&
         (cursor < to || (cursor === to && source.startsWith("//", from)))
-    ) ||
-    tokens.some(
-      (token) =>
-        token.kind === "string" && cursor > token.from && cursor < token.to
     )
   ) {
     return empty;
   }
 
-  const scope: string[] = [];
   let segmentStart = 0;
+  const namespace: string[] = [];
   for (let index = 0; index < tokens.length; index += 1) {
     const token = tokens[index];
     if (token.from >= cursor) break;
@@ -701,13 +704,15 @@ export function completeDeclarationDocument(
       tokens[index + 2]?.text === "{" &&
       tokens[index + 2].to <= cursor
     ) {
-      scope.push(tokens[index + 1].text);
+      namespace.push(tokens[index + 1].text);
       segmentStart = tokens[index + 2].to;
       index += 2;
+    } else if (startsDeclaration(tokens, index)) {
+      segmentStart = token.from;
     } else if (token.text === ";" && token.to <= cursor) {
       segmentStart = token.to;
     } else if (token.text === "}" && token.to <= cursor) {
-      scope.pop();
+      namespace.pop();
       segmentStart = token.to;
     }
   }
@@ -722,26 +727,28 @@ export function completeDeclarationDocument(
   const relevant = segment.filter((token) => token.from < segmentEnd);
   const first = relevant[0];
   const equals = relevant.find((token) => token.text === "=");
-  const quantityOpen =
-    first?.text === "Quantity" && relevant[1]?.text === "<"
-      ? relevant[1]
+  const typeToken =
+    first?.kind === "identifier" && relevant[1]?.text === ":"
+      ? relevant[2]
       : undefined;
-  const quantityClose = quantityOpen
-    ? relevant.find(
-        (token) => token.from >= quantityOpen.to && token.text === ">"
-      )
-    : undefined;
+  const unitString =
+    typeToken?.text === "Quantity" &&
+    relevant[3]?.text === "(" &&
+    relevant[4]?.kind === "string" &&
+    relevant[4].text.startsWith('"')
+      ? relevant[4]
+      : undefined;
   if (
-    quantityOpen &&
-    cursor >= quantityOpen.to &&
-    cursor <= (quantityClose?.from ?? segmentEnd)
+    unitString &&
+    cursor >= unitString.from + 1 &&
+    cursor <= unitString.to - (unitString.terminated ? 1 : 0)
   ) {
-    const start = quantityOpen.to;
-    const end = quantityClose?.from ?? segmentEnd;
+    const start = unitString.from + 1;
+    const end = unitString.to - (unitString.terminated ? 1 : 0);
     return shiftCompletion(
       completeExpression(
         {
-          expression: blankComments(source.slice(start, end)),
+          expression: source.slice(start, end),
           cursor: cursor - start,
           manual
         },
@@ -750,44 +757,124 @@ export function completeDeclarationDocument(
       start
     );
   }
-  if (equals && cursor >= equals.to) {
-    const start = equals.to;
-    const names = new Set<string>();
-    const collect = (nodes: DeclarationNode[]) => {
-      for (const node of nodes) {
-        if (node.kind === "namespace") collect(node.declarations);
-        else if (node.name) names.add([...node.namespace, node.name].join("."));
+  if (
+    tokens.some(
+      (token) =>
+        token.kind === "string" && cursor > token.from && cursor < token.to
+    )
+  ) {
+    return empty;
+  }
+  const owners = new Map<string, TypeDeclaration>();
+  const collect = (nodes: DeclarationNode[]) => {
+    for (const node of nodes) {
+      if (node.kind === "namespace") collect(node.declarations);
+      else if (node.name) {
+        const name = [...node.namespace, node.name].join(".");
+        if (!owners.has(name)) owners.set(name, node);
+      }
+    }
+  };
+  collect(parseDeclarationDocument(source).declarations);
+  const candidateIndex = tokens.findIndex(
+    (token) =>
+      token.kind === "identifier" && token.from < cursor && cursor <= token.to
+  );
+  const candidate = tokens[candidateIndex];
+  const next = tokens[candidateIndex + 1];
+  const known =
+    candidate &&
+    (candidate.text === "namespace" ||
+      candidate.text === "true" ||
+      candidate.text === "false" ||
+      Object.hasOwn(catalog.units, candidate.text) ||
+      Object.hasOwn(catalog.types, candidate.text) ||
+      Object.hasOwn(catalog.variables, candidate.text) ||
+      Object.hasOwn(
+        catalog.variables,
+        [...namespace, candidate.text].join(".")
+      ) ||
+      catalog.functions.some((fn) => fn.name === candidate.text) ||
+      [...owners.entries()].some(
+        ([name, declaration]) =>
+          declaration.from !== candidate.from &&
+          (name === candidate.text ||
+            name === [...namespace, candidate.text].join("."))
+      ));
+  const eligibleName =
+    candidate &&
+    !known &&
+    next?.text !== ":" &&
+    next?.text !== ";" &&
+    (!next ||
+      next.kind === "end" ||
+      next.text === "}" ||
+      startsDeclaration(tokens, candidateIndex + 1));
+  let canDeclare = eligibleName && !equals && candidate === first;
+  if (eligibleName && candidate && equals && candidate.from > equals.to) {
+    const previous = tokens[candidateIndex - 1];
+    if (previous && /[\r\n]/.test(source.slice(previous.to, candidate.from))) {
+      try {
+        parseExpression(
+          blankComments(source.slice(equals.to, candidate.from)),
+          (name) => Object.hasOwn(catalog.units, name)
+        );
+        canDeclare = true;
+      } catch (error) {
+        if (!(error instanceof ExpressionSyntaxError)) throw error;
+      }
+    }
+  }
+  let snippet: CompletionItem | undefined;
+  if (canDeclare && candidate) {
+    const text = `${candidate.text}: Number = 0;`;
+    const typeStart = candidate.text.length + 2;
+    const valueStart = typeStart + "Number = ".length;
+    snippet = {
+      label: text,
+      kind: "Snippet",
+      detail: "Variable declaration",
+      signatures: [],
+      edit: {
+        start: candidate.from,
+        end: candidate.to,
+        text,
+        cursor: candidate.from + text.length,
+        tabstops: [
+          { index: 1, start: typeStart, end: typeStart + "Number".length },
+          { index: 2, start: valueStart, end: valueStart + 1 }
+        ]
       }
     };
-    collect(parseDeclarationDocument(source).declarations);
-    const builtins = new Set([
-      ...Object.keys(catalog.units),
-      ...catalog.functions.map((fn) => fn.name),
-      ...Object.keys(catalog.variables).filter(
-        (name) => !name.includes(".") && !names.has(name)
-      )
-    ]);
+  }
+  if (equals && cursor >= equals.to) {
+    const start = equals.to;
     const variables = { ...catalog.variables };
-    const aliases = new Set<string>();
-    for (let depth = scope.length; depth > 0; depth -= 1) {
-      const prefix = `${scope.slice(0, depth).join(".")}.`;
-      for (const [name, type] of Object.entries(catalog.variables)) {
-        if (!name.startsWith(prefix)) continue;
-        const alias = name.slice(prefix.length);
-        const root = alias.split(".")[0];
-        if (!builtins.has(root) && !aliases.has(alias)) {
-          variables[alias] = type;
-          aliases.add(alias);
+    for (const [name, declaration] of owners) {
+      delete variables[name];
+      if (
+        declaration.from < (first?.from ?? cursor) &&
+        declaration.eligible &&
+        declaration.type
+      ) {
+        const type = declaration.type;
+        if (type.kind === "quantity") {
+          variables[name] = { name: "Quantity" };
+        } else if (Object.hasOwn(catalog.types, type.name)) {
+          variables[name] = catalog.types[type.name];
+        } else if (declarationTypeNames.some((name) => name === type.name)) {
+          variables[name] = { name: type.name };
         }
       }
     }
     const type =
-      first && Object.hasOwn(catalog.types, first.text)
-        ? catalog.types[first.text]
-        : first && declarationTypeNames.some((name) => name === first.text)
-          ? { name: first.text }
+      typeToken && Object.hasOwn(catalog.types, typeToken.text)
+        ? catalog.types[typeToken.text]
+        : typeToken &&
+            declarationTypeNames.some((name) => name === typeToken.text)
+          ? { name: typeToken.text }
           : undefined;
-    return shiftCompletion(
+    const result = shiftCompletion(
       completeExpression(
         {
           expression: blankComments(source.slice(start, segmentEnd)),
@@ -799,16 +886,20 @@ export function completeDeclarationDocument(
       ),
       start
     );
+    return snippet ? { ...result, items: [snippet, ...result.items] } : result;
   }
-  if (first && (first.kind !== "identifier" || cursor > first.to)) return empty;
-  const from = first && first.from <= cursor ? first.from : cursor;
-  const to = first && first.from <= cursor ? first.to : cursor;
+  const colon = relevant[1]?.text === ":" ? relevant[1] : undefined;
+  if (colon && cursor < colon.to) return empty;
+  if (!colon && first && (first.kind !== "identifier" || cursor > first.to))
+    return empty;
+  if (colon && typeToken && cursor > typeToken.to) return empty;
+  const active = colon ? typeToken : first;
+  const from = active && active.from <= cursor ? active.from : cursor;
+  const to = active && active.from <= cursor ? active.to : cursor;
   const prefix = source.slice(from, cursor);
   if (!manual && !prefix) return empty;
   const items: CompletionItem[] = [
-    ...declarationTypeNames,
-    "Quantity",
-    "namespace"
+    ...(colon ? [...declarationTypeNames, "Quantity"] : ["namespace"])
   ]
     .filter(
       (name) =>
@@ -821,7 +912,7 @@ export function completeDeclarationDocument(
       signatures: [],
       edit: { start: from, end: to, text: name, cursor: from + name.length }
     }));
-  return { ...empty, items };
+  return { ...empty, items: snippet ? [snippet, ...items] : items };
 }
 
 function shiftCompletion(

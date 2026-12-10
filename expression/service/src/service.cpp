@@ -479,10 +479,6 @@ void ExpressionService::Receive(std::string_view message, const Sender& send) {
       } else if (method == "expression/setVariableDocument") {
         const auto& source = params.at("source").get_string();
         auto document = evaluate_variable_document(source, m_context);
-        auto declarations = DeclaredVariablesFromMetadata(
-            document.context.get_expression_metadata());
-        MakeCompletionCatalog(document.context.get_expression_metadata(),
-                              declarations);
         auto diagnostics = Json::array();
         for (const auto& declaration : document.declarations) {
           if (!declaration.diagnostic) {
@@ -494,9 +490,15 @@ void ExpressionService::Receive(std::string_view message, const Sender& send) {
               static_cast<std::int64_t>(diagnostic.range.start), "end",
               static_cast<std::int64_t>(diagnostic.range.end)));
         }
-        m_context = std::move(document.context);
-        m_variables = std::move(declarations);
-        m_geometryHandles.clear();
+        if (diagnostics.get_array().empty()) {
+          auto declarations = DeclaredVariablesFromMetadata(
+              document.context.get_expression_metadata());
+          MakeCompletionCatalog(document.context.get_expression_metadata(),
+                                declarations);
+          m_context = std::move(document.context);
+          m_variables = std::move(declarations);
+          m_geometryHandles.clear();
+        }
         result = Json::object("diagnostics", std::move(diagnostics));
       } else if (method == "expression/setDeclarations") {
         DeclaredVariables variables;

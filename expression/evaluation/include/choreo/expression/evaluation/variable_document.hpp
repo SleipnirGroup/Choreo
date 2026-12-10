@@ -22,7 +22,7 @@ struct VariableDocumentDiagnostic {
     invalid_type,
     duplicate,
     evaluation,
-    cyclic_dependency,
+    forward_reference,
     unavailable_dependency
   };
 
@@ -47,12 +47,14 @@ struct VariableDocumentResult {
   EvaluationContext context;
 };
 
-/// Parses and partially evaluates C++-style variable declarations.
+/// Parses and partially evaluates variable declarations.
 ///
-/// Supported declarations use an explicit scalar/geometry type, or
-/// Quantity<unit-expression>, followed by a name, initializer, and semicolon.
+/// Declarations use name: Type = expression; with a scalar/geometry type or
+/// Quantity("unit-expression").
 /// Namespace blocks and C++ line/block comments are supported. The first
 /// declaration of a qualified name owns it even when it cannot be evaluated.
+/// Initializers may reference only earlier declarations, using their full
+/// paths from the document root. Built-in names are reserved at every level.
 /// Successful independent declarations are retained when others fail.
 /// Existing structured definitions in base_context are replaced; directly
 /// assigned values (set_variable) remain available as base globals unless the

@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { parseDeclarationDocument } from "@choreo/expression-language";
 import type { VariablesDocumentDiagnostic } from "./VariablesDocumentEditor";
 
-/** Publishes a source document and returns UTF-16 diagnostic ranges. */
+/** Atomically publishes a valid document and returns UTF-16 diagnostic ranges. */
 export interface VariableDocumentProvider {
   setVariableDocument(
     source: string,
@@ -41,6 +41,7 @@ export function useVariableDocument(
     client: VariableDocumentProvider;
     clientGeneration: number;
     revision: number;
+    hasPublished: boolean;
     diagnostics?: VariablesDocumentDiagnostic[];
     error?: string;
   } | null>(null);
@@ -54,11 +55,12 @@ export function useVariableDocument(
     result.revision === document.revision
       ? result
       : null;
-  const published = matching?.diagnostics !== undefined;
+  const published =
+    matching?.diagnostics !== undefined && matching.diagnostics.length === 0;
   const hasPublished =
     result?.client === client &&
     result.clientGeneration === clientGeneration.current &&
-    result.diagnostics !== undefined;
+    result.hasPublished;
   const diagnostics = useMemo(() => {
     const items: VariablesDocumentDiagnostic[] = [...parsed.diagnostics];
     for (const diagnostic of matching?.diagnostics ?? []) {
@@ -102,16 +104,21 @@ export function useVariableDocument(
               clientGeneration.current === generation &&
               current.current.revision === document.revision
             ) {
-              setResult({
+              setResult((previous) => ({
                 client,
                 clientGeneration: generation,
                 revision: document.revision,
+                hasPublished:
+                  items.length === 0 ||
+                  (previous?.client === client &&
+                    previous.clientGeneration === generation &&
+                    previous.hasPublished),
                 diagnostics: items.map(({ message, start, end }) => ({
                   message,
                   from: start,
                   to: end
                 }))
-              });
+              }));
             }
           },
           (error: unknown) => {
@@ -121,12 +128,16 @@ export function useVariableDocument(
               clientGeneration.current === generation &&
               current.current.revision === document.revision
             ) {
-              setResult({
+              setResult((previous) => ({
                 client,
                 clientGeneration: generation,
                 revision: document.revision,
+                hasPublished:
+                  previous?.client === client &&
+                  previous.clientGeneration === generation &&
+                  previous.hasPublished,
                 error: error instanceof Error ? error.message : String(error)
-              });
+              }));
             }
           }
         );

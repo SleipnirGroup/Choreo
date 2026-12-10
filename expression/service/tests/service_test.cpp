@@ -54,24 +54,110 @@ int main(int argc, char** argv) {
     wpilib::expression::ExpressionService service;
     if (test == "rpc-variable-document") {
       Initialize(service);
-      const auto response =
-          Request(service, "expression/setVariableDocument",
-                  Json::object("source",
-                               "Length broken = missing; Length good = 2 m;"));
+      const auto response = Request(
+          service, "expression/setVariableDocument",
+          Json::object("source",
+                       "broken: Length = missing; good: Length = 2 m;"));
       Require(response.contains("result"), "Document request must succeed");
       Require(!response.at("result").at("diagnostics").get_array().empty(),
               "Invalid declaration must produce a diagnostic");
-      Require(service.Analyze("good").value.has_value(),
-              "Independent valid declaration must be published");
+      Require(!service.Analyze("good").value.has_value(),
+              "An invalid initial document must not publish any declarations");
       Require(!service.Analyze("broken").value.has_value(),
               "Invalid declaration must not be published");
+      const auto initial = Request(
+          service, "expression/setVariableDocument",
+          Json::object("source", "width: Length = 2 m; good: Length = 2 m;"));
+      Require(initial.at("result").at("diagnostics").get_array().empty(),
+              "A valid document must publish");
+      const auto geometry = Request(
+          service, "expression/analyzeGeometryHandles",
+          Json::object("expression", "Rectangle(0 m, 0 m, width, 2 m)"));
+      const auto handle = geometry.at("result").at("handleId").get_string();
+      const auto invalid =
+          Request(service, "expression/setVariableDocument",
+                  Json::object("source",
+                               "broken: Length = missing; width: Length = 4 m; "
+                               "added: Length = 5 m;"));
+      Require(!invalid.at("result").at("diagnostics").get_array().empty() &&
+                  !service.Analyze("added").value.has_value() &&
+                  Request(service, "expression/analyze",
+                          Json::object("expression", "width"))
+                          .at("result")
+                          .at("preview")
+                          .at("value")
+                          .get_number() == 2,
+              "An invalid draft must retain the entire previous context");
+      const std::string missing_source =
+          "width: Length = 2 m\nbad: Length = 1 + * 2;";
+      const auto missing = Request(service, "expression/setVariableDocument",
+                                   Json::object("source", missing_source));
+      const auto& missing_diagnostics =
+          missing.at("result").at("diagnostics").get_array();
+      const auto semicolon =
+          std::find_if(missing_diagnostics.begin(), missing_diagnostics.end(),
+                       [](const Json& item) {
+                         return item.at("message").get_string() ==
+                                "Expected ';' after declaration";
+                       });
+      Require(
+          semicolon != missing_diagnostics.end() &&
+              semicolon->at("start").get_int() ==
+                  static_cast<std::int64_t>(missing_source.find("bad")) &&
+              semicolon->at("end").get_int() ==
+                  static_cast<std::int64_t>(missing_source.find("bad") + 3) &&
+              missing_diagnostics.size() >= 2,
+          "Missing semicolons must mark the next token without hiding errors");
+      const auto edits =
+          Json::array(Json::object("id", "size.y", "value", 3.0));
+      Require(Request(service, "expression/editGeometryHandle",
+                      Json::object("handleId", handle, "edits", edits))
+                  .contains("result"),
+              "An invalid draft must not invalidate existing geometry handles");
+      const auto forward =
+          Request(service, "expression/setVariableDocument",
+                  Json::object("source",
+                               "early: Length = later; later: Length = 3 m;"));
+      Require(forward.contains("result") &&
+                  !forward.at("result").at("diagnostics").get_array().empty() &&
+                  !service.Analyze("early").value.has_value() &&
+                  !service.Analyze("later").value.has_value() &&
+                  service.Analyze("good").value.has_value(),
+              "A forward reference must prevent the entire publication");
+      const auto valid_qualified =
+          Request(service, "expression/setVariableDocument",
+                  Json::object("source",
+                               "namespace field { width: Length = 2 m; "
+                               "valid: Length = field.width; }"));
+      Require(
+          valid_qualified.at("result").at("diagnostics").get_array().empty() &&
+              service.Analyze("field.valid").value.has_value(),
+          "Qualified references must publish when the document is valid");
+      const auto qualified = Request(
+          service, "expression/setVariableDocument",
+          Json::object("source",
+                       "namespace field { width: Length = 2 m; "
+                       "valid: Length = field.width; "
+                       "unqualified: Length = width; m: Length = 3 m; }"));
+      Require(
+          qualified.contains("result") &&
+              !qualified.at("result").at("diagnostics").get_array().empty() &&
+              service.Analyze("field.valid").value.has_value() &&
+              !service.Analyze("field.unqualified").value.has_value() &&
+              !service.Analyze("field.m").value.has_value(),
+          "Document references must be qualified and built-ins reserved");
       const auto replacement =
           Request(service, "expression/setVariableDocument",
-                  Json::object("source", "Length next = 3 m;"));
+                  Json::object("source", "next: Length = 3 m;"));
       Require(replacement.contains("result") &&
                   service.Analyze("next").value.has_value() &&
-                  !service.Analyze("good").value.has_value(),
+                  !service.Analyze("field.valid").value.has_value(),
               "A document update must replace the prior context");
+      const auto empty = Request(service, "expression/setVariableDocument",
+                                 Json::object("source", ""));
+      Require(empty.at("result").at("diagnostics").get_array().empty() &&
+                  !service.Analyze("next").value.has_value(),
+              "An empty valid document must clear published variables");
     } else if (test == "unsupported-twist") {
       const auto analysis = service.Analyze("Twist(0 m, 0 m, 0 rad)");
       Require(!analysis.value && analysis.diagnostic.has_value(),

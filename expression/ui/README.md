@@ -25,7 +25,9 @@ underlines follow edits until a new result replaces them.
 Completion edits may include numbered `edit.tabstops`, whose ranges are
 relative to the inserted text. The input selects the first stop and supports
 Tab/Shift+Tab navigation; editing a stop adjusts later ranges, and Tab after
-the final stop moves to the snippet's final cursor. Escape, blur, or editing
+the final stop moves to the snippet's final cursor. Tab accepts an active
+completion before advancing, preserving the current snippet when the
+completion has no tab stops. Escape, blur, or editing
 outside the active stop ends the snippet session.
 
 The host supplies the input's value and commit handler, its label and input
@@ -70,8 +72,10 @@ history, while normal edits support undo and redo.
 
 `onApply` receives the exact current text, including empty or invalid drafts,
 when Apply or Ctrl/Command+Enter is pressed. Enter inserts a newline when no
-completion is selected. Tab accepts a completion or advances through constructor
-arguments; otherwise it retains its normal focus-navigation behavior. The host handles persistence,
+completion is selected. Tab accepts an active completion before advancing through
+snippet arguments; otherwise it retains its normal focus-navigation behavior.
+While a visible completion is updating, Tab cannot accept its stale suggestion.
+The host handles persistence,
 errors, asynchronous work, and any conflict policy. Diagnostics are supplied as
 `{ message, from, to }` objects with half-open UTF-16 offsets; the `source`
 must be the exact source that was analyzed. Stale diagnostics are hidden.
@@ -91,14 +95,25 @@ displayed by the editor; stale responses and edits are discarded. The optional
 `@choreo/expression-ui-lsp` adapter exports
 `createVariableDocumentCompletionProvider(client)`, which uses the service's
 last published catalog and supplies declaration types, units, variables,
-namespaces, functions, and constructor snippets. Replace the provider when the
+namespaces, functions, and constructor snippets. Earlier syntactically valid
+draft declarations are also offered provisionally, even before publication.
+Typing a new declaration name offers a snippet with editable type and
+initializer placeholders.
+Replace the provider when the
 published context changes. Until then, completion can reflect the previous
 context while the document is updating.
+
+Declarations use `name: Type = expression;`, for example
+`speed: Quantity("m/s") = 3 m / s;`. References must point to earlier
+declarations; use full paths from the document root for namespaced variables.
+Built-in names are reserved for variables and namespaces at every level.
+Completion excludes later declarations and self-references.
 
 For live publication, the optional `useVariableDocument(provider, options)`
 hook provides a reusable adapter. Its stable provider implements
 `setVariableDocument(source, signal)` and returns diagnostics with UTF-16
-`start`/`end` offsets. The hook parses each draft locally, debounces
+`start`/`end` offsets. The provider must publish only a completely valid document;
+diagnostics mean the previous context is unchanged. The hook parses each draft locally, debounces
 publication, combines current syntax and service diagnostics, and ignores
 aborted or stale results and errors. The provider must serialize
 context-changing operations, including requests already sent when aborted;
@@ -107,7 +122,7 @@ connection lifetime.
 
 ```tsx
 const document = useVariableDocument(client, {
-  initialSource: "Length width = 2 m;",
+  initialSource: "width: Length = 2 m;",
   debounceMs: 150
 });
 const publishedRevision = useRef(-1);
@@ -132,9 +147,10 @@ Changes to `debounceMs` apply to subsequent revisions.
 exposes `revision`, `updating`, `published`, `hasPublished`, and `error` so
 hosts can warn while a previous context is in use, disable context-dependent
 edits when appropriate, and refresh results after each successful revision.
-`published` is true even when the service reports diagnostics, since it may
-have published valid independent declarations. `hasPublished` also remains
-true for the previous successful revision while the next revision is pending.
+`published` is true only when the current revision was published without
+diagnostics. `hasPublished` remains true for a previous valid revision while a
+new draft is pending, invalid, or fails to update. Hosts should clearly mark
+previews based on that previous context as stale.
 The standalone demo can open a text file and download the current draft,
 including invalid drafts. It does not save to or watch a project file.
 
@@ -170,10 +186,10 @@ previous overlay remains visible but cannot be edited. Expressions without
 supported geometry still show editor assistance and evaluation previews. The
 example context defines `width = 2 m`. Press Ctrl+Space for completion, Tab to navigate snippet
 arguments, Enter to save, or Escape to discard changes.
-The Variables editor starts with `Length width = 2 m;`. Edits are parsed
-locally and sent live to the service, which publishes valid independent
-declarations even when other declarations have diagnostics. The status shows
-when a revision is updating; Apply retries the current draft. Geometry and
+The Variables editor starts with `width: Length = 2 m;`. Edits are parsed
+locally and sent live to the service, which publishes only fully valid
+documents. Invalid drafts retain the last valid context and show a warning.
+The status shows when a revision is updating; Apply retries the current draft. Geometry and
 expression assistance refresh after publication, and geometry edits are
 disabled until their context is current. This demo does not persist documents.
 The Shape and Representation selectors include regular polygons with inscribed and

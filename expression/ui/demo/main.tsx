@@ -148,7 +148,7 @@ function Demo() {
     [url, connection]
   );
   const variables = useVariableDocument(client, {
-    initialSource: "Length width = 2 m;"
+    initialSource: "width: Length = 2 m;"
   });
   const completionRevision = useRef(-1);
   if (variables.published) completionRevision.current = variables.revision;
@@ -160,7 +160,9 @@ function Demo() {
   variablesRef.current = variables;
   const fileRequest = useRef(0);
   const [fileError, setFileError] = useState("");
-  const ready = variables.published;
+  const ready =
+    variables.published ||
+    (variables.hasPublished && !variables.updating && !variables.error);
   const editable = ready || (variables.updating && variables.hasPublished);
   const provider = useMemo(
     () => createExpressionProvider({ client }),
@@ -457,8 +459,10 @@ function Demo() {
             ? "Updating variables..."
             : variables.error
               ? "Variables update failed."
-              : variables.diagnostics.items.length
-                ? "Variables updated with diagnostics."
+              : !variables.published
+                ? variables.hasPublished
+                  ? "Invalid document; using last valid variables."
+                  : "Invalid document; no valid variables available."
                 : "Variables updated."}
         </div>
         {variables.error && <p role="alert">{variables.error}</p>}

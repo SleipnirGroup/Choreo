@@ -2,8 +2,8 @@
 
 This project builds the ChaiScript fork used by Choreo's expression engine.
 CMake fetches ChaiScript revision `f635b51e3f8e95868210edfc66fdbd8e475710f5`,
-copies its headers into the build tree, and applies
-`patches/chaiscript.patch`. The upstream BSD license is included in `patches`.
+copies its headers into the build tree, applies `patches/chaiscript.patch`, and
+adds `patches/chaiscript_document_parser.hpp` to the fork. The upstream BSD license is included in `patches`.
 The original checkout is not modified.
 
 Headers, sources, and tests are organized by their C++ namespaces.
@@ -40,6 +40,13 @@ Main differences from the original ChaiScript include:
   Bindings identify unit names without hard-coding WPILib types into the
   parser.
 - The default parser retains upstream syntax.
+- The separate `chaiscript::parser::Document_Parser` parses typed variable
+  documents, retaining declaration byte ranges and expression ASTs while
+  recovering malformed declarations at subsequent declarations, semicolons,
+  or namespace braces. It
+  does not execute declarations; type and unit validation belong to the
+  evaluator. Initializer AST locations are relative to the comment-masked
+  initializer text.
 - Only the header library is copied into the build tree; Choreo supplies its
   own build and tests.
 

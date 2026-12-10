@@ -60,6 +60,11 @@ execute_process(
 if(NOT patch_result EQUAL 0)
     message(FATAL_ERROR "Could not apply ChaiScript patch: ${patch_error}")
 endif()
+configure_file(
+    "${CMAKE_CURRENT_SOURCE_DIR}/patches/chaiscript_document_parser.hpp"
+    "${CHAISCRIPT_FORK_DIR}/include/chaiscript/language/chaiscript_document_parser.hpp"
+    COPYONLY
+)
 
 add_library(choreo_expression_chaiscript INTERFACE)
 add_library(choreo::expression_chaiscript ALIAS choreo_expression_chaiscript)
@@ -184,6 +189,10 @@ if(CHOREO_EXPRESSION_BUILD_TESTS)
     add_test(
         NAME choreo_expression.fork_invalid_syntax
         COMMAND choreo_expression_fork_test invalid-syntax
+    )
+    add_test(
+        NAME choreo_expression.document_syntax
+        COMMAND choreo_expression_fork_test document-syntax
     )
     add_test(
         NAME choreo_expression.parentheses_ast
