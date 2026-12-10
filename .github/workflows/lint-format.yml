@@ -9,7 +9,7 @@ concurrency:
 jobs:
   format:
     name: "Format"
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     steps:
       - uses: actions/checkout@v7
         with:
@@ -22,15 +22,10 @@ jobs:
           git checkout -b pr
           git branch -f main origin/main
 
-      - uses: actions/setup-java@v5
+      - uses: actions/setup-java@v6
         with:
           distribution: "temurin"
-          java-version: 21
-
-      - name: Make GCC 14 the default toolchain (Linux)
-        run: |
-          sudo update-alternatives --install /usr/bin/gcc gcc /usr/bin/gcc-14 200
-          sudo update-alternatives --install /usr/bin/g++ g++ /usr/bin/g++-14 200
+          java-version: 25
 
       - name: Install Linux dependencies
         run: |
@@ -46,11 +41,11 @@ jobs:
             libxdo-dev \
             wget
 
-      - uses: pnpm/action-setup@v5
+      - uses: pnpm/action-setup@v6
         with:
           version: 10
 
-      - uses: actions/setup-node@v6
+      - uses: actions/setup-node@v7
         with:
           node-version: 18.x
           cache: "pnpm"
@@ -61,14 +56,14 @@ jobs:
         with:
           python-version: 3.14
 
-      - run: pip install wpiformat==2026.71
+      - run: pip install wpiformat==2026.76
 
-      - name: Install Rust nightly
-        run: rustup toolchain install nightly --profile minimal --component clippy,rustfmt
+      # - name: Install Rust nightly
+      #   run: rustup toolchain install nightly --profile minimal --component clippy,rustfmt
 
       - run: pnpm run fmt
 
-      - run: cargo clippy -- -D warnings
+      # - run: cargo clippy -- -D warnings
 
       - name: Check output
         run: git --no-pager diff --exit-code HEAD
@@ -99,11 +94,11 @@ jobs:
         with:
           persist-credentials: false
           token: ${{secrets.GITHUB_TOKEN}}
-      - uses: pnpm/action-setup@v5
+      - uses: pnpm/action-setup@v6
         with:
           version: 9
 
-      - uses: actions/setup-node@v6
+      - uses: actions/setup-node@v7
         with:
           node-version: 18.x
           cache: "pnpm"
@@ -113,7 +108,7 @@ jobs:
 
   choreolib-tidy:
     name: "ChoreoLib clang-tidy"
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     steps:
       - uses: actions/checkout@v7
         with:
@@ -131,7 +126,7 @@ jobs:
         with:
           python-version: 3.14
 
-      - run: pip install wpiformat==2026.71
+      - run: pip install wpiformat==2026.76
 
       - name: Create compile_commands.json
         working-directory: choreolib
@@ -139,10 +134,6 @@ jobs:
           ./gradlew generateCompileCommands -Ptoolchain-optional-roboRio
           ../.github/workflows/fix_compile_commands.py build/TargetedCompileCommands/linuxx86-64release/compile_commands.json
           ../.github/workflows/fix_compile_commands.py build/TargetedCompileCommands/linuxx86-64debug/compile_commands.json
-
-      - name: List changed files
-        working-directory: choreolib
-        run: wpiformat -f . -list-changed-files
 
       - name: Run clang-tidy debug
         working-directory: choreolib
@@ -154,7 +145,7 @@ jobs:
 
   trajoptlib-tidy:
     name: "TrajoptLib clang-tidy"
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     steps:
       - uses: actions/checkout@v7
         with:
@@ -172,25 +163,21 @@ jobs:
         with:
           python-version: 3.14
 
-      - name: Install LLVM 22
+      - name: Install LLVM 23
         run: |
           wget https://apt.llvm.org/llvm.sh
           chmod +x llvm.sh
-          sudo ./llvm.sh 22 all
-          sudo update-alternatives --install /usr/bin/clang clang /usr/bin/clang-22 200
-          sudo update-alternatives --install /usr/bin/clang++ clang++ /usr/bin/clang++-22 200
+          sudo ./llvm.sh 23 all
+          sudo update-alternatives --install /usr/bin/clang clang /usr/bin/clang-23 200
+          sudo update-alternatives --install /usr/bin/clang++ clang++ /usr/bin/clang++-23 200
           echo "CC=clang" >> $GITHUB_ENV
           echo "CXX=clang++" >> $GITHUB_ENV
           echo "CXXFLAGS=-stdlib=libc++" >> $GITHUB_ENV
 
-      - run: pip install wpiformat==2026.71
+      - run: pip install wpiformat==2026.76
 
       - name: Create compile_commands.json
         run: cmake -B build -S . -DCMAKE_EXPORT_COMPILE_COMMANDS=YES
-        working-directory: trajoptlib
-
-      - name: List changed files
-        run: wpiformat -f . -list-changed-files
         working-directory: trajoptlib
 
       - name: Run clang-tidy

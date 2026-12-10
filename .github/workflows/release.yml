@@ -11,7 +11,7 @@ on:
 jobs:
   update-version:
     name: "Update Version"
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     container: ${{ matrix.container }}
     steps:
       - name: Generate a token
@@ -30,11 +30,11 @@ jobs:
       - name: Install Python dependencies
         run: pip install tomlkit
 
-      - uses: pnpm/action-setup@v5
+      - uses: pnpm/action-setup@v6
         with:
           version: 10
 
-      - uses: actions/setup-node@v6
+      - uses: actions/setup-node@v7
         with:
           node-version: 18.x
           cache: "pnpm"

@@ -6,11 +6,17 @@ trajoptlib/Cargo.lock
 
 # CMake
 CMakeUserPresets.json
-
+deps/
+_deps/
+build-clangcl
+build-*/
 # Python
 *.egg-info/
 __pycache__/
 dist/
+
+# Python - uv
+uv.lock
 
 # Visual Studio Code
 .vscode/*

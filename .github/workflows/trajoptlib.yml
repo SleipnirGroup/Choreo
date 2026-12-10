@@ -16,12 +16,15 @@ jobs:
           - artifact-name: Windows x86_64
             cmake-args:
             os: windows-2025
+          - artifact-name: Windows aarch64
+            cmake-args:
+            os: windows-11-arm
           - artifact-name: macOS universal
             cmake-args: -DCMAKE_OSX_ARCHITECTURES="x86_64;arm64"
             os: macos-15
           - artifact-name: Linux x86_64
             cmake-args:
-            os: ubuntu-24.04
+            os: ubuntu-26.04
 
     name: C++ - ${{ matrix.artifact-name }}
     runs-on: ${{ matrix.os }}
@@ -32,28 +35,35 @@ jobs:
           persist-credentials: false
           token: ${{secrets.GITHUB_TOKEN}}
 
-      - name: Make GCC 14 the default toolchain (Linux)
-        if: runner.os == 'Linux'
-        run: |
-          sudo update-alternatives --install /usr/bin/gcc gcc /usr/bin/gcc-14 200
-          sudo update-alternatives --install /usr/bin/g++ g++ /usr/bin/g++-14 200
+      - uses: TheMrMilchmann/setup-msvc-dev@v4
+        if: runner.os == 'Windows'
+        with:
+          arch: ${{ runner.arch }}
 
       - name: Set up sccache
         uses: mozilla-actions/sccache-action@v0.0.11
-        # sccache doesn't work with MSBuild
-        if: runner.os != 'Windows'
 
-      - run: cmake --preset with-examples-and-sccache ${{ matrix.cmake-args }}
-        if: runner.os != 'Windows'
+      # In MSVC RelWithDebInfo builds, CMake writes debug info to a PDB shared
+      # by the whole target by default, which sccache doesn't cache. Use
+      # -DCMAKE_MSVC_DEBUG_INFORMATION_FORMAT=Embedded to embed debug info in
+      # each object file instead.
+      - run: >-
+          cmake -B build -S .
+          ${{ runner.os == 'Windows' && '-G "Ninja Multi-Config"' || '' }}
+          -DCMAKE_C_COMPILER_LAUNCHER=sccache
+          -DCMAKE_CXX_COMPILER_LAUNCHER=sccache
+          -DCMAKE_MSVC_DEBUG_INFORMATION_FORMAT=Embedded
+          -DTRAJOPT_BUILD_EXAMPLES=ON
+          ${{ matrix.cmake-args }}
         working-directory: trajoptlib
-
-      - run: cmake -B build -S . -DTRAJOPT_BUILD_EXAMPLES=ON ${{ matrix.cmake-args }}
-        if: runner.os == 'Windows'
-        working-directory: trajoptlib
+        env:
+          SCCACHE_CACHE_MULTIARCH: true
+          SCCACHE_GHA_ENABLED: true
 
       - run: cmake --build build --config RelWithDebInfo --parallel 4
         working-directory: trajoptlib
         env:
+          SCCACHE_CACHE_MULTIARCH: true
           SCCACHE_GHA_ENABLED: true
 
       - run: ctest --test-dir build -C RelWithDebInfo --output-on-failure
@@ -94,7 +104,7 @@ jobs:
           - artifact-name: macOS universal
             os: macos-15
           - artifact-name: Linux x86_64
-            os: ubuntu-24.04
+            os: ubuntu-26.04
 
     name: Rust - ${{ matrix.artifact-name }}
     runs-on: ${{ matrix.os }}
@@ -105,12 +115,6 @@ jobs:
           persist-credentials: false
           token: ${{secrets.GITHUB_TOKEN}}
 
-      - name: Make GCC 14 the default toolchain (Linux)
-        if: runner.os == 'Linux'
-        run: |
-          sudo update-alternatives --install /usr/bin/gcc gcc /usr/bin/gcc-14 200
-          sudo update-alternatives --install /usr/bin/g++ g++ /usr/bin/g++-14 200
-
       - name: Set up sccache
         uses: mozilla-actions/sccache-action@v0.0.11
 
@@ -120,17 +124,26 @@ jobs:
       - run: cargo build
         working-directory: trajoptlib
         env:
+          CMAKE_C_COMPILER_LAUNCHER: sccache
+          CMAKE_CXX_COMPILER_LAUNCHER: sccache
+          CMAKE_GENERATOR: Ninja
           RUSTC_WRAPPER: sccache
           SCCACHE_GHA_ENABLED: true
 
       - run: cargo build --example differential
         working-directory: trajoptlib
         env:
+          CMAKE_C_COMPILER_LAUNCHER: sccache
+          CMAKE_CXX_COMPILER_LAUNCHER: sccache
+          CMAKE_GENERATOR: Ninja
           RUSTC_WRAPPER: sccache
           SCCACHE_GHA_ENABLED: true
 
       - run: cargo build --example swerve
         working-directory: trajoptlib
         env:
+          CMAKE_C_COMPILER_LAUNCHER: sccache
+          CMAKE_CXX_COMPILER_LAUNCHER: sccache
+          CMAKE_GENERATOR: Ninja
           RUSTC_WRAPPER: sccache
           SCCACHE_GHA_ENABLED: true
