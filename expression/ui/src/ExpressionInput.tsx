@@ -1,44 +1,27 @@
+import { useEffect, useId, useRef, useState, type ReactNode } from "react";
 import {
-  useEffect,
-  useId,
-  useLayoutEffect,
-  useRef,
-  useState,
-  type ReactNode
-} from "react";
-import { createPortal } from "react-dom";
-import { defaultKeymap, history, historyKeymap } from "@codemirror/commands";
-import {
-  Annotation,
-  Compartment,
-  EditorState,
-  Prec,
-  Transaction
-} from "@codemirror/state";
-import {
-  Decoration,
-  EditorView,
-  keymap,
-  type ViewUpdate
-} from "@codemirror/view";
-import type {
-  AnalysisResult,
-  AssistanceProvider,
-  CompletionItem,
-  CompletionResult
-} from "./types";
+  acceptCompletion,
+  closeCompletion,
+  completionStatus,
+  pickedCompletion,
+  startCompletion,
+  type Completion
+} from "@codemirror/autocomplete";
+import { EditorView } from "@codemirror/view";
+import type { AssistanceProvider, CompletionItem } from "./types";
 import styles from "./ExpressionInput.module.css";
 import {
-  diagnosticDecorationField,
-  diagnosticDecorations,
-  expressionHighlighting,
-  inlayDecorations,
-  inlayDecorationField,
-  setDiagnosticDecorations,
-  setInlayDecorations
-} from "./expressionDecorations";
-
-const externalUpdate = Annotation.define<boolean>();
+  adjustSnippetForEdit,
+  nextSnippetStop,
+  type SnippetSession,
+  type SnippetTabstop
+} from "./expressionSnippet";
+import { useExpressionAssistance } from "./useExpressionAssistance";
+import {
+  externalUpdate,
+  useExpressionEditor,
+  type ExpressionEditorHandlers
+} from "./useExpressionEditor";
 
 /** Configuration and callbacks for a controlled expression editor. */
 export interface ExpressionInputProps {
@@ -68,74 +51,6 @@ export interface ExpressionInputProps {
   onCommit: (expression: string) => void | boolean | Promise<void | boolean>;
 }
 
-type SnippetTabstop = NonNullable<CompletionItem["edit"]["tabstops"]>[number];
-
-interface SnippetSession {
-  tabstops: SnippetTabstop[];
-  activeTabstop: number;
-  finalCursor: number;
-}
-
-/**
- * Updates snippet ranges after an edit within the active tab stop.
- * @param snippet - Current snippet session.
- * @param previous - Expression text before the edit.
- * @param next - Expression text after the edit.
- * @returns The updated session, or null if the edit leaves the active stop.
- */
-function adjustSnippetForEdit(
-  snippet: SnippetSession,
-  previous: string,
-  next: string
-): SnippetSession | null {
-  let start = 0;
-  while (
-    start < previous.length &&
-    start < next.length &&
-    previous[start] === next[start]
-  ) {
-    start += 1;
-  }
-  let previousEnd = previous.length;
-  let nextEnd = next.length;
-  while (
-    previousEnd > start &&
-    nextEnd > start &&
-    previous[previousEnd - 1] === next[nextEnd - 1]
-  ) {
-    previousEnd -= 1;
-    nextEnd -= 1;
-  }
-  const delta = nextEnd - previousEnd;
-  const active = snippet.tabstops[snippet.activeTabstop];
-  if (!active || start < active.start || previousEnd > active.end) {
-    return null;
-  }
-  return {
-    ...snippet,
-    tabstops: snippet.tabstops.map((tabstop, index) => {
-      if (index === snippet.activeTabstop) {
-        return {
-          ...tabstop,
-          end: Math.max(tabstop.start, tabstop.end + delta)
-        };
-      }
-      if (tabstop.start >= previousEnd) {
-        return {
-          ...tabstop,
-          start: tabstop.start + delta,
-          end: tabstop.end + delta
-        };
-      }
-      return tabstop;
-    }),
-    finalCursor:
-      start <= snippet.finalCursor
-        ? snippet.finalCursor + delta
-        : snippet.finalCursor
-  };
-}
-
 /**
  * Edits a controlled expression with asynchronous analysis and completion.
  * Drafts commit on blur or Enter and may be discarded with Escape.
@@ -157,60 +72,23 @@ export default function ExpressionInput({
   const [commitError, setCommitError] = useState<string | null>(null);
   const [focused, setFocused] = useState(false);
   const [caret, setCaret] = useState(0);
-  const [analysisState, setAnalysisState] = useState<{
-    source: string;
-    provider: AssistanceProvider;
-    result: AnalysisResult;
-  } | null>(null);
-  const [analysisError, setAnalysisError] = useState<string | null>(null);
-  const [completion, setCompletion] = useState<{
-    key: string;
-    source: string;
-    provider: AssistanceProvider;
-    result: CompletionResult;
-  } | null>(null);
-  const [completionError, setCompletionError] = useState<string | null>(null);
-  const [hintError, setHintError] = useState<string | null>(null);
-  const [dismissed, setDismissed] = useState(false);
+  const [dismissed, setDismissedState] = useState(false);
   const [manual, setManual] = useState(false);
-  const [selectedOption, setSelectedOption] = useState(0);
   const [snippet, setSnippet] = useState<SnippetSession | null>(null);
-  const [popupPosition, setPopupPosition] = useState({
-    left: 0,
-    top: 0,
-    font: ""
-  });
-  const [signaturePosition, setSignaturePosition] = useState({
-    left: 0,
-    top: 0,
-    font: ""
-  });
-  const editorContainerRef = useRef<HTMLDivElement | null>(null);
   const editorRef = useRef<EditorView | null>(null);
   const valueRef = useRef(value);
   valueRef.current = value;
-  const hintContext = useRef({ enabled, provider });
-  hintContext.current = { enabled, provider };
-  const editorConfiguration = useRef(new Compartment());
-  const editorHandlers = useRef<{
-    update: (update: ViewUpdate) => void;
-    focus: () => void;
-    blur: () => void;
-    keydown: (event: KeyboardEvent) => void;
-  }>(null);
-  const popupRef = useRef<HTMLDivElement | null>(null);
-  const signatureRef = useRef<HTMLDivElement | null>(null);
-  const listId = useId();
+  const editorHandlers = useRef<ExpressionEditorHandlers>(null);
   const diagnosticId = useId();
   const cancelBlurRef = useRef(false);
   const editVersionRef = useRef(0);
-  const editing = focused && text !== value;
-  const assistanceActive = focused && (editing || manual);
-  const completionKey = JSON.stringify({
-    expression: text,
-    cursor: Math.min(caret, text.length),
-    manual
-  });
+  const manualRef = useRef(false);
+  const dismissedRef = useRef(false);
+
+  function setDismissed(value: boolean) {
+    dismissedRef.current = value;
+    setDismissedState(value);
+  }
 
   useEffect(() => {
     editVersionRef.current += 1;
@@ -220,253 +98,38 @@ export default function ExpressionInput({
     setSnippet(null);
   }, [value]);
 
-  useEffect(() => {
-    setAnalysisState(null);
-  }, [enabled, provider]);
-
-  useEffect(() => {
-    setAnalysisError(null);
-    if (!enabled || !provider) {
-      return;
-    }
-    let active = true;
-    const controller = new AbortController();
-    function current() {
-      return (
-        active &&
-        hintContext.current.enabled &&
-        hintContext.current.provider === provider &&
-        editorRef.current?.state.doc.toString() === text
-      );
-    }
-    const timer = window.setTimeout(() => {
-      provider.analyze(text, controller.signal).then(
-        (result) => {
-          if (current()) {
-            setAnalysisState({ source: text, provider, result });
-            setAnalysisError(null);
-          }
-        },
-        (error: unknown) => {
-          if (current()) {
-            setAnalysisState(null);
-            setAnalysisError(
-              error instanceof Error ? error.message : String(error)
-            );
-          }
-        }
-      );
-    }, 250);
-    return () => {
-      active = false;
-      controller.abort();
-      window.clearTimeout(timer);
-    };
-  }, [enabled, provider, text]);
-
-  useEffect(() => {
-    setCompletionError(null);
-    if (!enabled || !provider) {
-      setCompletion(null);
-      return;
-    }
-    if (!focused) return;
-    let active = true;
-    const controller = new AbortController();
-    const request = {
-      expression: text,
-      cursor: Math.min(caret, text.length),
-      manual
-    };
-    const timer = window.setTimeout(() => {
-      provider.complete(request, controller.signal).then(
-        (result) => {
-          if (active) {
-            setCompletion({
-              key: completionKey,
-              source: text,
-              provider,
-              result
-            });
-          }
-        },
-        (error: unknown) => {
-          if (active) {
-            setCompletion(null);
-            setCompletionError(
-              error instanceof Error ? error.message : String(error)
-            );
-          }
-        }
-      );
-    }, 75);
-    return () => {
-      active = false;
-      controller.abort();
-      window.clearTimeout(timer);
-    };
-  }, [focused, enabled, completionKey, provider]);
-
-  useEffect(() => {
-    return () => {
-      provider?.close?.();
-    };
-  }, [provider]);
-
-  useEffect(() => {
-    setHintError(null);
-    if (!enabled || !provider?.inlayHints) return;
-    const getHints = provider.inlayHints;
-    let active = true;
-    const controller = new AbortController();
-    /** @returns The editor if this request still matches its text and context. */
-    function currentEditor() {
-      const editor = editorRef.current;
-      return active &&
-        hintContext.current.enabled &&
-        hintContext.current.provider === provider &&
-        editor?.state.doc.toString() === text
-        ? editor
-        : null;
-    }
-    const timer = window.setTimeout(() => {
-      getHints.call(provider, text, controller.signal).then(
-        (result) => {
-          const editor = currentEditor();
-          if (!editor) return;
-          if (
-            result.some(
-              (hint) =>
-                !Number.isInteger(hint.position) ||
-                hint.position < 0 ||
-                hint.position > text.length ||
-                typeof hint.label !== "string"
-            )
-          ) {
-            editor.dispatch({
-              effects: setInlayDecorations.of(Decoration.none)
-            });
-            setHintError("Invalid expression parameter hint.");
-            return;
-          }
-          editor.dispatch({
-            effects: setInlayDecorations.of(inlayDecorations(result))
-          });
-        },
-        (error: unknown) => {
-          const editor = currentEditor();
-          if (editor) {
-            editor.dispatch({
-              effects: setInlayDecorations.of(Decoration.none)
-            });
-            setHintError(
-              error instanceof Error ? error.message : String(error)
-            );
-          }
-        }
-      );
-    }, 75);
-    return () => {
-      active = false;
-      controller.abort();
-      window.clearTimeout(timer);
-    };
-  }, [text, enabled, provider]);
-
-  const completed =
-    focused &&
-    enabled &&
-    completion?.key === completionKey &&
-    completion.provider === provider
-      ? completion.result
-      : null;
-  const pendingCompletion =
-    assistanceActive &&
-    enabled &&
-    Boolean(provider) &&
-    !completed &&
-    !completionError;
-  const retainedCompletion =
-    enabled && completion && completion.provider === provider && !completed
-      ? completion.result
-      : null;
-  const options = assistanceActive
-    ? (completed?.items ?? retainedCompletion?.items ?? [])
-    : [];
-  const displayCompletion = completed ?? retainedCompletion;
-  const visibleSignatures = displayCompletion?.signatures ?? [];
-  const selectedCompletion =
-    options[Math.min(selectedOption, options.length - 1)];
-  const analysis =
-    enabled && analysisState && analysisState.provider === provider
-      ? analysisState.result
-      : null;
-  const analysisPending = Boolean(
-    enabled &&
-    provider &&
-    !analysisError &&
-    (!analysisState ||
-      analysisState.provider !== provider ||
-      analysisState.source !== text)
-  );
-  const argumentMismatch =
-    analysis?.status !== "valid"
-      ? displayCompletion?.argumentDiagnostic
-      : undefined;
-  const preview = analysis?.preview;
-  const mismatch = analysis?.mismatch;
-  const diagnostic =
-    analysisError ??
-    completionError ??
-    hintError ??
-    argumentMismatch ??
-    mismatch ??
-    analysis?.diagnostic ??
-    displayCompletion?.syntaxDiagnostic;
-  const showAssistance =
-    focused && enabled && !dismissed && Boolean(options.length || manual);
-  const showSignature = focused && !dismissed && visibleSignatures.length > 0;
-  const localSyntaxRange =
-    displayCompletion?.syntaxDiagnosticOffset !== undefined &&
-    displayCompletion.syntaxDiagnosticEndOffset !== undefined &&
-    displayCompletion.syntaxDiagnosticEndOffset >
-      displayCompletion.syntaxDiagnosticOffset &&
-    completion?.source === analysisState?.source
-      ? {
-          from: displayCompletion.syntaxDiagnosticOffset,
-          to: displayCompletion.syntaxDiagnosticEndOffset
-        }
-      : undefined;
-  const diagnosticRange =
-    diagnostic && diagnostic === argumentMismatch
-      ? displayCompletion?.argumentDiagnosticRange
-      : diagnostic && diagnostic === analysis?.diagnostic
-        ? analysis.diagnosticEndOffset === undefined &&
-          localSyntaxRange &&
-          (analysis.diagnosticOffset === localSyntaxRange.from ||
-            (analysis.diagnosticKind === "syntax" &&
-              displayCompletion?.syntaxDiagnosticKind ===
-                "unterminated-string" &&
-              analysis.diagnosticOffset === localSyntaxRange.to))
-          ? localSyntaxRange
-          : {
-              from: analysis.diagnosticOffset,
-              to: analysis.diagnosticEndOffset
-            }
-        : diagnostic && diagnostic === displayCompletion?.syntaxDiagnostic
-          ? {
-              from: displayCompletion.syntaxDiagnosticOffset,
-              to: displayCompletion.syntaxDiagnosticEndOffset
-            }
-          : undefined;
-  const diagnosticOwner =
-    diagnostic && diagnostic === argumentMismatch
-      ? completion
-      : diagnostic && diagnostic === analysis?.diagnostic
-        ? analysisState
-        : diagnostic && diagnostic === displayCompletion?.syntaxDiagnostic
-          ? completion
-          : null;
+  const {
+    hintContext,
+    completionSourceRef,
+    setCompletion,
+    setAnalysisError,
+    assistanceActive,
+    completed,
+    pendingCompletion,
+    displayCompletion,
+    diagnosticCompletion,
+    analysis,
+    analysisPending,
+    argumentMismatch,
+    preview,
+    mismatch,
+    selectedDiagnostic,
+    diagnostic,
+    showSignature,
+    analysisError
+  } = useExpressionAssistance({
+    text,
+    value,
+    enabled,
+    provider,
+    focused,
+    caret,
+    manual,
+    dismissed,
+    manualRef,
+    editorRef,
+    applyCompletion
+  });
 
   /**
    * Checks the editor's minimum requirement that a draft is not empty.
@@ -519,127 +182,32 @@ export default function ExpressionInput({
     }
   }
 
-  useLayoutEffect(() => {
-    const editor = editorRef.current;
-    const popup = popupRef.current;
-    const signature = signatureRef.current;
-    if (!editor || (!popup && !signature)) {
-      return;
-    }
-    /**
-     * Positions the assistance popup near the caret within the viewport.
-     * @returns Nothing.
-     */
-    function updatePosition() {
-      if (!editor) {
-        return;
-      }
-      const inputRect = editor.dom.getBoundingClientRect();
-      const inputStyle = getComputedStyle(editor.contentDOM);
-      const cursor = editor.coordsAtPos(
-        Math.min(editor.state.selection.main.from, editor.state.doc.length)
-      );
-      const caretX = Math.max(
-        inputRect.left,
-        Math.min(inputRect.right, cursor?.left ?? inputRect.left)
-      );
-      const margin = 8;
-      const gap = 4;
-      const font = inputStyle.font;
-      function horizontalPosition(element: HTMLDivElement) {
-        const rect = element.getBoundingClientRect();
-        const left = Math.max(
-          margin,
-          Math.min(caretX, window.innerWidth - rect.width - margin)
-        );
-        return { left, rect };
-      }
-      let signatureTop: number | undefined;
-      let signatureHeight = 0;
-      if (signature) {
-        const { left, rect } = horizontalPosition(signature);
-        signatureHeight = rect.height;
-        const above = inputRect.top - rect.height - gap;
-        const below = inputRect.bottom + gap;
-        signatureTop = Math.max(
-          margin,
-          above >= margin
-            ? above
-            : Math.min(below, window.innerHeight - rect.height - margin)
-        );
-        const next = { left, top: signatureTop, font };
-        setSignaturePosition((previous) =>
-          previous.left === next.left &&
-          previous.top === next.top &&
-          previous.font === font
-            ? previous
-            : next
-        );
-      }
-      if (popup) {
-        const { left, rect } = horizontalPosition(popup);
-        const below =
-          signatureTop !== undefined && signatureTop >= inputRect.bottom
-            ? signatureTop + signatureHeight + gap
-            : inputRect.bottom + gap;
-        const above =
-          signatureTop !== undefined && signatureTop < inputRect.bottom
-            ? signatureTop - rect.height - gap
-            : inputRect.top - rect.height - gap;
-        const top =
-          below + rect.height <= window.innerHeight - margin
-            ? below
-            : Math.max(margin, above);
-        const next = { left, top, font };
-        setPopupPosition((previous) =>
-          previous.left === next.left &&
-          previous.top === next.top &&
-          previous.font === font
-            ? previous
-            : next
-        );
-      }
-    }
-    updatePosition();
-    const observer = new ResizeObserver(updatePosition);
-    observer.observe(editor.dom);
-    if (popup) observer.observe(popup);
-    if (signature) observer.observe(signature);
-    window.addEventListener("resize", updatePosition);
-    document.addEventListener("scroll", updatePosition, true);
-    return () => {
-      observer.disconnect();
-      window.removeEventListener("resize", updatePosition);
-      document.removeEventListener("scroll", updatePosition, true);
-    };
-  }, [showAssistance, showSignature, caret, text, completed]);
-
-  useEffect(() => {
-    if (showAssistance && options.length > 0) {
-      document
-        .getElementById(
-          `${listId}-${Math.min(selectedOption, options.length - 1)}`
-        )
-        ?.scrollIntoView({ block: "nearest" });
-    }
-  }, [showAssistance, options.length, selectedOption, listId]);
-
   /**
    * Applies a completion's text edit and restores focus at its cursor offset.
+   * @param editor - CodeMirror view receiving the edit.
    * @param option - Completion containing the replacement and cursor position.
+   * @param selected - CodeMirror completion selected by the user.
+   * @param source - Expression used to compute the completion.
+   * @param cursor - Caret position used to compute the completion.
+   * @param sourceProvider - Provider that produced the completion.
    * @returns Nothing.
    */
-  function applyCompletion(option: CompletionItem) {
-    const editor = editorRef.current;
+  function applyCompletion(
+    editor: EditorView,
+    option: CompletionItem,
+    selected: Completion,
+    source: string,
+    cursor: number,
+    sourceProvider: AssistanceProvider
+  ) {
     if (
-      !completed ||
-      !editor ||
-      editor.state.doc.toString() !== text ||
-      editor.state.selection.main.from !== caret
+      hintContext.current.provider !== sourceProvider ||
+      !hintContext.current.enabled ||
+      editor.state.doc.toString() !== source ||
+      editor.state.selection.main.from !== cursor
     )
       return;
     const { edit } = option;
-    const next = text.slice(0, edit.start) + edit.text + text.slice(edit.end);
     const tabstops = (edit.tabstops ?? []).map((tabstop) => ({
       ...tabstop,
       start: edit.start + tabstop.start,
@@ -649,37 +217,21 @@ export default function ExpressionInput({
       tabstops.length > 0
         ? { tabstops, activeTabstop: 0, finalCursor: edit.cursor }
         : null;
-    editVersionRef.current += 1;
-    setCompletion(null);
-    setText(next);
-    setSnippet(nextSnippet);
     const firstTabstop = nextSnippet?.tabstops[0];
-    setCaret(firstTabstop?.start ?? edit.cursor);
-    setAnalysisError(null);
-    setCommitError(null);
-    setDismissed(false);
-    setManual(false);
-    setSelectedOption(0);
-    setIsValid(validate(next));
-    onDraftChange?.(next);
-    requestAnimationFrame(() => {
-      const editor = editorRef.current;
-      if (!editor) {
-        return;
-      }
-      editor.focus();
-      if (firstTabstop) {
-        editor.dispatch({
-          selection: { anchor: firstTabstop.start, head: firstTabstop.end },
-          scrollIntoView: true
-        });
-      } else {
-        editor.dispatch({
-          selection: { anchor: edit.cursor },
-          scrollIntoView: true
-        });
-      }
+    editor.dispatch({
+      changes: { from: edit.start, to: edit.end, insert: edit.text },
+      selection: firstTabstop
+        ? { anchor: firstTabstop.start, head: firstTabstop.end }
+        : { anchor: edit.cursor },
+      annotations: pickedCompletion.of(selected),
+      scrollIntoView: true
     });
+    setCompletion(null);
+    setSnippet(nextSnippet);
+    setDismissed(false);
+    manualRef.current = false;
+    setManual(false);
+    editor.focus();
   }
 
   /**
@@ -722,8 +274,8 @@ export default function ExpressionInput({
           current ? adjustSnippetForEdit(current, previous, next) : null
         );
         setDismissed(false);
+        manualRef.current = false;
         setManual(false);
-        setSelectedOption(0);
         onDraftChange?.(next);
         setIsValid(validate(next));
         setCommitError(null);
@@ -731,6 +283,34 @@ export default function ExpressionInput({
       }
       if (update.docChanged || update.selectionSet) {
         setCaret(update.state.selection.main.from);
+      }
+      if (
+        ((update.selectionSet && !update.docChanged) ||
+          (update.docChanged &&
+            !update.transactions.some(
+              (transaction) =>
+                transaction.isUserEvent("input.type") ||
+                transaction.annotation(externalUpdate) ||
+                transaction.annotation(pickedCompletion)
+            ))) &&
+        !snippet &&
+        (!dismissed || update.docChanged) &&
+        update.view.hasFocus &&
+        update.state.doc.toString() !== value
+      ) {
+        const editor = update.view;
+        const source = update.state.doc.toString();
+        const position = update.state.selection.main.from;
+        requestAnimationFrame(() => {
+          if (
+            editor.hasFocus &&
+            !dismissedRef.current &&
+            editor.state.doc.toString() === source &&
+            editor.state.selection.main.from === position
+          ) {
+            startCompletion(editor);
+          }
+        });
       }
     },
     /**
@@ -740,6 +320,7 @@ export default function ExpressionInput({
     focus() {
       setFocused(true);
       setDismissed(false);
+      manualRef.current = false;
       setManual(false);
       setCaret(editorRef.current?.state.selection.main.from ?? 0);
     },
@@ -766,48 +347,55 @@ export default function ExpressionInput({
         event.preventDefault();
         event.stopPropagation();
         setDismissed(false);
+        manualRef.current = true;
         setManual(true);
-        setSelectedOption(0);
+        if (editorRef.current) startCompletion(editorRef.current);
         return;
       }
       if (event.key === "Tab" && snippet) {
         event.preventDefault();
-        const nextIndex = snippet.activeTabstop + (event.shiftKey ? -1 : 1);
-        if (nextIndex < 0) {
+        const next = nextSnippetStop(snippet, event.shiftKey);
+        if (next.kind === "cancel") {
           setSnippet(null);
           return;
         }
-        if (nextIndex >= snippet.tabstops.length) {
+        if (next.kind === "finish") {
           setSnippet(null);
-          setCaret(snippet.finalCursor);
+          setCaret(next.cursor);
           requestAnimationFrame(() => {
             const editor = editorRef.current;
             if (editor) {
               editor.focus();
               editor.dispatch({
-                selection: { anchor: snippet.finalCursor },
+                selection: { anchor: next.cursor },
                 scrollIntoView: true
               });
             }
           });
           return;
         }
-        const nextTabstop = snippet.tabstops[nextIndex];
-        setSnippet({ ...snippet, activeTabstop: nextIndex });
-        selectSnippetTabstop(nextTabstop);
+        setSnippet(next.snippet);
+        selectSnippetTabstop(next.tabstop);
         return;
       }
       if (event.key === "Escape" && snippet) {
         event.preventDefault();
         event.stopPropagation();
+        if (editorRef.current) closeCompletion(editorRef.current);
         setSnippet(null);
         setDismissed(true);
+        manualRef.current = false;
         setManual(false);
         return;
       }
+      const editor = editorRef.current;
+      const status = editor ? completionStatus(editor.state) : null;
+      const hasPopup = Boolean(
+        editor?.dom.querySelector(".cm-tooltip-autocomplete")
+      );
       if (
-        showAssistance &&
-        pendingCompletion &&
+        status === "pending" &&
+        (hasPopup || manual) &&
         ["ArrowDown", "ArrowUp", "PageDown", "PageUp", "Tab", "Enter"].includes(
           event.key
         )
@@ -815,55 +403,23 @@ export default function ExpressionInput({
         event.preventDefault();
         return;
       }
-      if (
-        showAssistance &&
-        options.length > 0 &&
-        ["ArrowDown", "ArrowUp", "PageDown", "PageUp"].includes(event.key)
-      ) {
+      if (status === "active" && event.key === "Tab" && editor) {
         event.preventDefault();
-        const direction =
-          event.key === "ArrowDown" || event.key === "PageDown" ? 1 : -1;
-        if (event.key === "PageDown" || event.key === "PageUp") {
-          const list = document.getElementById(listId);
-          const row = list?.firstElementChild;
-          const pageSize = Math.max(
-            1,
-            Math.floor(
-              (list?.clientHeight ?? 0) /
-                (row?.getBoundingClientRect().height || 1)
-            )
-          );
-          setSelectedOption((index) =>
-            Math.max(
-              0,
-              Math.min(options.length - 1, index + direction * pageSize)
-            )
-          );
-        } else {
-          setSelectedOption(
-            (index) => (index + direction + options.length) % options.length
-          );
-        }
-        return;
-      }
-      if (
-        showAssistance &&
-        options.length > 0 &&
-        (event.key === "Tab" || event.key === "Enter")
-      ) {
-        event.preventDefault();
-        applyCompletion(options[Math.min(selectedOption, options.length - 1)]);
+        acceptCompletion(editor);
         return;
       }
       if (event.key === "Enter") {
+        if (status === "active") return;
         event.preventDefault();
         editorRef.current?.contentDOM.blur();
       }
       if (event.key === "Escape") {
         event.preventDefault();
         event.stopPropagation();
-        if (showAssistance) {
+        if ((hasPopup || (manual && !dismissed)) && editor) {
+          closeCompletion(editor);
           setDismissed(true);
+          manualRef.current = false;
           setManual(false);
           return;
         }
@@ -879,151 +435,31 @@ export default function ExpressionInput({
     }
   };
 
-  useLayoutEffect(() => {
-    const container = editorContainerRef.current;
-    if (!container) {
-      return;
-    }
-    const editor = new EditorView({
-      doc: value,
-      parent: container,
-      extensions: [
-        editorConfiguration.current.of([]),
-        inlayDecorationField,
-        diagnosticDecorationField,
-        expressionHighlighting,
-        history(),
-        keymap.of([...defaultKeymap, ...historyKeymap]),
-        EditorState.changeFilter.of(
-          (transaction) => transaction.newDoc.lines === 1
-        ),
-        EditorView.updateListener.of((update) =>
-          editorHandlers.current?.update(update)
-        ),
-        Prec.highest(
-          EditorView.domEventHandlers({
-            focus: () => editorHandlers.current?.focus(),
-            blur: () => editorHandlers.current?.blur(),
-            keydown: (event) => {
-              editorHandlers.current?.keydown(event);
-              return event.defaultPrevented;
-            },
-            click: (event) => event.stopPropagation(),
-            paste: (event, view) => {
-              const text = event.clipboardData?.getData("text/plain");
-              if (
-                !view.state.readOnly &&
-                text !== undefined &&
-                /[\r\n]/.test(text)
-              ) {
-                event.preventDefault();
-                view.dispatch({
-                  ...view.state.replaceSelection(text.replace(/[\r\n]/g, "")),
-                  annotations: Transaction.userEvent.of("input.paste")
-                });
-                return true;
-              }
-              return false;
-            }
-          })
-        )
-      ]
-    });
-    editorRef.current = editor;
-    return () => {
-      editorRef.current = null;
-      editor.destroy();
-    };
-  }, []);
-
-  useLayoutEffect(() => {
-    const editor = editorRef.current;
-    if (editor && editor.state.doc.toString() !== text) {
-      editor.dispatch({
-        changes: { from: 0, to: editor.state.doc.length, insert: text },
-        annotations: externalUpdate.of(true)
-      });
-    }
-  }, [text]);
-
-  useLayoutEffect(() => {
-    const editor = editorRef.current;
-    if (!editor) return;
-    editor.dispatch({
-      effects: setInlayDecorations.of(Decoration.none)
-    });
-  }, [enabled, provider]);
-
-  useLayoutEffect(() => {
-    const editor = editorRef.current;
-    if (!editor) return;
-    editor.dispatch({
-      effects: setDiagnosticDecorations.of(
-        diagnosticOwner?.source === editor.state.doc.toString()
-          ? diagnosticDecorations(
-              diagnosticOwner.source,
-              diagnosticRange?.from,
-              diagnosticRange?.to
-            )
-          : Decoration.none
-      )
-    });
-  }, [diagnosticOwner, diagnosticRange?.from, diagnosticRange?.to]);
-
-  useLayoutEffect(() => {
-    const editor = editorRef.current;
-    if (!editor) {
-      return;
-    }
-    const invalid =
+  const editorContainerRef = useExpressionEditor({
+    editorRef,
+    editorHandlers,
+    completionSourceRef,
+    valueRef,
+    manualRef,
+    value,
+    text,
+    enabled,
+    provider,
+    selectedDiagnostic,
+    displayCompletion,
+    showSignature,
+    caret,
+    invalid:
       !isValid ||
       analysis?.status === "invalid" ||
       Boolean(
-        mismatch || argumentMismatch || displayCompletion?.syntaxDiagnostic
-      );
-    editor.dispatch({
-      effects: editorConfiguration.current.reconfigure([
-        EditorState.readOnly.of(!enabled),
-        EditorView.editable.of(enabled),
-        EditorView.contentAttributes.of({
-          "aria-label": ariaLabel,
-          "aria-multiline": "false",
-          "aria-autocomplete": "list",
-          "aria-invalid": String(invalid),
-          "aria-disabled": String(!enabled),
-          ...(diagnostic ? { "aria-describedby": diagnosticId } : {}),
-          ...(enabled ? {} : { tabindex: "-1" }),
-          ...(showAssistance && options.length && !pendingCompletion
-            ? {
-                "aria-controls": listId,
-                "aria-activedescendant": `${listId}-${Math.min(selectedOption, options.length - 1)}`
-              }
-            : {}),
-          class: `${inputClassName ?? ""} ${styles.ExpressionInput} ${invalid ? styles.Invalid : ""}`,
-          autocorrect: "off",
-          autocapitalize: "off",
-          spellcheck: "false"
-        })
-      ])
-    });
-  }, [
-    enabled,
-    ariaLabel,
-    inputClassName,
-    isValid,
-    focused,
-    analysis,
-    mismatch,
-    argumentMismatch,
-    displayCompletion?.syntaxDiagnostic,
-    showAssistance,
-    pendingCompletion,
-    options.length,
-    listId,
-    selectedOption,
+        mismatch || argumentMismatch || diagnosticCompletion?.syntaxDiagnostic
+      ),
     diagnostic,
-    diagnosticId
-  ]);
+    diagnosticId,
+    ariaLabel,
+    inputClassName
+  });
 
   return (
     <>
@@ -1050,118 +486,12 @@ export default function ExpressionInput({
             {analysis && analysisPending ? " (updating...)" : ""}
           </div>
         )}
-        {showSignature &&
-          createPortal(
-            <div
-              ref={signatureRef}
-              className={styles.SignatureHelp}
-              style={signaturePosition}
-              role="region"
-              aria-label="Expression signature help"
-            >
-              {visibleSignatures.map((signature, index) => {
-                const active =
-                  signature.parameters[displayCompletion?.activeParameter ?? -1]
-                    ?.label;
-                return (
-                  <div key={`${signature.label}-${index}`}>
-                    {active ? (
-                      <>
-                        {signature.label.slice(0, active[0])}
-                        <strong>
-                          {signature.label.slice(active[0], active[1])}
-                        </strong>
-                        {signature.label.slice(active[1])}
-                      </>
-                    ) : (
-                      signature.label
-                    )}
-                  </div>
-                );
-              })}
-            </div>,
-            document.body
-          )}
-        {showAssistance &&
-          createPortal(
-            <div
-              ref={popupRef}
-              className={styles.ExpressionDetails}
-              style={{
-                left: popupPosition.left,
-                top: popupPosition.top,
-                font: popupPosition.font
-              }}
-              role="region"
-              aria-label="Expression completions"
-              aria-busy={pendingCompletion}
-            >
-              <div className={styles.CompletionLayout}>
-                {options.length > 0 && (
-                  <div
-                    id={listId}
-                    role="listbox"
-                    aria-label="Expression completions"
-                  >
-                    {options.map((option, index) => (
-                      <button
-                        type="button"
-                        id={`${listId}-${index}`}
-                        role="option"
-                        disabled={pendingCompletion}
-                        aria-label={option.label}
-                        aria-describedby={`${listId}-${index}-kind ${listId}-${index}-detail`}
-                        aria-selected={
-                          !pendingCompletion &&
-                          index === Math.min(selectedOption, options.length - 1)
-                        }
-                        key={option.label}
-                        onMouseDown={(event) => event.preventDefault()}
-                        onMouseMove={() => {
-                          if (!pendingCompletion) setSelectedOption(index);
-                        }}
-                        onClick={() => applyCompletion(option)}
-                      >
-                        <span
-                          id={`${listId}-${index}-kind`}
-                          className={styles.CompletionKind}
-                        >
-                          {option.kind}
-                        </span>
-                        <span>{option.label}</span>
-                        <span
-                          id={`${listId}-${index}-detail`}
-                          className={styles.CompletionType}
-                        >
-                          {option.detail}
-                        </span>
-                      </button>
-                    ))}
-                  </div>
-                )}
-                {selectedCompletion &&
-                  selectedCompletion.signatures.length > 0 && (
-                    <div
-                      className={styles.CompletionDocumentation}
-                      role="region"
-                      aria-label="Selected completion signatures"
-                    >
-                      {selectedCompletion.signatures.map((signature) => (
-                        <div key={signature}>{signature}</div>
-                      ))}
-                    </div>
-                  )}
-              </div>
-              {pendingCompletion && (
-                <div role="status">Updating suggestions...</div>
-              )}
-              {manual &&
-                !pendingCompletion &&
-                !completionError &&
-                options.length === 0 && <div>No suggestions</div>}
-            </div>,
-            document.body
-          )}
+        {assistanceActive && !dismissed && pendingCompletion && (
+          <div role="status">Updating suggestions...</div>
+        )}
+        {manual && !dismissed && completed && completed.items.length === 0 && (
+          <div role="status">No suggestions</div>
+        )}
         {commitError && <span role="alert">{commitError}</span>}
       </div>
     </>

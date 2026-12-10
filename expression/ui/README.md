@@ -16,9 +16,9 @@ and may provide UTF-16 diagnostic positions or ranges for an inline underline.
 Local argument mismatches and native validation errors use their source ranges;
 errors without a known location remain in the message below the editor. Error
 messages and evaluation status appear below the editor; signature help and
-completion suggestions use separate caret-positioned popups. Completion
-documentation appears alongside the suggestions. While updated suggestions
-are pending, the previous list remains visible but cannot be applied.
+CodeMirror completion suggestions use separate caret-positioned tooltips.
+Completion signatures appear directly in the suggestion list. While updated
+suggestions are pending, the previous list remains visible but cannot be applied.
 Analysis also runs without focus. Previous diagnostics and previews remain
 visible while analysis updates, with the preview marked as updating; diagnostic
 underlines follow edits until a new result replaces them.
@@ -32,9 +32,9 @@ The host supplies the input's value and commit handler, its label and input
 styling, and any evaluation or language-server integration. `inputClassName`
 is applied to the CodeMirror editable element rather than an HTML input.
 Popup colors can be
-customized on the document body with the `--expression-popup-*`,
+customized on the editor's ancestors with the `--expression-popup-*`,
 `--expression-detail-color`, and `--expression-selection-background` CSS
-properties; the popup is rendered in a portal.
+properties.
 Token, hint, diagnostic, and preview colors can be customized with `--expression-number-color`,
 `--expression-string-color`, `--expression-function-color`,
 `--expression-boolean-color`, `--expression-hint-color`,

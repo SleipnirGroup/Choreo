@@ -73,8 +73,7 @@
   border-bottom: 2px solid var(--expression-invalid-color, red);
 }
 
-.ExpressionDetails,
-.SignatureHelp {
+.SignatureHelp.SignatureHelp {
   position: fixed;
   z-index: var(--expression-popup-z-index, 1600);
   box-sizing: border-box;
@@ -90,7 +89,6 @@
   text-align: left;
 }
 
-.ExpressionDetails *,
 .SignatureHelp * {
   font-family: inherit;
   font-size: inherit;
@@ -102,78 +100,49 @@
   pointer-events: none;
 }
 
-.CompletionLayout {
-  display: flex;
-  gap: 0.6rem;
-}
-
-.ExpressionDetails button {
-  display: grid;
-  grid-template-columns: 11ch minmax(0, 1.4fr) minmax(0, 1fr);
-  gap: 0.6ch;
-  width: 100%;
-  border: 0;
-  padding: 0.2rem;
-  background: transparent;
-  color: inherit;
+.CompletionTooltip.CompletionTooltip {
+  z-index: var(--expression-popup-z-index, 1600);
+  max-width: min(48rem, calc(100vw - 16px));
+  background: var(--expression-popup-background, #222);
+  color: var(--expression-popup-color, white);
+  border: 1px solid var(--expression-popup-border, #666);
+  box-shadow: 0 4px 12px #0008;
   font: inherit;
-  text-align: left;
-  cursor: pointer;
 }
 
-.ExpressionDetails [role="listbox"] {
-  flex: 1 1 16rem;
-  min-width: 0;
+.CompletionTooltip :global(ul) {
   max-height: 11rem;
-  overflow-y: auto;
+  min-width: min(16rem, calc(100vw - 16px));
+  max-width: min(48rem, calc(100vw - 16px));
 }
 
-.CompletionKind,
+.CompletionTooltip :global(li) {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 0.6ch;
+  padding: 0.2rem;
+  color: inherit;
+}
+
+.CompletionTooltip :global(.cm-completionLabel) {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
 .CompletionType {
   color: var(--expression-detail-color, #ccc);
-}
-
-.CompletionType {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
   text-align: right;
 }
 
-.CompletionDocumentation {
-  flex: 1 1 12rem;
-  min-width: 0;
-  max-height: 6rem;
-  overflow-y: auto;
-  padding-left: 0.6rem;
-  border-left: 1px solid var(--expression-popup-border, #666);
-}
-
-@media (max-width: 480px) {
-  .CompletionLayout {
-    flex-direction: column;
-  }
-
-  .ExpressionDetails [role="listbox"],
-  .CompletionDocumentation {
-    flex-basis: auto;
-  }
-
-  .CompletionDocumentation {
-    padding-left: 0;
-    padding-top: 0.4rem;
-    border-left: 0;
-    border-top: 1px solid var(--expression-popup-border, #666);
-  }
-}
-
-.ExpressionDetails button:not(:disabled):hover,
-.ExpressionDetails button:focus,
-.ExpressionDetails button[aria-selected="true"] {
+.CompletionTooltip.CompletionTooltip:global(.cm-tooltip-autocomplete)
+  :global(ul li[aria-selected="true"]) {
   background: var(--expression-selection-background, #555);
+  color: inherit;
 }
 
-.ExpressionDetails button:disabled {
+.CompletionTooltip:global(.cm-tooltip-autocomplete-disabled) {
   opacity: 0.6;
-  cursor: default;
 }

@@ -112,12 +112,12 @@ test("the editor demo provides local assistance and saves edits", async ({
   await editor.press("Control+A");
   await page.keyboard.insertText("P");
   await expect(
-    page.getByRole("option", { name: "Pose(x, y, heading)" })
+    page.getByRole("option", {
+      name: "Pose(x: Length, y: Length, heading: Angle)"
+    })
   ).toBeVisible();
   await page.evaluate(() => {
-    const panel = document.querySelector(
-      '[aria-label="Expression completions"][role="region"]'
-    );
+    const panel = document.querySelector(".cm-tooltip-autocomplete");
     window.panelDisappearances = 0;
     window.panelObserver = new MutationObserver(() => {
       if (!panel.isConnected) window.panelDisappearances += 1;
@@ -130,7 +130,9 @@ test("the editor demo provides local assistance and saves edits", async ({
   for (const character of ["o", "s"]) {
     await page.keyboard.insertText(character);
     await expect(
-      page.getByRole("option", { name: "Pose(x, y, heading)" })
+      page.getByRole("option", {
+        name: "Pose(x: Length, y: Length, heading: Angle)"
+      })
     ).toBeEnabled();
   }
   expect(await page.evaluate(() => window.panelDisappearances)).toBe(0);

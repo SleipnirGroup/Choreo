@@ -115,18 +115,24 @@ test("suggestions remain visible but cannot be applied while refreshing", async 
   await input.press("Control+A");
   await page.keyboard.insertText("a");
   await expect
-    .poll(() => page.evaluate(() => window.fixture.requests.length))
-    .toBe(1);
-  await page.evaluate(() => window.fixture.resolve(0, "old"));
-  const panel = page.getByRole("region", { name: "Expression completions" });
+    .poll(() =>
+      page.evaluate(() =>
+        window.fixture.requests.some((r) => r.request.expression === "a")
+      )
+    )
+    .toBe(true);
+  const first = await page.evaluate(() =>
+    window.fixture.requests.findIndex((r) => r.request.expression === "a")
+  );
+  await page.evaluate((index) => window.fixture.resolve(index, "old"), first);
+  const panel = page.locator(".cm-tooltip-autocomplete");
   const oldOption = page.getByRole("option", { name: "old" });
   await expect(oldOption).toBeVisible();
   await page.keyboard.insertText("b");
   await expect(panel).toBeVisible();
-  await expect(panel).toHaveAttribute("aria-busy", "true");
-  await expect(oldOption).toBeDisabled();
-  await expect(input).not.toHaveAttribute("aria-activedescendant");
-  await oldOption.dispatchEvent("click");
+  await expect(panel).toHaveClass(/cm-tooltip-autocomplete-disabled/);
+  await expect(input).toHaveAttribute("aria-busy", "true");
+  await oldOption.dispatchEvent("mousedown");
   await expect(input).toHaveText("ab");
   await input.press("Enter");
   await expect(input).toHaveText("ab");
@@ -134,30 +140,35 @@ test("suggestions remain visible but cannot be applied while refreshing", async 
   expect(await page.evaluate(() => window.fixture.commits)).toEqual([]);
   await expect
     .poll(() => page.evaluate(() => window.fixture.requests.length))
-    .toBe(2);
+    .toBe(first + 2);
   await page.keyboard.insertText("c");
   await expect
     .poll(() => page.evaluate(() => window.fixture.requests.length))
-    .toBe(3);
-  await page.evaluate(() => window.fixture.resolve(1, "stale"));
-  await expect(oldOption).toBeDisabled();
-  await expect(page.getByRole("option", { name: "stale" })).toHaveCount(0);
-  await page.evaluate(() =>
-    window.fixture.resolveCompletion(2, {
-      items: [
-        {
-          label: "current",
-          kind: "Variable",
-          detail: "",
-          signatures: [],
-          edit: { start: 0, end: 3, text: "current", cursor: 7 }
-        }
-      ],
-      signatures: []
-    })
+    .toBe(first + 3);
+  await page.evaluate(
+    (index) => window.fixture.resolve(index, "stale"),
+    first + 1
   );
-  await expect(panel).toHaveAttribute("aria-busy", "false");
-  await expect(page.getByRole("option", { name: "current" })).toBeEnabled();
+  await expect(panel).toHaveClass(/cm-tooltip-autocomplete-disabled/);
+  await expect(page.getByRole("option", { name: "stale" })).toHaveCount(0);
+  await page.evaluate(
+    (index) =>
+      window.fixture.resolveCompletion(index, {
+        items: [
+          {
+            label: "current",
+            kind: "Variable",
+            detail: "",
+            signatures: [],
+            edit: { start: 0, end: 3, text: "current", cursor: 7 }
+          }
+        ],
+        signatures: []
+      }),
+    first + 2
+  );
+  await expect(panel).not.toHaveClass(/cm-tooltip-autocomplete-disabled/);
+  await expect(page.getByRole("option", { name: "current" })).toBeVisible();
   await input.press("Enter");
   await expect(input).toHaveText("current");
 });
@@ -170,28 +181,40 @@ test("refreshing suggestions closes when new results are empty or dismissed", as
   await input.press("Control+A");
   await page.keyboard.insertText("a");
   await expect
-    .poll(() => page.evaluate(() => window.fixture.requests.length))
-    .toBe(1);
-  await page.evaluate(() => window.fixture.resolve(0, "old"));
-  const panel = page.getByRole("region", { name: "Expression completions" });
+    .poll(() =>
+      page.evaluate(() =>
+        window.fixture.requests.some((r) => r.request.expression === "a")
+      )
+    )
+    .toBe(true);
+  const first = await page.evaluate(() =>
+    window.fixture.requests.findIndex((r) => r.request.expression === "a")
+  );
+  await page.evaluate((index) => window.fixture.resolve(index, "old"), first);
+  const panel = page.locator(".cm-tooltip-autocomplete");
   await expect(panel).toBeVisible();
   await page.keyboard.insertText("b");
-  await expect(panel).toHaveAttribute("aria-busy", "true");
+  await expect(panel).toHaveClass(/cm-tooltip-autocomplete-disabled/);
   await expect
     .poll(() => page.evaluate(() => window.fixture.requests.length))
-    .toBe(2);
-  await page.evaluate(() =>
-    window.fixture.resolveCompletion(1, { items: [], signatures: [] })
+    .toBe(first + 2);
+  await page.evaluate(
+    (index) =>
+      window.fixture.resolveCompletion(index, { items: [], signatures: [] }),
+    first + 1
   );
   await expect(panel).toHaveCount(0);
   await page.keyboard.insertText("c");
   await expect
     .poll(() => page.evaluate(() => window.fixture.requests.length))
-    .toBe(3);
-  await page.evaluate(() => window.fixture.resolve(2, "new"));
+    .toBe(first + 3);
+  await page.evaluate(
+    (index) => window.fixture.resolve(index, "new"),
+    first + 2
+  );
   await expect(panel).toBeVisible();
   await page.keyboard.insertText("d");
-  await expect(panel).toHaveAttribute("aria-busy", "true");
+  await expect(panel).toHaveClass(/cm-tooltip-autocomplete-disabled/);
   await input.press("Escape");
   await expect(panel).toHaveCount(0);
   await expect(input).toHaveText("abcd");
@@ -217,6 +240,104 @@ test("a failed refresh removes stale suggestions and reports the error", async (
   );
   await expect(page.getByRole("alert")).toHaveText("Completion failed");
   await expect(page.getByRole("option", { name: "old" })).toHaveCount(0);
+});
+
+test("CodeMirror keyboard selection applies the chosen completion", async ({
+  page,
+  fixtureUrl
+}) => {
+  await page.goto(`${fixtureUrl}?value=`);
+  const input = page.getByRole("textbox", { name: "Test expression" });
+  await input.fill("a");
+  await expect
+    .poll(() => page.evaluate(() => window.fixture.requests.length))
+    .toBe(1);
+  await page.evaluate(() =>
+    window.fixture.resolveCompletion(0, {
+      items: ["first", "second"].map((label) => ({
+        label,
+        kind: "Variable",
+        detail: "",
+        signatures: [],
+        edit: { start: 0, end: 1, text: label, cursor: label.length }
+      })),
+      signatures: []
+    })
+  );
+  await expect(page.getByRole("option", { name: "first" })).toBeVisible();
+  await input.press("ArrowDown");
+  await expect(page.getByRole("option", { name: "second" })).toHaveAttribute(
+    "aria-selected",
+    "true"
+  );
+  await input.press("Tab");
+  await expect(input).toHaveText("second");
+});
+
+test("deleting after dismissal requests fresh completion", async ({
+  page,
+  fixtureUrl
+}) => {
+  await page.goto(`${fixtureUrl}?value=`);
+  const input = page.getByRole("textbox", { name: "Test expression" });
+  await input.fill("ab");
+  await expect
+    .poll(() => page.evaluate(() => window.fixture.requests.length))
+    .toBe(1);
+  await page.evaluate(() => window.fixture.resolve(0, "old"));
+  await expect(page.getByRole("option", { name: "old" })).toBeVisible();
+  await input.press("Escape");
+  await input.press("Backspace");
+  await expect(input).toHaveText("a");
+  await expect
+    .poll(() =>
+      page.evaluate(() =>
+        window.fixture.requests.some(
+          (request) => request.request.expression === "a"
+        )
+      )
+    )
+    .toBe(true);
+  const index = await page.evaluate(() =>
+    window.fixture.requests.findIndex(
+      (request) => request.request.expression === "a"
+    )
+  );
+  await page.evaluate(
+    (requestIndex) => window.fixture.resolve(requestIndex, "new"),
+    index
+  );
+  await expect(page.getByRole("option", { name: "new" })).toBeVisible();
+});
+
+test("Escape dismisses an empty manual completion before discarding the draft", async ({
+  page
+}) => {
+  const input = page.getByRole("textbox", { name: "Test expression" });
+  await input.focus();
+  await input.press("Control+Space");
+  await expect
+    .poll(() =>
+      page.evaluate(() =>
+        window.fixture.requests.some((request) => request.request.manual)
+      )
+    )
+    .toBe(true);
+  const index = await page.evaluate(() =>
+    window.fixture.requests.findIndex((request) => request.request.manual)
+  );
+  await page.evaluate(
+    (requestIndex) =>
+      window.fixture.resolveCompletion(requestIndex, {
+        items: [],
+        signatures: []
+      }),
+    index
+  );
+  await expect(page.getByText("No suggestions")).toBeVisible();
+  await input.press("Escape");
+  await expect(page.getByText("No suggestions")).toHaveCount(0);
+  await expect(input).toBeFocused();
 });
 
 test("provider changes close the old context and invalidate its requests", async ({
@@ -477,6 +598,41 @@ test("Escape restores the controlled value without committing", async ({
   expect(await page.evaluate(() => window.fixture.commits)).toEqual([]);
 });
 
+test("discarding a draft clears its retained completion diagnostic", async ({
+  page
+}) => {
+  const input = page.getByRole("textbox", { name: "Test expression" });
+  await input.focus();
+  await input.press("Control+A");
+  await page.keyboard.insertText("f(");
+  await expect
+    .poll(() =>
+      page.evaluate(() =>
+        window.fixture.requests.findIndex(
+          (request) => request.request.expression === "f("
+        )
+      )
+    )
+    .toBeGreaterThanOrEqual(0);
+  await page.evaluate(() => {
+    const index = window.fixture.requests.findIndex(
+      (request) => request.request.expression === "f("
+    );
+    window.fixture.resolveCompletion(index, {
+      items: [],
+      signatures: [],
+      syntaxDiagnostic: "Expected ')'"
+    });
+  });
+  await expect(page.getByRole("alert")).toHaveText("Expected ')'");
+  await expect(input).toHaveAttribute("aria-invalid", "true");
+  await input.press("Escape");
+  await expect(input).toHaveText("initial");
+  await expect(page.getByRole("alert")).toHaveCount(0);
+  await expect(input).toHaveAttribute("aria-invalid", "false");
+  expect(await page.evaluate(() => window.fixture.commits)).toEqual([]);
+});
+
 test("stale analysis is aborted and cannot replace the current preview", async ({
   page
 }) => {
@@ -509,7 +665,7 @@ test("diagnostics and evaluation status remain visible outside completion", asyn
   await input.press("Control+A");
   await page.keyboard.insertText("a😀");
   const preview = page.getByRole("status", { name: "Expression preview" });
-  await expect(preview).toHaveText("Evaluating...");
+  await expect(preview).toHaveAttribute("aria-busy", "true");
   await expect
     .poll(() => page.evaluate(() => window.fixture.analyses.length))
     .toBe(1);
@@ -545,6 +701,46 @@ test("diagnostics and evaluation status remain visible outside completion", asyn
   );
   await expect(page.getByRole("alert")).toHaveText("Service offline");
   await expect(preview).toHaveText("Preview unavailable.");
+});
+
+test("a completion error does not inherit an identical analysis diagnostic range", async ({
+  page
+}) => {
+  const input = page.getByRole("textbox", { name: "Test expression" });
+  await input.focus();
+  await input.press("Control+A");
+  await page.keyboard.insertText("missing");
+  await expect
+    .poll(() =>
+      page.evaluate(() =>
+        window.fixture.requests.findIndex(
+          (request) => request.request.expression === "missing"
+        )
+      )
+    )
+    .toBeGreaterThanOrEqual(0);
+  await expect
+    .poll(() => page.evaluate(() => window.fixture.analyses.length))
+    .toBe(1);
+  await page.evaluate(() =>
+    window.fixture.resolveAnalysisResult(0, {
+      status: "invalid",
+      diagnostic: "Unknown identifier",
+      diagnosticOffset: 0,
+      diagnosticEndOffset: 7
+    })
+  );
+  await expect(input.locator(".cm-expression-diagnostic")).toHaveText(
+    "missing"
+  );
+  await page.evaluate(() => {
+    const index = window.fixture.requests.findIndex(
+      (request) => request.request.expression === "missing"
+    );
+    window.fixture.rejectCompletion(index, "Unknown identifier");
+  });
+  await expect(page.getByRole("alert")).toHaveText("Unknown identifier");
+  await expect(input.locator(".cm-expression-diagnostic")).toHaveCount(0);
 });
 
 test("analysis stays visible and its range tracks edits without focus", async ({
@@ -621,7 +817,7 @@ test("analysis stays visible and its range tracks edits without focus", async ({
   await expect(preview).toHaveCount(0);
 });
 
-test("signature help, completion documentation, and preview use separate surfaces", async ({
+test("signature help and completion list use separate surfaces", async ({
   page
 }) => {
   const input = page.getByRole("textbox", { name: "Test expression" });
@@ -647,16 +843,25 @@ test("signature help, completion documentation, and preview use separate surface
   const signature = page.getByRole("region", {
     name: "Expression signature help"
   });
-  const completions = page.getByRole("region", {
-    name: "Expression completions"
-  });
+  const completions = page.locator(".cm-tooltip-autocomplete");
   await expect(signature.locator("strong")).toHaveText("value");
+  await expect(signature).toHaveCSS("background-color", "rgb(34, 34, 34)");
+  await expect(signature).toHaveCSS("color", "rgb(255, 255, 255)");
   await expect(
     completions.getByRole("option", { name: "width" })
   ).toBeVisible();
-  await expect(
-    completions.getByRole("region", { name: "Selected completion signatures" })
-  ).toHaveText("width: Length");
+  const selected = completions.getByRole("option", { name: "width" });
+  await expect(selected).toHaveCSS("background-color", "rgb(85, 85, 85)");
+  await input.evaluate((element) => {
+    const editor = element.closest(".cm-editor");
+    editor.style.setProperty("--expression-popup-background", "#123456");
+    editor.style.setProperty("--expression-selection-background", "#345678");
+  });
+  await expect(signature).toHaveCSS("background-color", "rgb(18, 52, 86)");
+  await expect(completions).toHaveCSS("background-color", "rgb(18, 52, 86)");
+  await expect(selected).toHaveCSS("background-color", "rgb(52, 86, 120)");
+  await expect(selected).toHaveText("width: Length");
+  await expect(page.locator(".cm-completionInfo")).toHaveCount(0);
   const [signatureBox, completionBox] = await Promise.all([
     signature.boundingBox(),
     completions.boundingBox()
@@ -666,13 +871,71 @@ test("signature help, completion documentation, and preview use separate surface
   );
   await page.keyboard.insertText("w");
   await expect(signature.locator("strong")).toHaveText("value");
-  await expect(completions).toHaveAttribute("aria-busy", "true");
+  await expect(completions).toHaveClass(/cm-tooltip-autocomplete-disabled/);
   await input.press("Escape");
   await expect(signature).toHaveCount(0);
   await expect(completions).toHaveCount(0);
   await expect(
     page.getByRole("status", { name: "Expression preview" })
   ).toBeVisible();
+});
+
+test("completion options show signatures and types without a details panel", async ({
+  page
+}) => {
+  const input = page.getByRole("textbox", { name: "Test expression" });
+  await input.focus();
+  await input.press("Control+A");
+  await page.keyboard.insertText("f");
+  await expect
+    .poll(() =>
+      page.evaluate(() =>
+        window.fixture.requests.findIndex(
+          (request) => request.request.expression === "f"
+        )
+      )
+    )
+    .toBeGreaterThanOrEqual(0);
+  await page.evaluate(() => {
+    const index = window.fixture.requests.findIndex(
+      (request) => request.request.expression === "f"
+    );
+    window.fixture.resolveCompletion(index, {
+      items: [
+        {
+          label: "Find",
+          kind: "Method",
+          detail: "Pose",
+          signatures: [
+            "Find(x: Length) -> Pose",
+            "Find(x: Length, y: Length) -> Pose"
+          ],
+          edit: { start: 0, end: 1, text: "Find()", cursor: 5 }
+        },
+        {
+          label: "width",
+          kind: "Variable",
+          detail: "Length",
+          signatures: [],
+          edit: { start: 0, end: 1, text: "width", cursor: 5 }
+        }
+      ],
+      signatures: []
+    });
+  });
+  const list = page.getByRole("listbox", { name: "Expression completions" });
+  const method = list.getByRole("option", { name: /Find\(x: Length\)/ });
+  await expect(method.locator(".cm-completionLabel")).toHaveText(
+    "Find(x: Length) -> Pose\nFind(x: Length, y: Length) -> Pose"
+  );
+  await expect(method).not.toContainText("Method");
+  const variable = list.getByRole("option", { name: "width Length" });
+  await expect(variable).not.toContainText("Variable");
+  await expect(page.locator(".cm-completionInfo")).toHaveCount(0);
+  await input.press("ArrowDown");
+  await expect(variable).toHaveAttribute("aria-selected", "true");
+  await input.press("Enter");
+  await expect(input).toHaveText("width");
 });
 
 test("focusing an unchanged expression can show signature help without opening completion", async ({
@@ -702,7 +965,7 @@ test("focusing an unchanged expression can show signature help without opening c
     page.getByRole("region", { name: "Expression signature help" })
   ).toHaveText("f(value)");
   await expect(
-    page.getByRole("region", { name: "Expression completions" })
+    page.getByRole("listbox", { name: "Expression completions" })
   ).toHaveCount(0);
 });
 
@@ -714,15 +977,28 @@ test("local syntax diagnostics mark the source while evaluation is pending", asy
   await input.press("Control+A");
   await page.keyboard.insertText("a?");
   await expect
-    .poll(() => page.evaluate(() => window.fixture.requests.length))
-    .toBe(1);
-  await page.evaluate(() =>
-    window.fixture.resolveCompletion(0, {
-      items: [],
-      signatures: [],
-      syntaxDiagnostic: "Unexpected character",
-      syntaxDiagnosticOffset: 1
-    })
+    .poll(() =>
+      page.evaluate(() =>
+        window.fixture.requests.findIndex(
+          (request) => request.request.expression === "a?"
+        )
+      )
+    )
+    .toBeGreaterThanOrEqual(0);
+  const index = await page.evaluate(() =>
+    window.fixture.requests.findIndex(
+      (request) => request.request.expression === "a?"
+    )
+  );
+  await page.evaluate(
+    (requestIndex) =>
+      window.fixture.resolveCompletion(requestIndex, {
+        items: [],
+        signatures: [],
+        syntaxDiagnostic: "Unexpected character",
+        syntaxDiagnosticOffset: 1
+      }),
+    index
   );
   await expect(page.getByRole("alert")).toHaveText("Unexpected character");
   await expect(input.locator(".cm-expression-diagnostic")).toHaveText("?");
@@ -772,18 +1048,27 @@ test("unterminated strings retain their full range after native analysis", async
   await input.press("Control+A");
   await page.keyboard.insertText('1 + "hello😀');
   await expect
-    .poll(() => page.evaluate(() => window.fixture.requests.length))
-    .toBe(1);
-  await page.evaluate(() =>
-    window.fixture.resolveCompletion(0, {
+    .poll(() =>
+      page.evaluate(() =>
+        window.fixture.requests.findIndex(
+          (request) => request.request.expression === '1 + "hello😀'
+        )
+      )
+    )
+    .toBeGreaterThanOrEqual(0);
+  await page.evaluate(() => {
+    const index = window.fixture.requests.findIndex(
+      (request) => request.request.expression === '1 + "hello😀'
+    );
+    window.fixture.resolveCompletion(index, {
       items: [],
       signatures: [],
       syntaxDiagnostic: "Unterminated string",
       syntaxDiagnosticOffset: 4,
       syntaxDiagnosticEndOffset: 12,
       syntaxDiagnosticKind: "unterminated-string"
-    })
-  );
+    });
+  });
   await expect(input.locator(".cm-expression-diagnostic")).toHaveText(
     '"hello😀'
   );
@@ -1022,7 +1307,9 @@ test("service snippets select and navigate editable constructor arguments", asyn
   await page.keyboard.insertText("call(Pos)");
   await input.press("ArrowLeft");
   await expect(
-    page.getByRole("option", { name: "Pose(x, y, heading)" })
+    page.getByRole("option", {
+      name: "Pose(x: Length, y: Length, heading: Angle)"
+    })
   ).toBeVisible();
   await input.press("Enter");
   await expect(input).toHaveText("call(Pose(0 m, 0 m, 0 rad))");
@@ -1072,10 +1359,14 @@ test("the input lets users select a specific constructor overload", async ({
   const input = page.getByRole("textbox", { name: "Standalone expression" });
   await input.fill("Po");
   await expect(
-    page.getByRole("option", { name: "Pose(x, y, heading)" })
+    page.getByRole("option", {
+      name: "Pose(x: Length, y: Length, heading: Angle)"
+    })
   ).toBeVisible();
   await page
-    .getByRole("option", { name: "Pose(translation, rotation)" })
+    .getByRole("option", {
+      name: "Pose(translation: Translation, rotation: Rotation)"
+    })
     .click();
   await expect(input).toHaveText(
     "Pose(Translation(0 m, 0 m), Rotation(0 rad))"
@@ -1566,7 +1857,7 @@ for (const overload of [
   {
     name: "rotation components",
     prefix: "Rot",
-    label: "Rotation(cos, sin)",
+    label: /^Rotation\(cos: [^,]+, sin: [^)]+\) -> Rotation$/,
     text: "Rotation(1, 0)",
     firstArgument: "1",
     secondArgument: "0"
@@ -1574,7 +1865,7 @@ for (const overload of [
   {
     name: "dimensioned circle",
     prefix: "Ell",
-    label: "Ellipse(center: Translation, radius: Length)",
+    label: /^Ellipse\(center: Translation, radius: Length\) -> Ellipse$/,
     text: "Ellipse(Translation(0 m, 0 m), 1 m)",
     firstArgument: "Translation(0 m, 0 m)",
     secondArgument: "1 m"
@@ -1655,12 +1946,11 @@ test("standalone service provides geometry completion and evaluation to the edit
     const input = page.getByRole("textbox", { name: "Standalone expression" });
     await input.fill("Pos");
     const geometry = page.getByRole("option", {
-      name: "Pose(x, y, heading)",
-      exact: true
+      name: "Pose(x: Length, y: Length, heading: Angle)"
     });
     await expect(geometry).toBeVisible();
     await input.fill("wid");
-    await page.getByRole("option", { name: "width", exact: true }).click();
+    await page.getByRole("option", { name: "width" }).click();
     await expect(
       page.getByRole("status", { name: "Expression preview" })
     ).toContainText("Preview (Quantity, meter): 2");
