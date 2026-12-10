@@ -7,6 +7,7 @@
     ".": "./src/index.ts"
   },
   "dependencies": {
+    "@choreo/expression-language": "workspace:*",
     "@choreo/expression-types": "workspace:*"
   }
 }

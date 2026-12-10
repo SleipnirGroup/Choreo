@@ -675,8 +675,8 @@ std::vector<std::string> expression_parameter_names(
     if (matches({"Pose", "Length", "Length"})) {
       return {"center", "width", "height"};
     }
-    if (matches({"Translation", "Translation"})) {
-      return {"minCorner", "maxCorner"};
+    if (matches({"Pose", "Translation"})) {
+      return {"corner", "oppositeCorner"};
     }
     if (matches({"Length", "Length", "Length", "Length"})) {
       return {"x", "y", "width", "height"};
@@ -711,6 +711,17 @@ std::vector<std::string> expression_parameter_names(
   return {};
 }
 
+class LocatedExpressionError : public std::invalid_argument {
+ public:
+  LocatedExpressionError(std::string message, const chaiscript::AST_Node& node)
+      : std::invalid_argument{std::move(message)},
+        start{node.start()},
+        end{node.end()} {}
+
+  chaiscript::File_Position start;
+  chaiscript::File_Position end;
+};
+
 void validate_expression(const chaiscript::AST_Node& node,
                          const detail::Variables& variables,
                          const NamespacePaths& namespace_paths,
@@ -730,7 +741,7 @@ void validate_expression(const chaiscript::AST_Node& node,
     if (separator != std::string::npos &&
         namespace_paths.contains(path.substr(0, separator))) {
       if (!namespace_paths.contains(path)) {
-        throw std::invalid_argument("unknown namespace member: " + path);
+        throw LocatedExpressionError("unknown namespace member: " + path, node);
       }
       return;
     }
@@ -740,7 +751,8 @@ void validate_expression(const chaiscript::AST_Node& node,
       // Multiple top-level statements would permit scripts instead of one
       // expression.
       if (children.size() != 1) {
-        throw std::invalid_argument("expected a single read-only expression");
+        throw LocatedExpressionError("expected a single read-only expression",
+                                     node);
       }
       break;
     case Type::Id:
@@ -752,24 +764,24 @@ void validate_expression(const chaiscript::AST_Node& node,
           !choreo::expression::constant_registry().contains(node.text) &&
           !allowed_functions.contains(node.text) && node.text != "true" &&
           node.text != "false") {
-        throw std::invalid_argument("unknown expression identifier: " +
-                                    node.text);
+        throw LocatedExpressionError(
+            "unknown expression identifier: " + node.text, node);
       }
       break;
     case Type::Fun_Call:
       // Reject indirect calls and built-ins such as eval, use, and namespace.
       if (children.empty() || children.front().get().identifier != Type::Id ||
           !allowed_functions.contains(children.front().get().text)) {
-        throw std::invalid_argument(
-            "function is not permitted in an expression");
+        throw LocatedExpressionError(
+            "function is not permitted in an expression", node);
       }
       break;
     case Type::Binary:
     case Type::Prefix:
       // Exclude mutation operators such as increment and compound assignment.
       if (!safe_operators.contains(node.text)) {
-        throw std::invalid_argument(
-            "operator is not permitted in an expression");
+        throw LocatedExpressionError(
+            "operator is not permitted in an expression", node);
       }
       break;
     case Type::Constant:
@@ -788,7 +800,8 @@ void validate_expression(const chaiscript::AST_Node& node,
     default:
       // Reject assignments, declarations, control flow, lambdas, and other
       // script nodes.
-      throw std::invalid_argument("only read-only expressions are permitted");
+      throw LocatedExpressionError("only read-only expressions are permitted",
+                                   node);
   }
   for (const auto& child : children) {
     validate_expression(child.get(), variables, namespace_paths,
@@ -1316,6 +1329,11 @@ ExpressionAnalysis EvaluationContext::analyze(std::string_view source) const {
         result.dimension = quantity->units();
       }
     }
+  } catch (const LocatedExpressionError& error) {
+    result.diagnostic = ExpressionDiagnostic{
+        ExpressionDiagnostic::Kind::evaluation, error.what(),
+        choreo::expression::detail::source_offset(source, error.start),
+        choreo::expression::detail::source_offset(source, error.end)};
   } catch (const chaiscript::exception::bad_boxed_cast& error) {
     result.diagnostic = ExpressionDiagnostic{
         ExpressionDiagnostic::Kind::evaluation, error.what(), std::nullopt};

@@ -24,6 +24,8 @@
     "clean": "cargo clean && rm -rf dist && rm -rf node_modules",
     "dev": "tauri dev",
     "demo:geometry": "node scripts/geometry-demo.mjs",
+    "demo:expression": "node scripts/geometry-demo.mjs --editor",
+    "demo:expression:build": "cmake -S expression -B build-expression-demo -DCMAKE_BUILD_TYPE=Release -DCHOREO_EXPRESSION_BUILD_TESTS=OFF -DCHOREO_EXPRESSION_EVALUATION_BUILD_TESTS=OFF -DCHOREO_EXPRESSION_SERVICE_BUILD_TESTS=OFF && cmake --build build-expression-demo --config Release --target choreo_expression_server --parallel 3 && node scripts/geometry-demo.mjs --editor --built",
     "build": "tauri build -- --workspace",
     "build-cli": "cargo build --release -p choreo-cli",
     "tauri": "tauri"

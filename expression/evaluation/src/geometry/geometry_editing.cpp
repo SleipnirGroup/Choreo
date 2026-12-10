@@ -7,6 +7,7 @@
 #include <cmath>
 #include <functional>
 #include <map>
+#include <numbers>
 #include <numeric>
 #include <set>
 #include <stdexcept>
@@ -73,6 +74,32 @@ std::string format_component(double value, std::string_view unit) {
   }
   return std::string(buffer.data(), result.ptr) +
          (unit.empty() ? "" : " " + std::string(unit));
+}
+
+std::string format_degrees(double radians) {
+  const double degrees = radians * (180.0 / std::numbers::pi);
+  if (!std::isfinite(degrees)) {
+    throw std::invalid_argument("geometry heading is too large to format");
+  }
+  if (std::abs(degrees) >= 1e15) {
+    return format_component(degrees, "deg");
+  }
+  std::array<char, 64> buffer;
+  const auto rounded = std::round(degrees * 1000.0) / 1000.0;
+  const auto result =
+      std::to_chars(buffer.data(), buffer.data() + buffer.size(),
+                    rounded == 0 ? 0 : rounded, std::chars_format::fixed, 3);
+  if (result.ec != std::errc{}) {
+    throw std::runtime_error("could not format geometry heading");
+  }
+  std::string text(buffer.data(), result.ptr);
+  while (text.back() == '0') {
+    text.pop_back();
+  }
+  if (text.back() == '.') {
+    text.pop_back();
+  }
+  return text + " deg";
 }
 
 struct GeometryNode {
@@ -312,7 +339,7 @@ GeometryNodes find_geometry_nodes(
         add("size.x", args[1].get());
         add("size.y", args[2].get());
       } else if (type == VariableType::rectangle && args.size() == 2) {
-        translation(args[0].get(), "corner.0.");
+        pose(args[0].get(), "Pose", "corner.0.");
         translation(args[1].get(), "corner.1.");
       } else if (type == VariableType::ellipse && args.size() == 2) {
         translation(args[0].get(), "center.");
@@ -451,15 +478,15 @@ EvaluationContext::analyze_geometry_handles(std::string_view source) const {
                 : std::vector<std::reference_wrapper<chaiscript::AST_Node>>{};
         if (args.size() == 2) {
           result.representation = GeometryRepresentation::rectangle_corners;
-          for (std::size_t i = 0; i < args.size(); ++i) {
-            const auto span = tree.span(args[i].get());
-            const auto corner =
-                evaluate_translation(std::string_view{tree.print()}.substr(
-                    span.begin, span.end - span.begin));
-            const auto prefix = "corner." + std::to_string(i) + ".";
-            add(prefix + "x", corner.X().value());
-            add(prefix + "y", corner.Y().value());
-          }
+          const auto source_of = [&](const chaiscript::AST_Node& node) {
+            const auto span = tree.span(node);
+            return std::string_view{tree.print()}.substr(span.begin,
+                                                         span.end - span.begin);
+          };
+          add_pose(evaluate_pose(source_of(args[0].get())), "corner.0.");
+          const auto opposite = evaluate_translation(source_of(args[1].get()));
+          add("corner.1.x", opposite.X().value());
+          add("corner.1.y", opposite.Y().value());
         }
         break;
       }
@@ -667,6 +694,9 @@ EvaluationContext::edit_geometry_handles(
     if (!std::isfinite(edit.value)) {
       return std::unexpected("geometry component must be finite");
     }
+    if (edit.format_degrees && !edit.id.ends_with("heading")) {
+      return std::unexpected("degree format requires a heading component");
+    }
     if ((edit.id == "radius" || edit.id.starts_with("size.")) &&
         (edit.value < 0 ||
          ((analysis->type == VariableType::ellipse || edit.id == "radius") &&
@@ -733,10 +763,12 @@ EvaluationContext::edit_geometry_handles(
             {*op, *op + 1, expression.text == "+" ? "-" : "+"});
         replacement = -replacement;
       }
-      auto text =
-          format_component(replacement, edit.id == "vertexCount"       ? ""
-                                        : edit.id.ends_with("heading") ? "rad"
-                                                                       : "m");
+      auto text = edit.format_degrees
+                      ? format_degrees(replacement)
+                      : format_component(replacement,
+                                         edit.id == "vertexCount"       ? ""
+                                         : edit.id.ends_with("heading") ? "rad"
+                                                                        : "m");
       if (text.starts_with('-') && span.begin > 0 &&
           (tree.print()[span.begin - 1] == '+' ||
            tree.print()[span.begin - 1] == '-')) {

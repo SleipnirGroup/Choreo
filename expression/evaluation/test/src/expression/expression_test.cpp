@@ -505,6 +505,30 @@ int test_geometry_offsets_use_units_and_namespaces() {
     std::println(stderr, "offset edit did not convert units correctly");
     return 1;
   }
+  const auto rounded = context.edit_geometry_handles(
+      source, std::array{wpilib::expression::GeometryComponentEdit{"heading",
+                                                                   0.5, true}});
+  if (!rounded || rounded->find("angle - 1.352 deg") == std::string::npos ||
+      std::abs(context.evaluate_pose(*rounded).Rotation().Degrees().value() -
+               28.648) > 1e-9) {
+    std::println(stderr, "angular offset was not rounded in degrees");
+    return 1;
+  }
+  const auto direct = context.edit_geometry_handles(
+      "Pose(1 m, 2 m, 0 rad)",
+      std::array{wpilib::expression::GeometryComponentEdit{
+          "heading", 12.3456 * std::numbers::pi / 180.0, true}});
+  if (!direct || *direct != "Pose(1 m, 2 m, 12.346 deg)") {
+    std::println(stderr, "heading was not rounded in degrees");
+    return 1;
+  }
+  const auto invalid = context.edit_geometry_handles(
+      source,
+      std::array{wpilib::expression::GeometryComponentEdit{"x", 3.0, true}});
+  if (invalid) {
+    std::println(stderr, "degree format accepted for a position");
+    return 1;
+  }
   return 0;
 }
 
@@ -693,10 +717,11 @@ int test_locked_circle_retains_representation() {
 int test_rectangle_corner_geometry_edit() {
   EvaluationContext context;
   const std::string source =
-      "Rectangle(Translation(1 m, 2 m), Translation(5 m, 4 m))";
+      "Rectangle(Pose(1 m, 2 m, 0 deg), Translation(5 m, 4 m))";
   const auto handles = context.analyze_geometry_handles(source);
   if (!handles ||
       !geometry_component_is_editable(*handles, "corner.0.x", true) ||
+      !geometry_component_is_editable(*handles, "corner.0.heading", true) ||
       !geometry_component_is_editable(*handles, "size.x", false)) {
     std::println(stderr, "corner rectangle handles are incorrect");
     return 1;
@@ -708,6 +733,25 @@ int test_rectangle_corner_geometry_edit() {
       context.evaluate_rectangle(*edited).XWidth().value() != 2.0) {
     std::println(stderr,
                  "rectangle corner edit did not preserve the other corner");
+    return 1;
+  }
+  const std::array rotation{wpilib::expression::GeometryComponentEdit{
+      "corner.0.heading", std::numbers::pi / 2}};
+  const auto rotated = context.edit_geometry_handles(source, rotation);
+  if (!rotated) {
+    std::println(stderr, "rectangle corner heading edit failed: {}",
+                 rotated.error());
+    return 1;
+  }
+  const auto rectangle = context.evaluate_rectangle(*rotated);
+  if (std::abs(rectangle.XWidth().value() - 2.0) > 1e-9 ||
+      std::abs(rectangle.YWidth().value() - 4.0) > 1e-9 ||
+      std::abs(rectangle.Rotation().Radians().value() - std::numbers::pi / 2) >
+          1e-9 ||
+      std::abs(rectangle.Center().X().value() - 3.0) > 1e-9 ||
+      std::abs(rectangle.Center().Y().value() - 3.0) > 1e-9) {
+    std::println(stderr,
+                 "corner pose heading did not align the rectangle x axis");
     return 1;
   }
   return 0;
@@ -1558,6 +1602,27 @@ int test_draft_syntax_error_offsets() {
             wpilib::expression::ExpressionDiagnostic::Kind::syntax ||
         analysis.diagnostic->offset != source.find(')')) {
       std::println(stderr, "draft syntax error had the wrong source offset");
+      return 1;
+    }
+  }
+  return 0;
+}
+
+int test_draft_validation_error_ranges() {
+  auto context = make_namespace_context();
+  for (const auto& [source, target] :
+       std::array<std::pair<std::string_view, std::string_view>, 3>{
+           {{"1 + unknownName", "unknownName"},
+            {"field.missing + 1", "field.missing"},
+            {"\"\xF0\x9F\x98\x80\" + unknownName", "unknownName"}}}) {
+    const auto analysis = context.analyze(source);
+    const auto start = source.find(target);
+    if (!analysis.diagnostic ||
+        analysis.diagnostic->kind !=
+            wpilib::expression::ExpressionDiagnostic::Kind::evaluation ||
+        analysis.diagnostic->offset != start ||
+        analysis.diagnostic->end_offset != start + target.size()) {
+      std::println(stderr, "draft validation error had the wrong source range");
       return 1;
     }
   }
@@ -3303,7 +3368,7 @@ int test_shapes() {
                     "ellipse.RotateBy(Rotation(90 deg)).Rotation().Degrees()",
                     90.0, "deg") ||
       !evaluates_to(shapes,
-                    "Rectangle(Translation(0 m, 0 m), Translation(4 m, 2 "
+                    "Rectangle(Pose(0 m, 0 m, 0 deg), Translation(4 m, 2 "
                     "m)).Center().X()",
                     2.0, "m") ||
       !evaluates_to(shapes, "Ellipse(Translation(0 m, 0 m), 2.0).YSemiAxis()",
@@ -3506,6 +3571,7 @@ constexpr test_case tests[]{
     {"draft_analysis_invalid_syntax",
      test_draft_analysis_reports_invalid_syntax},
     {"draft_syntax_error_offsets", test_draft_syntax_error_offsets},
+    {"draft_validation_error_ranges", test_draft_validation_error_ranges},
     {"draft_analysis_dimension_error",
      test_draft_analysis_reports_dimension_error},
     {"draft_analysis_incomplete_call", test_incomplete_call_draft_analysis},

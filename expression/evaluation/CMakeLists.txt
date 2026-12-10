@@ -186,6 +186,7 @@ if(CHOREO_EXPRESSION_EVALUATION_BUILD_TESTS)
             draft_analysis_boolean
             draft_analysis_invalid_syntax
             draft_syntax_error_offsets
+            draft_validation_error_ranges
             draft_analysis_dimension_error
             draft_analysis_incomplete_call
             draft_analysis_incomplete_array

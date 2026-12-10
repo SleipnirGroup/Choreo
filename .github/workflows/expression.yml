@@ -62,7 +62,6 @@ jobs:
           -DCMAKE_BUILD_TYPE=RelWithDebInfo
           -DCHOREO_EXPRESSION_EVALUATION_BUILD_TESTS=ON
           -DCHOREO_EXPRESSION_EVALUATION_BUILD_BENCHMARKS=ON
-          -DEXPRESSION_LSP_BUILD_TESTS=ON
           -DCHOREO_EXPRESSION_SERVICE_BUILD_TESTS=ON
           -DCHOREO_EXPRESSION_BUILD_TESTS=ON
           ${{ matrix.cmake-args }}
@@ -80,3 +79,30 @@ jobs:
         if: matrix.platform == 'Linux x86_64'
         run: ./build/evaluation/choreo_expression_evaluation_setup_replacement_benchmark
         working-directory: expression
+
+      - uses: pnpm/action-setup@v6
+        if: matrix.platform == 'Linux x86_64'
+        with:
+          version: 10
+
+      - uses: actions/setup-node@v7
+        if: matrix.platform == 'Linux x86_64'
+        with:
+          node-version: 22
+          cache: pnpm
+
+      - name: Install UI dependencies
+        if: matrix.platform == 'Linux x86_64'
+        run: |
+          pnpm install --frozen-lockfile
+          pnpm exec playwright install --with-deps chromium
+
+      - name: Test expression UI
+        if: matrix.platform == 'Linux x86_64'
+        env:
+          EXPRESSION_SERVICE_BIN: ${{ github.workspace }}/expression/build/service/choreo_expression_server
+        run: |
+          pnpm exec tsc --noEmit
+          pnpm --filter @choreo/expression-language exec tsx --test test/*.test.ts
+          node --test expression/service/websocket/tests/host.test.mjs scripts/tests/geometry-demo.test.mjs
+          pnpm exec playwright test --workers=2

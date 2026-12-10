@@ -1,0 +1,14 @@
+{
+  "name": "@choreo/expression-ui-lsp",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "dependencies": {
+    "@choreo/expression-language": "workspace:*",
+    "@choreo/expression-lsp": "workspace:*",
+    "@choreo/expression-ui": "workspace:*"
+  }
+}

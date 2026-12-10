@@ -1,0 +1,18 @@
+.editor-demo-field {
+  margin: 1.5rem 0;
+}
+
+.editor-demo-field .cm-editor {
+  margin-top: 0.3rem;
+  border: 1px solid #718096;
+  background: #192330;
+}
+
+.editor-demo-field .cm-content {
+  padding: 0.5rem;
+  font-family: monospace;
+}
+
+.editor-demo-field .cm-editor.cm-focused {
+  outline: 2px solid #88b9f4;
+}

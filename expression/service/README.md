@@ -1,10 +1,10 @@
 # Expression service
 
-This package combines the independent expression completion engine and LSP
-session with `choreo-expression-evaluation` evaluation, units, and geometry. It has no
-dependency on Choreo documents, projects, endpoints, or UI state.
+This package exposes `choreo-expression-evaluation` evaluation, units,
+geometry, and editing metadata over JSON-RPC. It has no dependency on Choreo
+documents, projects, endpoints, or UI state.
 
-With the expression completion, LSP, WPILib expression, and WPILib dependencies
+With the expression evaluation and WPILib dependencies
 installed in a CMake prefix, configure this package independently:
 
 ```powershell
@@ -24,9 +24,9 @@ The installable `choreo::expression_service` CMake target provides
 session and an `EvaluationContext`. `Receive` accepts one JSON-RPC message and
 sends zero or more JSON responses through the supplied callback; the host owns
 transport, authentication, synchronization, and connection lifetime. Create a
-separate service per connection. `MakeCompletionCatalog` also allows hosts to
-use the LSP library directly with their own declared variables. Declarations
-need only names, types, and dimensions, not evaluable initializers.
+separate service per connection. `MakeCompletionCatalog` builds metadata for
+local editor assistance. Declarations need only names, types, and dimensions,
+not evaluable initializers.
 
 The `choreo_expression_server` executable hosts one service over standard LSP
 stdio framing (`Content-Length` in bytes, CRLF-separated headers). It writes
@@ -36,8 +36,7 @@ frame directly to an `ExpressionService`,
 with suitable origin/authentication policy. Choreo hosts its own
 project-specific protocol subset.
 
-In addition to LSP operations, the service accepts these JSON-RPC
-requests after initialization:
+After an `initialize` request, the service accepts these JSON-RPC requests:
 
 - `expression/setVariables`: `{ "variables": [{ "id": "distance", "name":
   "distance", "expression": "2 m", "namespacePath": "" }] }`. Replaces the
@@ -50,11 +49,19 @@ requests after initialization:
   changing the evaluation context. The caller must keep both contexts current.
   Built-in constants such as `pi` cannot be shadowed. Dimension names must be
   supported base units, including when their exponent is zero.
+- `expression/catalog`: `{}`. Returns `variables`, `units`, and `types`
+  keyed by name, each with a canonical `name` and optional base `dimension`,
+  plus function overloads with `name`, `returnType`, `parameterTypes`,
+  `parameterNames`, `variadic`, and `isMethod`. It contains no variable
+  initializers or evaluated values. Retrieve it again after changing variables
+  or declarations; the TypeScript client caches and invalidates it per context
+  and connection.
 - `expression/analyze`: `{ "expression": "distance + 1 m" }`. Returns
   `{ status, dependencies, preview?, diagnostic? }`; previews include `type`,
   JSON `value`, and, for quantities, a base `dimension`. Scalar values use SI
   units. Geometry values are structured JSON; diagnostics identify incomplete,
-  syntax, or evaluation errors.
+  syntax, or evaluation errors. Located diagnostics provide `offset` and,
+  when the source range is known, `endOffset` (exclusive), in UTF-8 bytes.
 - `expression/analyzeGeometryHandles`: `{ "expression": "Ellipse(Pose(1 m,
   width, 30 deg), 2 m, 1 m)" }`. Returns an opaque `handleId`, the geometry
   `type`, `representation` (`standard`, `rectangle-corners`, `circle`,
@@ -76,6 +83,9 @@ requests after initialization:
   "size.x", "value": 3 }] }`. Rewrites only the requested editable components
   and returns `{ "expression": "..." }`. Handles use the connection-local,
   context-bound cache and host-side stale-document requirements described above.
+  A heading edit may specify `"format": "degrees"` to write its literal in
+  degrees rounded to 0.001 degree; its `value` remains in radians. For variable
+  offsets, the rewritten offset literal is rounded.
   The TypeScript client exposes `analyzeGeometryHandles` and
   `editGeometryHandle`.
 - `expression/insertPolygonVertex`: `{ "handleId": "...", "edgeIndex": 0 }`.
@@ -88,8 +98,6 @@ requests after initialization:
   at least three vertices must remain. It uses the same handle and freshness
   rules as other geometry edits. The client exposes `removePolygonVertex`.
 
-Setups are connection-local. Updating declarations does not automatically
-publish new diagnostics for open documents; edit or reconfigure the document
-to request them again. LSP completion and signatures do not evaluate variable
-initializers. Runtime analysis uses the last successfully configured evaluation
-context.
+Setups are connection-local. Completion and signatures are computed locally
+from the catalog without evaluating variable initializers. Runtime analysis
+uses the last successfully configured evaluation context.

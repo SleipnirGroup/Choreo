@@ -1,6 +1,6 @@
 import { useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
-import GeometryHandles from "../../../expression-ui/src/GeometryHandles";
+import GeometryHandles from "../../../expression/ui/src/GeometryHandles";
 
 const entry = (id, value, editable = true) => ({
   id,

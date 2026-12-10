@@ -28,3 +28,29 @@ test("reports invalid launcher arguments", async () => {
     }
   );
 });
+
+test("the expression demo reports missing servers and invalid arguments", async () => {
+  const missing = join(import.meta.dirname, "nonexistent-expression-server");
+  await assert.rejects(
+    exec(process.execPath, [script, "--editor", "--server", missing]),
+    (error) => {
+      assert.match(error.stderr, /Expression server executable not found/);
+      assert.match(error.stderr, /nonexistent-expression-server/);
+      return true;
+    }
+  );
+  await assert.rejects(
+    exec(process.execPath, [script, "--editor", "--unknown"]),
+    (error) => {
+      assert.match(error.stderr, /Usage: pnpm demo:expression/);
+      return true;
+    }
+  );
+  await assert.rejects(
+    exec(process.execPath, [script, "--editor", "--built", "--unknown"]),
+    (error) => {
+      assert.match(error.stderr, /Usage: pnpm demo:expression/);
+      return true;
+    }
+  );
+});

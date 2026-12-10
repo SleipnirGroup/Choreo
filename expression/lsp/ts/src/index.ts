@@ -1,7 +1,4 @@
 import type {
-  CompletionItem,
-  CompletionRequest,
-  CompletionResult,
   ExpressionAnalysis,
   GeometryComponentEdit,
   GeometryHandles,
@@ -13,6 +10,10 @@ import {
   isGeometryRepresentation,
   isGeometryType
 } from "@choreo/expression-types";
+import type {
+  ExpressionCatalog,
+  ExpressionType
+} from "@choreo/expression-language";
 export type {
   ExpressionAnalysis,
   GeometryComponent,
@@ -28,35 +29,40 @@ export {
   parseGeometryComponentId
 } from "@choreo/expression-types";
 
-type Position = { line: number; character: number };
-export interface ExpressionCompletionRequest extends CompletionRequest {
-  expectedType?: string;
-  expectedDimension?: ScalarDimension;
-}
+/** Variable definition evaluated by the expression service. */
 export interface ExpressionVariableDefinition {
+  /** Stable identifier returned in dependency lists. */
   id: string;
+  /** Variable name within its namespace. */
   name: string;
+  /** Initializer evaluated by the service. */
   expression: string;
+  /** Optional namespace containing the variable. */
   namespacePath?: string;
 }
+
+/** Declared variable types and optional dimensions keyed by qualified name. */
 export type ExpressionDeclarations = Record<
   string,
   { type: string; dimension?: ScalarDimension }
 >;
 const REQUEST_TIMEOUT_MS = 10000;
 const MAX_GEOMETRY_HANDLES = 256;
-const kinds: Record<number, string> = {
-  2: "Method",
-  3: "Function",
-  4: "Constructor",
-  6: "Variable",
-  11: "Unit"
-};
-
+/**
+ * Checks whether a value is a non-array object.
+ * @param value - Value to check.
+ * @returns True if the value is an object record.
+ */
 function object(value: unknown): value is Record<string, unknown> {
   return value !== null && typeof value === "object" && !Array.isArray(value);
 }
 
+/**
+ * Validates a language-server object.
+ * @param value - Untrusted response value.
+ * @returns The object record.
+ * @throws If the value is not an object record.
+ */
 function record(value: unknown): Record<string, unknown> {
   if (!object(value)) {
     throw new Error("Invalid language-server object");
@@ -64,6 +70,12 @@ function record(value: unknown): Record<string, unknown> {
   return value;
 }
 
+/**
+ * Validates a language-server string.
+ * @param value - Untrusted response value.
+ * @returns The string.
+ * @throws If the value is not a string.
+ */
 function string(value: unknown): string {
   if (typeof value !== "string") {
     throw new Error("Invalid language-server string");
@@ -71,6 +83,12 @@ function string(value: unknown): string {
   return value;
 }
 
+/**
+ * Validates a nonnegative integer received from the language server.
+ * @param value - Untrusted response value.
+ * @returns The validated integer.
+ * @throws If the value is not a nonnegative integer.
+ */
 function integer(value: unknown): number {
   if (typeof value !== "number" || !Number.isInteger(value) || value < 0) {
     throw new Error("Invalid language-server position");
@@ -78,6 +96,12 @@ function integer(value: unknown): number {
   return value;
 }
 
+/**
+ * Validates a language-server array.
+ * @param value - Untrusted response value.
+ * @returns The array.
+ * @throws If the value is not an array.
+ */
 function array(value: unknown): unknown[] {
   if (!Array.isArray(value)) {
     throw new Error("Invalid language-server array");
@@ -85,6 +109,69 @@ function array(value: unknown): unknown[] {
   return value;
 }
 
+/**
+ * Validates catalog metadata received from the native service.
+ * @param value - Untrusted catalog response.
+ * @returns The catalog without evaluated variable values.
+ * @throws If any declaration is malformed.
+ */
+function catalogResult(value: unknown): ExpressionCatalog {
+  const result = record(value);
+  const types = (input: unknown): Record<string, ExpressionType> =>
+    Object.fromEntries(
+      Object.entries(record(input)).map(([key, item]) => {
+        const source = record(item);
+        const type: ExpressionType = { name: string(source.name) };
+        if (source.dimension !== undefined) {
+          const dimension: ScalarDimension = {};
+          for (const [unit, exponent] of Object.entries(
+            record(source.dimension)
+          )) {
+            if (
+              !isDimensionBaseUnit(unit) ||
+              typeof exponent !== "number" ||
+              !Number.isInteger(exponent) ||
+              Math.abs(exponent) > 2147483647
+            ) {
+              throw new Error("Invalid expression catalog dimension");
+            }
+            dimension[unit] = exponent;
+          }
+          type.dimension = dimension;
+        }
+        return [key, type];
+      })
+    );
+  return {
+    variables: types(result.variables),
+    units: types(result.units),
+    types: types(result.types),
+    functions: array(result.functions).map((value) => {
+      const fn = record(value);
+      if (
+        typeof fn.variadic !== "boolean" ||
+        typeof fn.isMethod !== "boolean"
+      ) {
+        throw new Error("Invalid expression catalog function");
+      }
+      return {
+        name: string(fn.name),
+        returnType: string(fn.returnType),
+        parameterTypes: array(fn.parameterTypes).map(string),
+        parameterNames: array(fn.parameterNames).map(string),
+        variadic: fn.variadic,
+        isMethod: fn.isMethod
+      };
+    })
+  };
+}
+
+/**
+ * Validates and converts an expression analysis response.
+ * @param value - Untrusted response value.
+ * @returns The validated analysis and any preview or diagnostic.
+ * @throws If the response contains an invalid field.
+ */
 function analysisResult(value: unknown): ExpressionAnalysis {
   const result = record(value);
   const status = string(result.status);
@@ -129,159 +216,16 @@ function analysisResult(value: unknown): ExpressionAnalysis {
       message: string(diagnostic.message),
       ...(diagnostic.offset === undefined
         ? {}
-        : { offset: integer(diagnostic.offset) })
+        : { offset: integer(diagnostic.offset) }),
+      ...(diagnostic.endOffset === undefined
+        ? {}
+        : { endOffset: integer(diagnostic.endOffset) })
     };
   }
   return analysis;
 }
 
-function positionAt(source: string, offset: number): Position {
-  const lines = source.slice(0, offset).split("\n");
-  return { line: lines.length - 1, character: lines[lines.length - 1].length };
-}
-
-function offsetAt(source: string, value: unknown): number {
-  const position = record(value);
-  const line = integer(position.line);
-  const character = integer(position.character);
-  const lines = source.split("\n");
-  if (
-    line >= lines.length ||
-    character > lines[line].replace(/\r$/, "").length
-  ) {
-    throw new Error("Language-server edit is outside the document");
-  }
-  return (
-    lines.slice(0, line).reduce((offset, text) => offset + text.length + 1, 0) +
-    character
-  );
-}
-
-function decodeSnippet(text: string): {
-  text: string;
-  cursor: number;
-  tabstops: { index: number; start: number; end: number }[];
-} {
-  let decoded = "";
-  let cursor: number | undefined;
-  const tabstops: { index: number; start: number; end: number }[] = [];
-  for (let index = 0; index < text.length; ) {
-    if (text[index] === "\\" && ["$", "}", "\\"].includes(text[index + 1])) {
-      decoded += text[index + 1];
-      index += 2;
-      continue;
-    }
-    if (text[index] !== "$") {
-      decoded += text[index];
-      index += 1;
-      continue;
-    }
-
-    let stopIndex: number | undefined;
-    let defaultText: string | undefined;
-    let next = index + 1;
-    if (text[next] === "{") {
-      let end = next + 1;
-      while (end < text.length) {
-        if (text[end] === "\\") {
-          end += 2;
-        } else if (text[end] === "}") {
-          break;
-        } else {
-          end += 1;
-        }
-      }
-      if (end < text.length) {
-        const content = text.slice(next + 1, end);
-        const separator = content.indexOf(":");
-        const indexText = separator < 0 ? content : content.slice(0, separator);
-        if (/^\d+$/.test(indexText)) {
-          stopIndex = Number(indexText);
-          defaultText = separator < 0 ? "" : content.slice(separator + 1);
-          next = end + 1;
-        }
-      }
-    } else {
-      const match = /^\d+/.exec(text.slice(next));
-      if (match) {
-        stopIndex = Number(match[0]);
-        defaultText = "";
-        next += match[0].length;
-      }
-    }
-
-    if (stopIndex === undefined || defaultText === undefined) {
-      decoded += text[index];
-      index += 1;
-      continue;
-    }
-
-    const start = decoded.length;
-    for (let offset = 0; offset < defaultText.length; offset += 1) {
-      if (
-        defaultText[offset] === "\\" &&
-        ["$", "}", "\\"].includes(defaultText[offset + 1])
-      ) {
-        decoded += defaultText[offset + 1];
-        offset += 1;
-      } else {
-        decoded += defaultText[offset];
-      }
-    }
-    const end = decoded.length;
-    if (stopIndex === 0) {
-      cursor = start;
-    } else {
-      tabstops.push({ index: stopIndex, start, end });
-    }
-    index = next;
-  }
-
-  tabstops.sort(
-    (left, right) => left.index - right.index || left.start - right.start
-  );
-  return { text: decoded, cursor: cursor ?? decoded.length, tabstops };
-}
-
-function completionItem(value: unknown, source: string): CompletionItem {
-  const item = record(value);
-  const edit = record(item.textEdit);
-  const range = record(edit.range);
-  let text = string(edit.newText);
-  let cursor = text.length;
-  let tabstops: { index: number; start: number; end: number }[] = [];
-  if (item.insertTextFormat === 2) {
-    const snippet = decodeSnippet(text);
-    text = snippet.text;
-    cursor = snippet.cursor;
-    tabstops = snippet.tabstops;
-  }
-  const start = offsetAt(source, range.start);
-  const end = offsetAt(source, range.end);
-  if (end < start) {
-    throw new Error("Language-server edit has a reversed range");
-  }
-  const documentation = record(item.documentation);
-  const description = string(documentation.value);
-  const kind = kinds[integer(item.kind)];
-  if (!kind) {
-    throw new Error("Unsupported language-server completion kind");
-  }
-  return {
-    label: string(item.label),
-    kind,
-    detail: string(item.detail),
-    signatures: description ? description.split("\n") : [],
-    edit: {
-      start,
-      end,
-      text,
-      cursor: start + cursor,
-      ...(tabstops.length > 0 ? { tabstops } : {})
-    }
-  };
-}
-
+/** WebSocket client for expression service operations. */
 export class ExpressionLanguageClient {
   private socket: WebSocket | null = null;
   private ready: Promise<void> | null = null;
@@ -294,21 +238,23 @@ export class ExpressionLanguageClient {
       timer: ReturnType<typeof setTimeout>;
     }
   >();
-  private documents = new Map<string, number>();
   private geometryHandles = new Map<string, string>();
   private nextGeometryHandle = 0;
   private variables: ExpressionVariableDefinition[] | null = null;
   private declarations: ExpressionDeclarations | null = null;
-  private diagnostics = new Map<
-    string,
-    { version: number; message?: string }
-  >();
+  private completionCatalog: Promise<ExpressionCatalog> | null = null;
 
-  constructor(
-    private readonly url: () => string,
-    private readonly languageId = "expression"
-  ) {}
+  /**
+   * Creates a client that connects lazily and restores its context on reconnect.
+   * @param url - Supplies the WebSocket URL for each connection.
+   */
+  constructor(private readonly url: () => string) {}
 
+  /**
+   * Rejects all pending requests and clears their timeouts.
+   * @param error - Failure to report to each pending request.
+   * @returns Nothing.
+   */
   private fail(error: Error) {
     for (const request of this.pending.values()) {
       clearTimeout(request.timer);
@@ -317,6 +263,10 @@ export class ExpressionLanguageClient {
     this.pending.clear();
   }
 
+  /**
+   * Opens and initializes a connection or reuses the current connection.
+   * @returns A promise that resolves after context restoration.
+   */
   private connect(): Promise<void> {
     if (this.ready) {
       return this.ready;
@@ -339,9 +289,8 @@ export class ExpressionLanguageClient {
           this.fail(error);
           this.ready = null;
           this.socket = null;
-          this.documents.clear();
-          this.diagnostics.clear();
           this.geometryHandles.clear();
+          this.completionCatalog = null;
         }
       });
     });
@@ -351,20 +300,7 @@ export class ExpressionLanguageClient {
       }
       try {
         const message = record(JSON.parse(string(event.data)));
-        if (message.method === "textDocument/publishDiagnostics") {
-          const params = record(message.params);
-          const uri = string(params.uri);
-          if (typeof params.version === "number") {
-            const first = array(params.diagnostics)[0];
-            this.diagnostics.set(uri, {
-              version: integer(params.version),
-              message:
-                first === undefined ? undefined : string(record(first).message)
-            });
-          } else {
-            this.diagnostics.delete(uri);
-          }
-        } else if (message.method === "window/logMessage") {
+        if (message.method === "window/logMessage") {
           const params = record(message.params);
           if (params.type === 1) {
             throw new Error(string(params.message));
@@ -388,15 +324,7 @@ export class ExpressionLanguageClient {
     });
     this.ready = opened
       .then(async () => {
-        await this.request("initialize", {
-          processId: null,
-          capabilities: {
-            general: { positionEncodings: ["utf-16"] },
-            textDocument: {
-              completion: { completionItem: { snippetSupport: true } }
-            }
-          }
-        });
+        await this.request("initialize", {});
         this.notify("initialized", {});
         if (this.variables !== null) {
           await this.request("expression/setVariables", {
@@ -416,6 +344,13 @@ export class ExpressionLanguageClient {
     return this.ready;
   }
 
+  /**
+   * Sends a JSON-RPC notification on the current connection.
+   * @param method - Notification method.
+   * @param params - Notification parameters.
+   * @returns Nothing.
+   * @throws If the connection is not open.
+   */
   private notify(method: string, params: unknown) {
     if (this.socket?.readyState !== WebSocket.OPEN) {
       throw new Error("Expression language server is not connected");
@@ -423,6 +358,12 @@ export class ExpressionLanguageClient {
     this.socket.send(JSON.stringify({ jsonrpc: "2.0", method, params }));
   }
 
+  /**
+   * Sends a JSON-RPC request and tracks its response and timeout.
+   * @param method - Request method.
+   * @param params - Request parameters.
+   * @returns A promise for the unvalidated response value.
+   */
   private request(method: string, params: unknown): Promise<unknown> {
     const id = ++this.nextId;
     return new Promise((resolve, reject) => {
@@ -441,25 +382,26 @@ export class ExpressionLanguageClient {
     });
   }
 
-  closeDocument(uri: string) {
-    if (this.documents.delete(uri)) {
-      this.diagnostics.delete(uri);
-      if (this.socket?.readyState === WebSocket.OPEN) {
-        this.notify("textDocument/didClose", { textDocument: { uri } });
-      }
-    }
-  }
-
+  /**
+   * Closes the connection and rejects outstanding requests.
+   * @returns Nothing.
+   */
   dispose() {
     this.fail(new Error("Expression language-server client stopped"));
     this.socket?.close();
-    this.documents.clear();
-    this.diagnostics.clear();
     this.geometryHandles.clear();
+    this.completionCatalog = null;
     this.ready = null;
     this.socket = null;
   }
 
+  /**
+   * Replaces the evaluated variable context and invalidates geometry handles.
+   * Successful settings are restored on reconnect.
+   * @param variables - Variable definitions to evaluate.
+   * @param signal - Abort signal checked before and after the request.
+   * @returns A promise that resolves when the context is updated.
+   */
   async setVariables(
     variables: ExpressionVariableDefinition[],
     signal: AbortSignal
@@ -468,12 +410,20 @@ export class ExpressionLanguageClient {
     await this.connect();
     signal.throwIfAborted();
     await this.request("expression/setVariables", { variables: snapshot });
+    this.completionCatalog = null;
     this.geometryHandles.clear();
     this.variables = snapshot;
     this.declarations = null;
     signal.throwIfAborted();
   }
 
+  /**
+   * Replaces completion declarations without evaluating variable initializers.
+   * Successful settings are restored on reconnect.
+   * @param variables - Variable declarations keyed by qualified name.
+   * @param signal - Abort signal checked before and after the request.
+   * @returns A promise that resolves when declarations are updated.
+   */
   async setDeclarations(
     variables: ExpressionDeclarations,
     signal: AbortSignal
@@ -490,10 +440,41 @@ export class ExpressionLanguageClient {
     await this.connect();
     signal.throwIfAborted();
     await this.request("expression/setDeclarations", { variables: snapshot });
+    this.completionCatalog = null;
     this.declarations = snapshot;
     signal.throwIfAborted();
   }
 
+  /**
+   * Retrieves declaration metadata once per connection and context.
+   * @param signal - Abort signal checked before and after the request.
+   * @returns Validated metadata for local expression editing.
+   */
+  async getCatalog(signal: AbortSignal): Promise<ExpressionCatalog> {
+    await this.connect();
+    signal.throwIfAborted();
+    if (!this.completionCatalog) {
+      const pending = this.request("expression/catalog", {}).then(
+        catalogResult
+      );
+      this.completionCatalog = pending;
+      pending.catch(() => {
+        if (this.completionCatalog === pending) this.completionCatalog = null;
+      });
+    }
+    const pending = this.completionCatalog;
+    const catalog = await pending;
+    signal.throwIfAborted();
+    if (pending !== this.completionCatalog) return this.getCatalog(signal);
+    return catalog;
+  }
+
+  /**
+   * Evaluates a draft expression in the current variable context.
+   * @param expression - Draft expression text.
+   * @param signal - Abort signal checked before and after the request.
+   * @returns A promise for the validated analysis.
+   */
   async analyze(
     expression: string,
     signal: AbortSignal
@@ -505,6 +486,11 @@ export class ExpressionLanguageClient {
     return analysisResult(result);
   }
 
+  /**
+   * Maps a server handle to a client-local identifier, evicting at capacity.
+   * @param serverId - Untrusted handle identifier from the server.
+   * @returns The client-local handle identifier.
+   */
   private rememberHandle(serverId: unknown): string {
     const id = string(serverId);
     const handleId = String(++this.nextGeometryHandle);
@@ -518,6 +504,13 @@ export class ExpressionLanguageClient {
     return handleId;
   }
 
+  /**
+   * Analyzes geometry components and records a connection-bound edit handle.
+   * Callers must verify source and context freshness before applying edits.
+   * @param expression - Geometry expression to analyze.
+   * @param signal - Abort signal checked before and after the request.
+   * @returns A promise for validated geometry and its client-local handle.
+   */
   async analyzeGeometryHandles(
     expression: string,
     signal: AbortSignal
@@ -580,7 +573,6 @@ export class ExpressionLanguageClient {
         break;
       case "Pose":
       case "Transform":
-      case "Twist":
         required = ["x", "y", "heading"];
         break;
       case "Rectangle":
@@ -592,7 +584,13 @@ export class ExpressionLanguageClient {
           "size.y"
         ];
         if (representation === "rectangle-corners") {
-          required.push("corner.0.x", "corner.0.y", "corner.1.x", "corner.1.y");
+          required.push(
+            "corner.0.x",
+            "corner.0.y",
+            "corner.0.heading",
+            "corner.1.x",
+            "corner.1.y"
+          );
         }
         break;
       case "Ellipse":
@@ -647,6 +645,13 @@ export class ExpressionLanguageClient {
     };
   }
 
+  /**
+   * Inserts a vertex at the analyzed midpoint of a polygon edge.
+   * @param handleId - Client-local handle for the analyzed expression.
+   * @param edgeIndex - Zero-based edge index, including the closing edge.
+   * @param signal - Abort signal checked before and after the request.
+   * @returns A promise for the rewritten expression.
+   */
   async insertPolygonVertex(
     handleId: string,
     edgeIndex: number,
@@ -660,6 +665,13 @@ export class ExpressionLanguageClient {
     );
   }
 
+  /**
+   * Removes a vertex from an analyzed inline polygon.
+   * @param handleId - Client-local handle for the analyzed expression.
+   * @param vertexIndex - Zero-based vertex index.
+   * @param signal - Abort signal checked before and after the request.
+   * @returns A promise for the rewritten expression.
+   */
   async removePolygonVertex(
     handleId: string,
     vertexIndex: number,
@@ -673,6 +685,13 @@ export class ExpressionLanguageClient {
     );
   }
 
+  /**
+   * Rewrites selected components of an analyzed geometry expression.
+   * @param handleId - Client-local handle for the analyzed expression.
+   * @param edits - Requested component values in meters or radians.
+   * @param signal - Abort signal checked before and after the request.
+   * @returns A promise for the rewritten expression.
+   */
   async editGeometryHandle(
     handleId: string,
     edits: GeometryComponentEdit[],
@@ -686,6 +705,15 @@ export class ExpressionLanguageClient {
     );
   }
 
+  /**
+   * Sends a geometry rewrite using a current connection-bound handle.
+   * @param method - Geometry rewrite request method.
+   * @param handleId - Client-local handle identifier.
+   * @param params - Rewrite-specific request parameters.
+   * @param signal - Abort signal checked before and after the request.
+   * @returns A promise for the rewritten expression.
+   * @throws If the handle is stale or unknown.
+   */
   private async rewriteGeometry(
     method: string,
     handleId: string,
@@ -706,81 +734,5 @@ export class ExpressionLanguageClient {
     );
     signal.throwIfAborted();
     return string(result.expression);
-  }
-
-  async complete(
-    uri: string,
-    input: ExpressionCompletionRequest,
-    signal: AbortSignal
-  ): Promise<CompletionResult> {
-    await this.connect();
-    signal.throwIfAborted();
-    const previous = this.documents.get(uri);
-    const version = (previous ?? 0) + 1;
-    this.documents.set(uri, version);
-    if (previous === undefined) {
-      this.notify("textDocument/didOpen", {
-        textDocument: {
-          uri,
-          languageId: this.languageId,
-          version,
-          text: input.expression
-        }
-      });
-    } else {
-      this.notify("textDocument/didChange", {
-        textDocument: { uri, version },
-        contentChanges: [{ text: input.expression }]
-      });
-    }
-    this.notify("workspace/didChangeConfiguration", {
-      settings: {
-        uri,
-        automaticCompletion: !input.manual,
-        expectedType: input.expectedType,
-        expectedDimension: input.expectedDimension
-      }
-    });
-    const params = {
-      textDocument: { uri },
-      position: positionAt(input.expression, input.cursor)
-    };
-    const [completion, help] = await Promise.all([
-      this.request("textDocument/completion", {
-        ...params,
-        ...(input.manual ? { context: { triggerKind: 1 } } : {})
-      }),
-      this.request("textDocument/signatureHelp", params)
-    ]);
-    signal.throwIfAborted();
-    const items = array(record(completion).items).map((value) =>
-      completionItem(value, input.expression)
-    );
-    const signatures =
-      help === null
-        ? []
-        : array(record(help).signatures).map((value) => {
-            const signature = record(value);
-            return {
-              label: string(signature.label),
-              parameters: array(signature.parameters).map((value) => {
-                const label = array(record(value).label);
-                const range: [number, number] = [
-                  integer(label[0]),
-                  integer(label[1])
-                ];
-                return { label: range };
-              })
-            };
-          });
-    const diagnostics = this.diagnostics.get(uri);
-    return {
-      items,
-      signatures,
-      activeParameter:
-        help === null ? undefined : integer(record(help).activeParameter),
-      argumentDiagnostic:
-        diagnostics?.version === version ? diagnostics.message : undefined
-    };
   }
 }

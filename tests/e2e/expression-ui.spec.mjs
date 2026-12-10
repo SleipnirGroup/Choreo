@@ -1,7 +1,7 @@
 import { expect, test as base } from "@playwright/test";
 import { createServer } from "vite";
 import { fileURLToPath } from "node:url";
-import { startExpressionWebSocketServer } from "../../expression-service-websocket/src/index.mjs";
+import { startExpressionWebSocketServer } from "../../expression/service/websocket/src/index.mjs";
 
 const test = base.extend({
   fixtureUrl: async ({}, use, testInfo) => {
@@ -32,6 +32,56 @@ const test = base.extend({
   }
 });
 
+async function selectionRange(input) {
+  return input.evaluate((element) => {
+    const selection = document.getSelection();
+    if (
+      !selection ||
+      !element.contains(selection.anchorNode) ||
+      !element.contains(selection.focusNode)
+    ) {
+      return null;
+    }
+    const range = document.createRange();
+    range.selectNodeContents(element);
+    range.setEnd(selection.anchorNode, selection.anchorOffset);
+    const anchor = range.toString().length;
+    range.setEnd(selection.focusNode, selection.focusOffset);
+    const head = range.toString().length;
+    return [Math.min(anchor, head), Math.max(anchor, head)];
+  });
+}
+
+const testCatalog = {
+  variables: { width: { name: "Quantity", dimension: { meter: 1 } } },
+  units: {
+    m: { name: "Quantity", dimension: { meter: 1 } },
+    rad: { name: "Quantity", dimension: { radian: 1 } }
+  },
+  types: {
+    Length: { name: "Quantity", dimension: { meter: 1 } },
+    Angle: { name: "Quantity", dimension: { radian: 1 } }
+  },
+  functions: [
+    {
+      name: "Pose",
+      returnType: "Pose",
+      parameterTypes: ["Length", "Length", "Angle"],
+      parameterNames: ["x", "y", "heading"],
+      variadic: false,
+      isMethod: false
+    },
+    {
+      name: "Pose",
+      returnType: "Pose",
+      parameterTypes: ["Translation", "Rotation"],
+      parameterNames: ["translation", "rotation"],
+      variadic: false,
+      isMethod: false
+    }
+  ]
+};
+
 test.beforeEach(async ({ page, fixtureUrl }) => {
   await page.goto(fixtureUrl);
 });
@@ -55,6 +105,118 @@ test("stale completion is aborted and cannot replace the latest response", async
   await expect(page.getByRole("option", { name: "current" })).toBeVisible();
   await page.evaluate(() => window.fixture.resolve(0, "stale"));
   await expect(page.getByRole("option", { name: "stale" })).toHaveCount(0);
+});
+
+test("suggestions remain visible but cannot be applied while refreshing", async ({
+  page
+}) => {
+  const input = page.getByRole("textbox", { name: "Test expression" });
+  await input.focus();
+  await input.press("Control+A");
+  await page.keyboard.insertText("a");
+  await expect
+    .poll(() => page.evaluate(() => window.fixture.requests.length))
+    .toBe(1);
+  await page.evaluate(() => window.fixture.resolve(0, "old"));
+  const panel = page.getByRole("region", { name: "Expression completions" });
+  const oldOption = page.getByRole("option", { name: "old" });
+  await expect(oldOption).toBeVisible();
+  await page.keyboard.insertText("b");
+  await expect(panel).toBeVisible();
+  await expect(panel).toHaveAttribute("aria-busy", "true");
+  await expect(oldOption).toBeDisabled();
+  await expect(input).not.toHaveAttribute("aria-activedescendant");
+  await oldOption.dispatchEvent("click");
+  await expect(input).toHaveText("ab");
+  await input.press("Enter");
+  await expect(input).toHaveText("ab");
+  await expect(input).toBeFocused();
+  expect(await page.evaluate(() => window.fixture.commits)).toEqual([]);
+  await expect
+    .poll(() => page.evaluate(() => window.fixture.requests.length))
+    .toBe(2);
+  await page.keyboard.insertText("c");
+  await expect
+    .poll(() => page.evaluate(() => window.fixture.requests.length))
+    .toBe(3);
+  await page.evaluate(() => window.fixture.resolve(1, "stale"));
+  await expect(oldOption).toBeDisabled();
+  await expect(page.getByRole("option", { name: "stale" })).toHaveCount(0);
+  await page.evaluate(() =>
+    window.fixture.resolveCompletion(2, {
+      items: [
+        {
+          label: "current",
+          kind: "Variable",
+          detail: "",
+          signatures: [],
+          edit: { start: 0, end: 3, text: "current", cursor: 7 }
+        }
+      ],
+      signatures: []
+    })
+  );
+  await expect(panel).toHaveAttribute("aria-busy", "false");
+  await expect(page.getByRole("option", { name: "current" })).toBeEnabled();
+  await input.press("Enter");
+  await expect(input).toHaveText("current");
+});
+
+test("refreshing suggestions closes when new results are empty or dismissed", async ({
+  page
+}) => {
+  const input = page.getByRole("textbox", { name: "Test expression" });
+  await input.focus();
+  await input.press("Control+A");
+  await page.keyboard.insertText("a");
+  await expect
+    .poll(() => page.evaluate(() => window.fixture.requests.length))
+    .toBe(1);
+  await page.evaluate(() => window.fixture.resolve(0, "old"));
+  const panel = page.getByRole("region", { name: "Expression completions" });
+  await expect(panel).toBeVisible();
+  await page.keyboard.insertText("b");
+  await expect(panel).toHaveAttribute("aria-busy", "true");
+  await expect
+    .poll(() => page.evaluate(() => window.fixture.requests.length))
+    .toBe(2);
+  await page.evaluate(() =>
+    window.fixture.resolveCompletion(1, { items: [], signatures: [] })
+  );
+  await expect(panel).toHaveCount(0);
+  await page.keyboard.insertText("c");
+  await expect
+    .poll(() => page.evaluate(() => window.fixture.requests.length))
+    .toBe(3);
+  await page.evaluate(() => window.fixture.resolve(2, "new"));
+  await expect(panel).toBeVisible();
+  await page.keyboard.insertText("d");
+  await expect(panel).toHaveAttribute("aria-busy", "true");
+  await input.press("Escape");
+  await expect(panel).toHaveCount(0);
+  await expect(input).toHaveText("abcd");
+});
+
+test("a failed refresh removes stale suggestions and reports the error", async ({
+  page
+}) => {
+  const input = page.getByRole("textbox", { name: "Test expression" });
+  await input.fill("a");
+  await expect
+    .poll(() => page.evaluate(() => window.fixture.requests.length))
+    .toBe(1);
+  await page.evaluate(() => window.fixture.resolve(0, "old"));
+  await expect(page.getByRole("option", { name: "old" })).toBeVisible();
+  await input.press("End");
+  await page.keyboard.insertText("b");
+  await expect
+    .poll(() => page.evaluate(() => window.fixture.requests.length))
+    .toBe(2);
+  await page.evaluate(() =>
+    window.fixture.rejectCompletion(1, "Completion failed")
+  );
+  await expect(page.getByRole("alert")).toHaveText("Completion failed");
+  await expect(page.getByRole("option", { name: "old" })).toHaveCount(0);
 });
 
 test("provider changes close the old context and invalidate its requests", async ({
@@ -111,6 +273,210 @@ test("a rejected commit is displayed to the user", async ({ page }) => {
   await expect(page.getByRole("alert")).toHaveText("Expression was not saved.");
 });
 
+test("the editor accepts controlled updates and can be disabled", async ({
+  page
+}) => {
+  const input = page.getByRole("textbox", { name: "Test expression" });
+  await page.getByRole("button", { name: "Change value" }).click();
+  await expect(input).toHaveText("updated");
+  await page.getByRole("button", { name: "Toggle enabled" }).click();
+  await expect(input).toHaveAttribute("aria-disabled", "true");
+  await expect(input).toHaveAttribute("contenteditable", "false");
+  await page.getByRole("button", { name: "Toggle enabled" }).click();
+  await expect(input).toHaveAttribute("contenteditable", "true");
+  await input.focus();
+  await input.press("Control+A");
+  await page.keyboard.insertText("enabled");
+  await expect(input).toHaveText("enabled");
+});
+
+test("the editor caret follows text color and supports a theme override", async ({
+  page
+}) => {
+  const input = page.getByRole("textbox", { name: "Test expression" });
+  await input.focus();
+  await input.evaluate((element) => {
+    element.style.color = "rgb(24, 40, 56)";
+  });
+  await expect(input).toHaveCSS("caret-color", "rgb(24, 40, 56)");
+  await input.evaluate((element) => {
+    element.style.setProperty("--expression-caret-color", "rgb(100, 110, 120)");
+  });
+  await expect(input).toHaveCSS("caret-color", "rgb(100, 110, 120)");
+});
+
+test("the editor keeps pasted expressions on one line", async ({ page }) => {
+  const input = page.getByRole("textbox", { name: "Test expression" });
+  await input.focus();
+  await input.press("Control+A");
+  await input.evaluate((element) => {
+    const clipboardData = new DataTransfer();
+    clipboardData.setData("text/plain", "one\r\ntwo\nthree");
+    element.dispatchEvent(
+      new ClipboardEvent("paste", {
+        bubbles: true,
+        cancelable: true,
+        clipboardData
+      })
+    );
+  });
+  await expect(input).toHaveText("onetwothree");
+  await expect
+    .poll(() => page.evaluate(() => window.fixture.drafts.at(-1)))
+    .toBe("onetwothree");
+});
+
+test("the editor supports undo after typing", async ({ page }) => {
+  const input = page.getByRole("textbox", { name: "Test expression" });
+  await input.focus();
+  await input.press("Control+A");
+  await page.keyboard.insertText("changed");
+  await expect(input).toHaveText("changed");
+  await input.press("Control+Z");
+  await expect(input).toHaveText("initial");
+});
+
+test("the editor reports invalid parameter hint positions", async ({
+  page,
+  fixtureUrl
+}) => {
+  await page.goto(`${fixtureUrl}?invalidHints=1`);
+  await page.getByRole("textbox", { name: "Test expression" }).focus();
+  await expect(page.getByRole("alert")).toHaveText(
+    "Invalid expression parameter hint."
+  );
+});
+
+test("inlay hints remain visible without focus and track edits while updating", async ({
+  page,
+  fixtureUrl
+}) => {
+  const url = new URL(fixtureUrl);
+  url.searchParams.set("deferredHints", "1");
+  url.searchParams.set("value", "f(1, 2)");
+  await page.goto(url.toString());
+  const input = page.getByRole("textbox", { name: "Test expression" });
+  const hints = input.locator(".cm-expression-hint");
+  await expect(input).not.toBeFocused();
+  await expect
+    .poll(() => page.evaluate(() => window.fixture.hintRequests.length))
+    .toBe(1);
+  await input.focus();
+  await input.blur();
+  await page.evaluate(() =>
+    window.fixture.resolveHints(0, [
+      { position: 2, label: "first" },
+      { position: 5, label: "second" }
+    ])
+  );
+  await expect(hints).toHaveCount(2);
+  await input.focus();
+  await input.blur();
+  await expect(hints).toHaveCount(2);
+  expect(await page.evaluate(() => window.fixture.hintRequests.length)).toBe(1);
+
+  await input.focus();
+  await input.press("Home");
+  await input.press("ArrowRight");
+  await input.press("ArrowRight");
+  await input.press("ArrowRight");
+  await page.keyboard.insertText("0");
+  await expect(input).toHaveText("f(10, 2)");
+  await expect(hints).toHaveCount(2);
+  expect(
+    await input.evaluate((element) =>
+      [...element.querySelectorAll(".cm-expression-hint")].map((hint) => {
+        const range = document.createRange();
+        range.selectNodeContents(element);
+        range.setEndBefore(hint);
+        return range.toString().length;
+      })
+    )
+  ).toEqual([2, 6]);
+  await expect
+    .poll(() => page.evaluate(() => window.fixture.hintRequests.length))
+    .toBe(2);
+
+  await page.keyboard.insertText("1");
+  await expect
+    .poll(() => page.evaluate(() => window.fixture.hintRequests.length))
+    .toBe(3);
+  expect(
+    await page.evaluate(() => window.fixture.hintRequests[1].signal.aborted)
+  ).toBe(true);
+  await page.evaluate(() =>
+    window.fixture.resolveHints(1, [{ position: 0, label: "stale" }])
+  );
+  await expect(hints).toHaveCount(2);
+  await expect(hints.first()).toHaveAttribute("data-label", "first:");
+  await page.evaluate(() => window.fixture.resolveHints(2, []));
+  await expect(hints).toHaveCount(0);
+});
+
+test("inlay hints are refreshed on context changes and cleared when disabled", async ({
+  page,
+  fixtureUrl
+}) => {
+  await page.goto(`${fixtureUrl}?deferredHints=1`);
+  const input = page.getByRole("textbox", { name: "Test expression" });
+  const hints = input.locator(".cm-expression-hint");
+  await expect
+    .poll(() => page.evaluate(() => window.fixture.hintRequests.length))
+    .toBe(1);
+  await page.evaluate(() =>
+    window.fixture.resolveHints(0, [{ position: 0, label: "old" }])
+  );
+  await expect(hints).toHaveCount(1);
+  await page.getByRole("button", { name: "Change provider" }).click();
+  await expect(hints).toHaveCount(0);
+  await expect
+    .poll(() => page.evaluate(() => window.fixture.hintRequests.length))
+    .toBe(2);
+  await page.evaluate(() =>
+    window.fixture.resolveHints(1, [{ position: 0, label: "new" }])
+  );
+  await expect(hints.first()).toHaveAttribute("data-label", "new:");
+  await page.getByRole("button", { name: "Change value" }).click();
+  await expect
+    .poll(() => page.evaluate(() => window.fixture.hintRequests.length))
+    .toBe(3);
+  await page.getByRole("button", { name: "Change provider" }).click();
+  expect(
+    await page.evaluate(() => window.fixture.hintRequests[2].signal.aborted)
+  ).toBe(true);
+  await page.evaluate(() =>
+    window.fixture.resolveHints(2, [{ position: 0, label: "stale" }])
+  );
+  await expect(hints).toHaveCount(0);
+  await expect
+    .poll(() => page.evaluate(() => window.fixture.hintRequests.length))
+    .toBe(4);
+  await page.evaluate(() =>
+    window.fixture.resolveHints(3, [{ position: 0, label: "latest" }])
+  );
+  await expect(hints.first()).toHaveAttribute("data-label", "latest:");
+  await page.getByRole("button", { name: "Toggle enabled" }).click();
+  await expect(hints).toHaveCount(0);
+  await page.getByRole("button", { name: "Toggle enabled" }).click();
+  await expect
+    .poll(() => page.evaluate(() => window.fixture.hintRequests.length))
+    .toBe(5);
+  await page.evaluate(() =>
+    window.fixture.resolveHints(4, [{ position: 0, label: "latest" }])
+  );
+  await expect(hints).toHaveCount(1);
+});
+
+test("Escape restores the controlled value without committing", async ({
+  page
+}) => {
+  const input = page.getByRole("textbox", { name: "Test expression" });
+  await input.fill("discarded");
+  await input.press("Escape");
+  await expect(input).toHaveText("initial");
+  expect(await page.evaluate(() => window.fixture.commits)).toEqual([]);
+});
+
 test("stale analysis is aborted and cannot replace the current preview", async ({
   page
 }) => {
@@ -129,12 +495,441 @@ test("stale analysis is aborted and cannot replace the current preview", async (
   await page.evaluate(() =>
     window.fixture.resolveAnalysis(1, "current preview")
   );
-  const assistance = page.getByRole("region", {
-    name: "Expression assistance"
-  });
-  await expect(assistance).toContainText("current preview");
+  const preview = page.getByRole("status", { name: "Expression preview" });
+  await expect(preview).toContainText("current preview");
   await page.evaluate(() => window.fixture.resolveAnalysis(0, "stale preview"));
-  await expect(assistance).not.toContainText("stale preview");
+  await expect(preview).not.toContainText("stale preview");
+});
+
+test("diagnostics and evaluation status remain visible outside completion", async ({
+  page
+}) => {
+  const input = page.getByRole("textbox", { name: "Test expression" });
+  await input.focus();
+  await input.press("Control+A");
+  await page.keyboard.insertText("a😀");
+  const preview = page.getByRole("status", { name: "Expression preview" });
+  await expect(preview).toHaveText("Evaluating...");
+  await expect
+    .poll(() => page.evaluate(() => window.fixture.analyses.length))
+    .toBe(1);
+  await page.evaluate(() =>
+    window.fixture.resolveAnalysisResult(0, {
+      status: "invalid",
+      diagnostic: "Expected expression",
+      diagnosticOffset: 3
+    })
+  );
+  await expect(page.getByRole("alert")).toHaveText("Expected expression");
+  await expect(preview).toHaveText("Preview unavailable.");
+  await expect(input.locator(".cm-expression-diagnostic")).toHaveText("😀");
+  await expect(input).toHaveAttribute("aria-invalid", "true");
+  const diagnosticId = await input.getAttribute("aria-describedby");
+  expect(diagnosticId).toBeTruthy();
+  await expect(page.locator(`[id="${diagnosticId}"]`)).toHaveText(
+    "Expected expression"
+  );
+
+  await input.press("Control+Space");
+  await input.press("Escape");
+  await expect(page.getByRole("alert")).toHaveText("Expected expression");
+  await expect(preview).toHaveText("Preview unavailable.");
+  await input.fill("new");
+  await expect(input.locator(".cm-expression-diagnostic")).toHaveCount(0);
+  await expect(preview).toHaveText("Preview unavailable. (updating...)");
+  await expect
+    .poll(() => page.evaluate(() => window.fixture.analyses.length))
+    .toBe(2);
+  await page.evaluate(() =>
+    window.fixture.rejectAnalysis(1, "Service offline")
+  );
+  await expect(page.getByRole("alert")).toHaveText("Service offline");
+  await expect(preview).toHaveText("Preview unavailable.");
+});
+
+test("analysis stays visible and its range tracks edits without focus", async ({
+  page,
+  fixtureUrl
+}) => {
+  await page.goto(`${fixtureUrl}?value=missing&trackInitial`);
+  const input = page.getByRole("textbox", { name: "Test expression" });
+  const preview = page.getByRole("status", { name: "Expression preview" });
+  await expect
+    .poll(() => page.evaluate(() => window.fixture.analyses.length))
+    .toBe(1);
+  await page.evaluate(() =>
+    window.fixture.resolveAnalysisResult(0, {
+      status: "invalid",
+      diagnostic: "Unknown identifier",
+      diagnosticOffset: 0,
+      diagnosticEndOffset: 7
+    })
+  );
+  await expect(input).not.toBeFocused();
+  await expect(input.locator(".cm-expression-diagnostic")).toHaveText(
+    "missing"
+  );
+  await expect(input).toHaveAttribute("aria-invalid", "true");
+  await input.focus();
+  await input.press("Home");
+  await page.keyboard.insertText("1 + ");
+  await expect(input.locator(".cm-expression-diagnostic")).toHaveText(
+    "missing"
+  );
+  await expect(page.getByRole("alert")).toHaveText("Unknown identifier");
+  await expect(preview).toHaveText("Preview unavailable. (updating...)");
+  await expect(preview).toHaveAttribute("aria-busy", "true");
+  await expect
+    .poll(() => page.evaluate(() => window.fixture.analyses.length))
+    .toBe(2);
+  await page.evaluate(() => window.fixture.resolveAnalysis(1, "new preview"));
+  await expect(input.locator(".cm-expression-diagnostic")).toHaveCount(0);
+  await expect(page.getByRole("alert")).toHaveCount(0);
+  await expect(preview).toHaveText("new preview");
+  await input.press("End");
+  await page.keyboard.insertText(" + 1");
+  await expect(preview).toHaveText("new preview (updating...)");
+  await expect
+    .poll(() => page.evaluate(() => window.fixture.analyses.length))
+    .toBe(3);
+  await input.blur();
+  await expect(input).not.toBeFocused();
+  await expect
+    .poll(() => page.evaluate(() => window.fixture.analyses.length))
+    .toBe(4);
+  await page.evaluate(() =>
+    window.fixture.resolveAnalysisResult(3, {
+      status: "invalid",
+      diagnostic: "Unknown identifier",
+      diagnosticOffset: 0,
+      diagnosticEndOffset: 7
+    })
+  );
+  await expect(input.locator(".cm-expression-diagnostic")).toHaveText(
+    "missing"
+  );
+  await page.getByRole("button", { name: "Change provider" }).click();
+  await expect(input.locator(".cm-expression-diagnostic")).toHaveCount(0);
+  await expect(page.getByText("Unknown identifier")).toHaveCount(0);
+  await expect(preview).toHaveText("Evaluating...");
+  await expect
+    .poll(() => page.evaluate(() => window.fixture.analyses.length))
+    .toBe(5);
+  await page.evaluate(() => window.fixture.resolveAnalysis(4, "new context"));
+  await expect(preview).toHaveText("new context");
+  await page.getByRole("button", { name: "Toggle enabled" }).click();
+  await expect(preview).toHaveCount(0);
+});
+
+test("signature help, completion documentation, and preview use separate surfaces", async ({
+  page
+}) => {
+  const input = page.getByRole("textbox", { name: "Test expression" });
+  await input.fill("f(");
+  await expect
+    .poll(() => page.evaluate(() => window.fixture.requests.length))
+    .toBe(1);
+  await page.evaluate(() =>
+    window.fixture.resolveCompletion(0, {
+      items: [
+        {
+          label: "width",
+          kind: "Variable",
+          detail: "Length",
+          signatures: ["width: Length"],
+          edit: { start: 2, end: 2, text: "width", cursor: 7 }
+        }
+      ],
+      signatures: [{ label: "f(value)", parameters: [{ label: [2, 7] }] }],
+      activeParameter: 0
+    })
+  );
+  const signature = page.getByRole("region", {
+    name: "Expression signature help"
+  });
+  const completions = page.getByRole("region", {
+    name: "Expression completions"
+  });
+  await expect(signature.locator("strong")).toHaveText("value");
+  await expect(
+    completions.getByRole("option", { name: "width" })
+  ).toBeVisible();
+  await expect(
+    completions.getByRole("region", { name: "Selected completion signatures" })
+  ).toHaveText("width: Length");
+  const [signatureBox, completionBox] = await Promise.all([
+    signature.boundingBox(),
+    completions.boundingBox()
+  ]);
+  expect(signatureBox.y + signatureBox.height).toBeLessThanOrEqual(
+    completionBox.y
+  );
+  await page.keyboard.insertText("w");
+  await expect(signature.locator("strong")).toHaveText("value");
+  await expect(completions).toHaveAttribute("aria-busy", "true");
+  await input.press("Escape");
+  await expect(signature).toHaveCount(0);
+  await expect(completions).toHaveCount(0);
+  await expect(
+    page.getByRole("status", { name: "Expression preview" })
+  ).toBeVisible();
+});
+
+test("focusing an unchanged expression can show signature help without opening completion", async ({
+  page
+}) => {
+  const input = page.getByRole("textbox", { name: "Test expression" });
+  await input.focus();
+  await expect
+    .poll(() => page.evaluate(() => window.fixture.requests.length))
+    .toBe(1);
+  await page.evaluate(() =>
+    window.fixture.resolveCompletion(0, {
+      items: [
+        {
+          label: "width",
+          kind: "Variable",
+          detail: "",
+          signatures: [],
+          edit: { start: 0, end: 0, text: "width", cursor: 5 }
+        }
+      ],
+      signatures: [{ label: "f(value)", parameters: [{ label: [2, 7] }] }],
+      activeParameter: 0
+    })
+  );
+  await expect(
+    page.getByRole("region", { name: "Expression signature help" })
+  ).toHaveText("f(value)");
+  await expect(
+    page.getByRole("region", { name: "Expression completions" })
+  ).toHaveCount(0);
+});
+
+test("local syntax diagnostics mark the source while evaluation is pending", async ({
+  page
+}) => {
+  const input = page.getByRole("textbox", { name: "Test expression" });
+  await input.focus();
+  await input.press("Control+A");
+  await page.keyboard.insertText("a?");
+  await expect
+    .poll(() => page.evaluate(() => window.fixture.requests.length))
+    .toBe(1);
+  await page.evaluate(() =>
+    window.fixture.resolveCompletion(0, {
+      items: [],
+      signatures: [],
+      syntaxDiagnostic: "Unexpected character",
+      syntaxDiagnosticOffset: 1
+    })
+  );
+  await expect(page.getByRole("alert")).toHaveText("Unexpected character");
+  await expect(input.locator(".cm-expression-diagnostic")).toHaveText("?");
+  await expect(input).toHaveAttribute("aria-invalid", "true");
+});
+
+test("point diagnostics mark the token and unlocated errors do not guess a range", async ({
+  page
+}) => {
+  const input = page.getByRole("textbox", { name: "Test expression" });
+  await input.focus();
+  await input.press("Control+A");
+  await page.keyboard.insertText("1 + unknownName");
+  await expect
+    .poll(() => page.evaluate(() => window.fixture.analyses.length))
+    .toBe(1);
+  await page.evaluate(() =>
+    window.fixture.resolveAnalysisResult(0, {
+      status: "invalid",
+      diagnostic: "Unknown name",
+      diagnosticOffset: 4
+    })
+  );
+  await expect(input.locator(".cm-expression-diagnostic")).toHaveText(
+    "unknownName"
+  );
+  await input.press("Control+A");
+  await page.keyboard.insertText("1 m + 2 s");
+  await expect
+    .poll(() => page.evaluate(() => window.fixture.analyses.length))
+    .toBe(2);
+  await page.evaluate(() =>
+    window.fixture.resolveAnalysisResult(1, {
+      status: "invalid",
+      diagnostic: "Incompatible dimensions"
+    })
+  );
+  await expect(page.getByRole("alert")).toHaveText("Incompatible dimensions");
+  await expect(input.locator(".cm-expression-diagnostic")).toHaveCount(0);
+});
+
+test("unterminated strings retain their full range after native analysis", async ({
+  page
+}) => {
+  const input = page.getByRole("textbox", { name: "Test expression" });
+  await input.focus();
+  await input.press("Control+A");
+  await page.keyboard.insertText('1 + "hello😀');
+  await expect
+    .poll(() => page.evaluate(() => window.fixture.requests.length))
+    .toBe(1);
+  await page.evaluate(() =>
+    window.fixture.resolveCompletion(0, {
+      items: [],
+      signatures: [],
+      syntaxDiagnostic: "Unterminated string",
+      syntaxDiagnosticOffset: 4,
+      syntaxDiagnosticEndOffset: 12,
+      syntaxDiagnosticKind: "unterminated-string"
+    })
+  );
+  await expect(input.locator(".cm-expression-diagnostic")).toHaveText(
+    '"hello😀'
+  );
+  await expect
+    .poll(() => page.evaluate(() => window.fixture.analyses.length))
+    .toBe(1);
+  await page.evaluate(() =>
+    window.fixture.resolveAnalysisResult(0, {
+      status: "invalid",
+      diagnostic: "Unclosed string",
+      diagnosticKind: "syntax",
+      diagnosticOffset: 12
+    })
+  );
+  await expect(page.getByRole("alert")).toHaveText("Unclosed string");
+  await expect(input.locator(".cm-expression-diagnostic")).toHaveText(
+    '"hello😀'
+  );
+});
+
+test("argument diagnostics underline the complete incompatible expression", async ({
+  page,
+  fixtureUrl
+}) => {
+  await page.routeWebSocket("ws://example.test/expressions", (socket) => {
+    socket.onMessage((data) => {
+      const request = JSON.parse(String(data));
+      if (request.id === undefined) return;
+      const result =
+        request.method === "initialize"
+          ? { capabilities: {} }
+          : request.method === "expression/catalog"
+            ? testCatalog
+            : request.method === "expression/analyze"
+              ? {
+                  status: "invalid",
+                  dependencies: [],
+                  diagnostic: {
+                    kind: "evaluation",
+                    message: "Invalid arguments"
+                  }
+                }
+              : null;
+      socket.send(JSON.stringify({ jsonrpc: "2.0", id: request.id, result }));
+    });
+  });
+  await page.goto(
+    fixtureUrl.replace("expression-ui.html", "expression-service-ui.html")
+  );
+  await page.evaluate(() => window.serviceFixture.start());
+  const input = page.getByRole("textbox", { name: "Standalone expression" });
+  await input.focus();
+  await input.press("Control+A");
+  await page.keyboard.insertText("Pose(1 m, 2 rad, 0 rad)");
+  await expect(page.getByRole("alert")).toContainText("argument 2");
+  await expect
+    .poll(() =>
+      input
+        .locator(".cm-expression-diagnostic")
+        .evaluateAll((elements) =>
+          elements.map((element) => element.textContent).join("")
+        )
+    )
+    .toBe("2 rad");
+  await page.evaluate(() => window.serviceFixture.stop());
+});
+
+test("native diagnostic ranges convert UTF-8 boundaries to UTF-16", async ({
+  page,
+  fixtureUrl
+}) => {
+  await page.routeWebSocket("ws://example.test/expressions", (socket) => {
+    socket.onMessage((data) => {
+      const request = JSON.parse(String(data));
+      if (request.id === undefined) return;
+      const result =
+        request.method === "initialize"
+          ? { capabilities: {} }
+          : request.method === "expression/catalog"
+            ? testCatalog
+            : request.method === "expression/analyze"
+              ? {
+                  status: "invalid",
+                  dependencies: [],
+                  diagnostic: {
+                    kind: "evaluation",
+                    message: "Unknown identifier",
+                    offset: 9,
+                    endOffset: 16
+                  }
+                }
+              : null;
+      socket.send(JSON.stringify({ jsonrpc: "2.0", id: request.id, result }));
+    });
+  });
+  await page.goto(
+    fixtureUrl.replace("expression-ui.html", "expression-service-ui.html")
+  );
+  await page.evaluate(() => window.serviceFixture.start());
+  const input = page.getByRole("textbox", { name: "Standalone expression" });
+  await input.focus();
+  await input.press("Control+A");
+  await page.keyboard.insertText('"😀" + missing');
+  await expect(page.getByRole("alert")).toHaveText("Unknown identifier");
+  await expect(input.locator(".cm-expression-diagnostic")).toHaveText(
+    "missing"
+  );
+  await page.evaluate(() => window.serviceFixture.stop());
+});
+
+test("native UTF-8 diagnostic offsets underline the corresponding UTF-16 character", async ({
+  page,
+  fixtureUrl
+}) => {
+  await page.routeWebSocket("ws://example.test/expressions", (socket) => {
+    socket.onMessage((data) => {
+      const request = JSON.parse(String(data));
+      if (request.id === undefined) return;
+      const result =
+        request.method === "initialize"
+          ? { capabilities: {} }
+          : request.method === "expression/catalog"
+            ? testCatalog
+            : request.method === "expression/analyze"
+              ? {
+                  status: "invalid",
+                  dependencies: [],
+                  diagnostic: {
+                    kind: "syntax",
+                    message: "Native syntax error",
+                    offset: 4
+                  }
+                }
+              : null;
+      socket.send(JSON.stringify({ jsonrpc: "2.0", id: request.id, result }));
+    });
+  });
+  await page.goto(
+    fixtureUrl.replace("expression-ui.html", "expression-service-ui.html")
+  );
+  await page.evaluate(() => window.serviceFixture.start());
+  const input = page.getByRole("textbox", { name: "Standalone expression" });
+  await input.fill("😀?");
+  await expect(page.getByRole("alert")).toHaveText("Native syntax error");
+  await expect(input.locator(".cm-expression-diagnostic")).toHaveText("?");
+  await page.evaluate(() => window.serviceFixture.stop());
 });
 
 test("completion cursor is measured in UTF-16 code units", async ({ page }) => {
@@ -170,25 +965,8 @@ test("reusable service client supplies completion and analysis to the editor", a
           dependencies: [],
           preview: { type: "Quantity", value: 2 }
         };
-      } else if (request.method === "textDocument/completion") {
-        result = {
-          items: [
-            {
-              label: "width",
-              kind: 6,
-              detail: "Quantity",
-              documentation: { kind: "plaintext", value: "" },
-              insertTextFormat: 2,
-              textEdit: {
-                range: {
-                  start: { line: 0, character: 0 },
-                  end: { line: 0, character: 1 }
-                },
-                newText: "width$0"
-              }
-            }
-          ]
-        };
+      } else if (request.method === "expression/catalog") {
+        result = testCatalog;
       }
       socket.send(JSON.stringify({ jsonrpc: "2.0", id: request.id, result }));
     });
@@ -202,13 +980,15 @@ test("reusable service client supplies completion and analysis to the editor", a
   await input.fill("w");
   await expect(page.getByRole("option", { name: "width" })).toBeVisible();
   await expect(
-    page.getByRole("region", { name: "Expression assistance" })
+    page.getByRole("status", { name: "Expression preview" })
   ).toContainText("Preview (Quantity): 2");
-  await expect(
-    page.getByRole("region", { name: "Expression assistance" })
-  ).toContainText("Expected Pose, but this expression produces Quantity.");
+  await expect(page.getByRole("alert")).toContainText(
+    "Expected Pose, but this expression produces Quantity."
+  );
   expect(methods).toContain("expression/setVariables");
-  expect(methods).toContain("textDocument/completion");
+  expect(methods).toContain("expression/catalog");
+  expect(methods).not.toContain("textDocument/completion");
+  expect(methods).not.toContain("textDocument/signatureHelp");
   expect(methods).toContain("expression/analyze");
   await page.evaluate(() => window.serviceFixture.stop());
 });
@@ -226,25 +1006,8 @@ test("service snippets select and navigate editable constructor arguments", asyn
       let result = null;
       if (request.method === "initialize") {
         result = { capabilities: {} };
-      } else if (request.method === "textDocument/completion") {
-        result = {
-          items: [
-            {
-              label: "Pose",
-              kind: 4,
-              detail: "Pose",
-              documentation: { kind: "plaintext", value: "" },
-              insertTextFormat: 2,
-              textEdit: {
-                range: {
-                  start: { line: 0, character: 5 },
-                  end: { line: 0, character: 9 }
-                },
-                newText: "Pose(${1:0 m}, ${2:0 m}, ${3:0 rad})$0"
-              }
-            }
-          ]
-        };
+      } else if (request.method === "expression/catalog") {
+        result = testCatalog;
       }
       socket.send(JSON.stringify({ jsonrpc: "2.0", id: request.id, result }));
     });
@@ -254,16 +1017,18 @@ test("service snippets select and navigate editable constructor arguments", asyn
   );
   await page.evaluate(() => window.serviceFixture.start());
   const input = page.getByRole("textbox", { name: "Standalone expression" });
-  await input.fill("call(Pose)");
+  await input.focus();
+  await input.press("Control+A");
+  await page.keyboard.insertText("call(Pos)");
   await input.press("ArrowLeft");
-  await expect(page.getByRole("option", { name: "Pose" })).toBeVisible();
+  await expect(
+    page.getByRole("option", { name: "Pose(x, y, heading)" })
+  ).toBeVisible();
   await input.press("Enter");
-  await expect(input).toHaveValue("call(Pose(0 m, 0 m, 0 rad))");
+  await expect(input).toHaveText("call(Pose(0 m, 0 m, 0 rad))");
 
   const selectedText = () =>
-    input.evaluate((element) =>
-      element.value.slice(element.selectionStart, element.selectionEnd)
-    );
+    input.evaluate(() => document.getSelection().toString());
   await expect.poll(selectedText).toBe("0 m");
   await input.pressSequentially("123 meters");
   await input.press("Tab");
@@ -274,13 +1039,10 @@ test("service snippets select and navigate editable constructor arguments", asyn
   await input.pressSequentially("1.5 rad");
   await input.press("Tab");
   const expected = "call(Pose(123 meters, 2 meters, 1.5 rad))";
-  await expect(input).toHaveValue(expected);
-  expect(
-    await input.evaluate((element) => [
-      element.selectionStart,
-      element.selectionEnd
-    ])
-  ).toEqual([expected.length - 1, expected.length - 1]);
+  await expect(input).toHaveText(expected);
+  await expect
+    .poll(() => selectionRange(input))
+    .toEqual([expected.length - 1, expected.length - 1]);
   await page.evaluate(() => window.serviceFixture.stop());
 });
 
@@ -297,47 +1059,8 @@ test("the input lets users select a specific constructor overload", async ({
       let result = null;
       if (request.method === "initialize") {
         result = { capabilities: {} };
-      } else if (request.method === "textDocument/completion") {
-        result = {
-          items: [
-            {
-              label: "Pose(x, y, heading)",
-              kind: 4,
-              detail: "Pose",
-              documentation: {
-                kind: "plaintext",
-                value: "Pose(x: Length, y: Length, heading: Angle) -> Pose"
-              },
-              insertTextFormat: 2,
-              textEdit: {
-                range: {
-                  start: { line: 0, character: 0 },
-                  end: { line: 0, character: 2 }
-                },
-                newText: "Pose(${1:0 m}, ${2:0 m}, ${3:0 rad})$0"
-              }
-            },
-            {
-              label: "Pose(translation, rotation)",
-              kind: 4,
-              detail: "Pose",
-              documentation: {
-                kind: "plaintext",
-                value:
-                  "Pose(translation: Translation, rotation: Rotation) -> Pose"
-              },
-              insertTextFormat: 2,
-              textEdit: {
-                range: {
-                  start: { line: 0, character: 0 },
-                  end: { line: 0, character: 2 }
-                },
-                newText:
-                  "Pose(${1:Translation(0 m, 0 m)}, ${2:Rotation(0 rad)})$0"
-              }
-            }
-          ]
-        };
+      } else if (request.method === "expression/catalog") {
+        result = testCatalog;
       }
       socket.send(JSON.stringify({ jsonrpc: "2.0", id: request.id, result }));
     });
@@ -354,9 +1077,85 @@ test("the input lets users select a specific constructor overload", async ({
   await page
     .getByRole("option", { name: "Pose(translation, rotation)" })
     .click();
-  await expect(input).toHaveValue(
+  await expect(input).toHaveText(
     "Pose(Translation(0 m, 0 m), Rotation(0 rad))"
   );
+  await page.evaluate(() => window.serviceFixture.stop());
+});
+
+test("local highlighting and unambiguous parameter hints update while editing", async ({
+  page,
+  fixtureUrl
+}) => {
+  await page.routeWebSocket("ws://example.test/expressions", (socket) => {
+    socket.onMessage((data) => {
+      const request = JSON.parse(String(data));
+      if (request.id === undefined) return;
+      const result =
+        request.method === "initialize"
+          ? { capabilities: {} }
+          : request.method === "expression/catalog"
+            ? testCatalog
+            : null;
+      socket.send(JSON.stringify({ jsonrpc: "2.0", id: request.id, result }));
+    });
+  });
+  await page.goto(
+    fixtureUrl.replace("expression-ui.html", "expression-service-ui.html")
+  );
+  await page.evaluate(() => window.serviceFixture.start());
+  const input = page.getByRole("textbox", { name: "Standalone expression" });
+  await input.focus();
+  await input.press("Control+A");
+  await page.keyboard.insertText("Pose(1 m, 2 m, 0 rad)");
+  await expect(input.locator(".cm-expression-function")).toHaveText("Pose");
+  await expect(input.locator(".cm-expression-number")).toHaveCount(3);
+  await expect(input.locator(".cm-expression-hint")).toHaveCount(3);
+  await expect(input.locator(".cm-expression-hint").first()).toHaveAttribute(
+    "data-label",
+    "x:"
+  );
+  await page.evaluate(() => window.serviceFixture.stop());
+});
+
+test("catalog is cached and refreshed when declarations change", async ({
+  page,
+  fixtureUrl
+}) => {
+  let requests = 0;
+  let declared = false;
+  await page.routeWebSocket("ws://example.test/expressions", (socket) => {
+    socket.onMessage((data) => {
+      const request = JSON.parse(String(data));
+      if (request.id === undefined) return;
+      if (request.method === "expression/setDeclarations") declared = true;
+      let result = null;
+      if (request.method === "initialize") result = { capabilities: {} };
+      if (request.method === "expression/catalog") {
+        requests += 1;
+        result = {
+          ...testCatalog,
+          variables: declared
+            ? { robot: { name: "Pose" } }
+            : testCatalog.variables
+        };
+      }
+      socket.send(JSON.stringify({ jsonrpc: "2.0", id: request.id, result }));
+    });
+  });
+  await page.goto(
+    fixtureUrl.replace("expression-ui.html", "expression-service-ui.html")
+  );
+  await page.evaluate(() => window.serviceFixture.start());
+  const first = await page.evaluate(() => window.serviceFixture.catalog());
+  await page.evaluate(() => window.serviceFixture.catalog());
+  expect(first.variables).toHaveProperty("width");
+  expect(requests).toBe(1);
+  await page.evaluate(() => window.serviceFixture.configureDeclarations());
+  const next = await page.evaluate(() => window.serviceFixture.catalog());
+  expect(next.variables).toHaveProperty("robot");
+  expect(next.variables).not.toHaveProperty("width");
+  expect(requests).toBe(2);
   await page.evaluate(() => window.serviceFixture.stop());
 });
 
@@ -398,7 +1197,9 @@ test("service client restores variables and declarations after reconnecting", as
     .toBe(true);
   const result = await page.evaluate(() => window.serviceFixture.analyze());
   expect(result.preview.value).toBe(2);
-  expect(connections[1].methods).toEqual([
+  expect(
+    connections[1].methods.filter((method) => method !== "expression/catalog")
+  ).toEqual([
     "initialize",
     "initialized",
     "expression/setVariables",
@@ -560,6 +1361,7 @@ test("geometry analysis rejects extra rectangle corners", async ({
           "size.y",
           "corner.0.x",
           "corner.0.y",
+          "corner.0.heading",
           "corner.1.x",
           "corner.1.y",
           "corner.2.x"
@@ -672,8 +1474,8 @@ test("expression provider reports a dimension mismatch", async ({
           dependencies: [],
           preview: { type: "Quantity", value: 2, dimension: { meter: 1 } }
         };
-      } else if (request.method === "textDocument/completion") {
-        result = { items: [] };
+      } else if (request.method === "expression/catalog") {
+        result = testCatalog;
       }
       socket.send(JSON.stringify({ jsonrpc: "2.0", id: request.id, result }));
     });
@@ -691,6 +1493,73 @@ test("expression provider reports a dimension mismatch", async ({
     "Expected second, but this expression produces meter."
   );
   await page.evaluate(() => window.serviceFixture.stop());
+});
+
+test("native catalog constructor completions have valid distinct defaults", async ({
+  page,
+  fixtureUrl
+}) => {
+  const executable = process.env.EXPRESSION_SERVICE_BIN;
+  test.skip(
+    !executable,
+    "Set EXPRESSION_SERVICE_BIN to the standalone native server"
+  );
+  const errors = [];
+  const server = await startExpressionWebSocketServer({
+    executable,
+    allowedOrigins: [new URL(fixtureUrl).origin],
+    onError: (error) => errors.push(error.message)
+  });
+  try {
+    const url = new URL(
+      fixtureUrl.replace("expression-ui.html", "expression-service-ui.html")
+    );
+    url.searchParams.set("ws", server.url);
+    await page.goto(url.toString());
+    await page.evaluate(() => window.serviceFixture.start());
+    for (const [name, count, preferred, type] of [
+      ["Pose", 9, "Pose(x, y, heading)", "Pose"],
+      ["Translation", 4, "Translation(x, y)", "Translation"],
+      ["Rotation", 3, "Rotation(angle)", "Rotation"],
+      ["Transform", 10, "Transform(x, y, heading)", "Transform"],
+      ["Rectangle", 4, "Rectangle(x, y, width, height)", "Rectangle"],
+      ["Ellipse", 6, "Ellipse(x, y, xSemiAxis, ySemiAxis)", "Ellipse"],
+      [
+        "Inscribed",
+        2,
+        "Inscribed(x, y, heading, radius, vertexCount)",
+        "Polygon"
+      ],
+      [
+        "Circumscribed",
+        2,
+        "Circumscribed(x, y, heading, radius, vertexCount)",
+        "Polygon"
+      ]
+    ]) {
+      const items = await page.evaluate(
+        (name) => window.serviceFixture.constructorCompletions(name),
+        name
+      );
+      expect(items, name).toHaveLength(count);
+      expect(items[0].label).toBe(preferred);
+      expect(new Set(items.map((item) => item.label)).size).toBe(count);
+      for (const item of items) {
+        expect(item.analysis.status, item.edit.text).toBe("valid");
+        expect(item.analysis.preview.type, item.edit.text).toBe(type);
+        for (const stop of item.edit.tabstops ?? []) {
+          expect(
+            item.edit.text.slice(stop.start, stop.end),
+            item.label
+          ).not.toBe("");
+        }
+      }
+    }
+    await page.evaluate(() => window.serviceFixture.stop());
+  } finally {
+    await server.close();
+  }
+  expect(errors).toEqual([]);
 });
 
 for (const overload of [
@@ -740,27 +1609,19 @@ for (const overload of [
       await page
         .getByRole("option", { name: overload.label, exact: true })
         .click();
-      await expect(input).toHaveValue(overload.text);
+      await expect(input).toHaveText(overload.text);
       await expect
-        .poll(() =>
-          input.evaluate((element) =>
-            element.value.slice(element.selectionStart, element.selectionEnd)
-          )
-        )
+        .poll(() => input.evaluate(() => document.getSelection().toString()))
         .toBe(overload.firstArgument);
       await input.press("Tab");
       await expect
-        .poll(() =>
-          input.evaluate((element) =>
-            element.value.slice(element.selectionStart, element.selectionEnd)
-          )
-        )
+        .poll(() => input.evaluate(() => document.getSelection().toString()))
         .toBe(overload.secondArgument);
       await input.press("Tab");
       await expect(input).toBeFocused();
       await expect
-        .poll(() => input.evaluate((element) => element.selectionStart))
-        .toBe(overload.text.length);
+        .poll(() => selectionRange(input))
+        .toEqual([overload.text.length, overload.text.length]);
       await page.evaluate(() => window.serviceFixture.stop());
     } finally {
       await server.close();
@@ -801,7 +1662,7 @@ test("standalone service provides geometry completion and evaluation to the edit
     await input.fill("wid");
     await page.getByRole("option", { name: "width", exact: true }).click();
     await expect(
-      page.getByRole("region", { name: "Expression assistance" })
+      page.getByRole("status", { name: "Expression preview" })
     ).toContainText("Preview (Quantity, meter): 2");
     await page.evaluate(() => window.serviceFixture.stop());
   } finally {

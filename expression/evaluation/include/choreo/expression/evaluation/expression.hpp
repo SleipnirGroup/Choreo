@@ -82,6 +82,7 @@ struct ExpressionDiagnostic {
   Kind kind;
   std::string message;
   std::optional<std::size_t> offset;
+  std::optional<std::size_t> end_offset;
 };
 
 struct ExpressionAnalysis {
@@ -134,6 +135,7 @@ struct GeometryHandles {
 struct GeometryComponentEdit {
   std::string id;
   double value;
+  bool format_degrees = false;
 };
 
 class EvaluationContext {

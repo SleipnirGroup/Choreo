@@ -3,8 +3,9 @@ allowBuilds:
 
 packages:
   - "."
-  - "expression-ui"
-  - "expression-types"
-  - "expression-lsp/ts"
-  - "expression-ui-lsp"
-  - "expression-service-websocket"
+  - "expression/ui"
+  - "expression/types"
+  - "expression/language"
+  - "expression/lsp/ts"
+  - "expression/ui-lsp"
+  - "expression/service/websocket"

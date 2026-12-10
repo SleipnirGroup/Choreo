@@ -4,58 +4,54 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { createServer } from "vite";
-import { startExpressionWebSocketServer } from "../expression-service-websocket/src/index.mjs";
+import { startExpressionWebSocketServer } from "../expression/service/websocket/src/index.mjs";
 
 const root = fileURLToPath(new URL("..", import.meta.url));
 
-function findServer() {
-  const args = process.argv.slice(2);
-  if (args.length > 0 && (args.length !== 2 || args[0] !== "--server")) {
-    throw new Error("Usage: pnpm demo:geometry [--server <executable>]");
+function findServer(args, demo) {
+  const built = args[0] === "--built";
+  if (
+    (built && args.length !== 1) ||
+    (!built && args.length > 0 && (args.length !== 2 || args[0] !== "--server"))
+  ) {
+    throw new Error(`Usage: pnpm demo:${demo} [--server <executable>]`);
   }
-  const specified = args[1] ?? process.env.EXPRESSION_SERVICE_BIN;
+  const specified = built
+    ? undefined
+    : (args[1] ?? process.env.EXPRESSION_SERVICE_BIN);
   const name =
     process.platform === "win32"
-      ? "wpilib_expression_server.exe"
-      : "wpilib_expression_server";
-  const candidates = specified
-    ? [resolve(specified)]
-    : [
-        join(root, "wpilib-expression-service", "build", name),
-        join(root, "wpilib-expression-service", "build", "Debug", name),
-        join(root, "wpilib-expression-service", "build", "Release", name),
-        join(
-          root,
-          "build",
-          "desktop-native",
-          "wpilib-expression-service",
-          name
-        ),
-        join(
-          root,
-          "build",
-          "desktop-native",
-          "wpilib-expression-service",
-          "Debug",
-          name
-        ),
-        join(
-          root,
-          "build",
-          "desktop-native",
-          "wpilib-expression-service",
-          "Release",
-          name
-        )
-      ];
+      ? "choreo_expression_server.exe"
+      : "choreo_expression_server";
+  const demoBuildCandidates = [
+    join(root, "build-expression-demo", "service", "Release", name),
+    join(root, "build-expression-demo", "service", name)
+  ];
+  const candidates = built
+    ? demoBuildCandidates
+    : specified
+      ? [resolve(specified)]
+      : [
+          join(root, "expression", "build", "service", name),
+          join(root, "expression", "build", "service", "Debug", name),
+          join(root, "expression", "build", "service", "Release", name),
+          join(root, "expression", "build", "service", "RelWithDebInfo", name),
+          join(root, "expression", "service", "build", name),
+          join(root, "expression", "service", "build", "Debug", name),
+          join(root, "expression", "service", "build", "Release", name),
+          join(root, "expression", "service", "build", "RelWithDebInfo", name),
+          ...demoBuildCandidates
+        ];
   const executable = candidates.find(
     (candidate) => existsSync(candidate) && statSync(candidate).isFile()
   );
   if (!executable) {
     throw new Error(
-      specified
-        ? `Expression server executable not found: ${candidates[0]}`
-        : "Expression server executable not found. Build wpilib_expression_server, then pass --server <executable>."
+      built
+        ? "The demo build did not produce choreo_expression_server."
+        : specified
+          ? `Expression server executable not found: ${candidates[0]}`
+          : "Expression server executable not found. Build choreo_expression_server, then pass --server <executable>."
     );
   }
   return executable;
@@ -147,7 +143,9 @@ function checkServer(executable) {
 }
 
 async function main() {
-  const executable = findServer();
+  const editor = process.argv[2] === "--editor";
+  const demo = editor ? "expression" : "geometry";
+  const executable = findServer(process.argv.slice(editor ? 3 : 2), demo);
   await checkServer(executable);
   const temporary = mkdtempSync(join(tmpdir(), "geometry-demo-"));
   let vite;
@@ -155,7 +153,7 @@ async function main() {
   try {
     vite = await createServer({
       configFile: false,
-      root: join(root, "expression-ui", "demo"),
+      root: join(root, "expression", "ui", "demo"),
       cacheDir: join(temporary, "vite"),
       esbuild: { jsx: "automatic" },
       server: { host: "127.0.0.1", port: 4179, strictPort: false }
@@ -170,8 +168,9 @@ async function main() {
       executable,
       allowedOrigins: [origin]
     });
+    const page = editor ? "/editor.html" : "/";
     console.log(
-      `Geometry demo: ${origin}/?service=${encodeURIComponent(service.url)}`
+      `${editor ? "Expression editor" : "Geometry"} demo: ${origin}${page}?service=${encodeURIComponent(service.url)}`
     );
     console.log("Press Ctrl+C to stop the demo.");
     await new Promise((done) => {
