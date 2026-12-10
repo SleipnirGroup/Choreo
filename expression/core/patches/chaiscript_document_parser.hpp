@@ -1,4 +1,5 @@
 // Copyright (c) Choreo contributors
+
 // Distributed under the BSD License.
 
 #pragma once
