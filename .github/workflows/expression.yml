@@ -105,6 +105,6 @@ jobs:
           pnpm exec tsc --noEmit
           pnpm exec tsc --noEmit -p tsconfig.expression-tests.json
           pnpm --filter @choreo/expression-language exec tsx --test test/*.test.ts
-          pnpm exec tsx --test expression/lsp/ts/tests/*.test.mjs expression/types/tests/*.test.ts
+          pnpm --filter @choreo/expression-language exec tsx --test ../lsp/ts/tests/*.test.mjs ../types/tests/*.test.ts
           node --test expression/service/websocket/tests/host.test.mjs scripts/tests/geometry-demo.test.mjs
           pnpm exec playwright test --workers=2
