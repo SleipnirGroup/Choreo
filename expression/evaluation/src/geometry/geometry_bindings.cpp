@@ -375,7 +375,16 @@ void configure_geometry_bindings(chaiscript::ChaiScript& engine) {
   BIND_SCALING(Transform);
 
   BIND_CONSTRUCTOR(Rectangle, const Pose&, meter_t, meter_t);
-  BIND_CONSTRUCTOR(Rectangle, const Translation&, const Translation&);
+  // The corner pose heading aligns the rectangle's local x axis; the opposite
+  // corner is in the same frame as the corner pose.
+  BIND_LAMBDA(Rectangle, [](const Pose& corner, const Translation& opposite) {
+    const auto local =
+        (opposite - corner.Translation()).RotateBy(-corner.Rotation());
+    return Rectangle{
+        Pose{(corner.Translation() + opposite) / 2.0, corner.Rotation()},
+        meter_t{std::abs(local.X().value())},
+        meter_t{std::abs(local.Y().value())}};
+  });
   BIND_LAMBDA(Rectangle,
               [](meter_t x, meter_t y, meter_t width, meter_t height) {
                 return Rectangle{Pose{x, y, Rotation{}}, width, height};

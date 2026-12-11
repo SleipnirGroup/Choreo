@@ -1,0 +1,148 @@
+.ExpressionInput.ExpressionInput {
+  box-sizing: border-box;
+  width: 100%;
+  min-width: 0;
+  font-size: 13px;
+  text-align: left;
+}
+
+.ExpressionControl {
+  display: block;
+  min-width: 0;
+  flex: 1 1 auto;
+}
+
+.ExpressionEditor :global(.cm-editor) {
+  width: 100%;
+}
+
+.ExpressionEditor :global(.cm-scroller) {
+  overflow-x: auto;
+  font: inherit;
+}
+
+.ExpressionEditor :global(.cm-editor .cm-content) {
+  white-space: pre;
+  caret-color: var(--expression-caret-color, currentColor);
+}
+
+.ExpressionEditor :global(.cm-editor .cm-cursor),
+.ExpressionEditor :global(.cm-editor .cm-dropCursor) {
+  border-left-color: var(--expression-caret-color, currentColor);
+}
+
+.ExpressionEditor :global(.cm-expression-number) {
+  color: var(--expression-number-color, #b080d0);
+}
+
+.ExpressionEditor :global(.cm-expression-string) {
+  color: var(--expression-string-color, #4a9b50);
+}
+
+.ExpressionEditor :global(.cm-expression-function) {
+  color: var(--expression-function-color, #5686c2);
+}
+
+.ExpressionEditor :global(.cm-expression-boolean) {
+  color: var(--expression-boolean-color, #b080d0);
+}
+
+.ExpressionEditor :global(.cm-expression-hint)::before {
+  content: attr(data-label);
+  color: var(--expression-hint-color, #888);
+  font-size: 0.9em;
+  margin-right: 0.3em;
+}
+
+.ExpressionEditor :global(.cm-expression-diagnostic) {
+  text-decoration: underline wavy var(--expression-invalid-color, red);
+  text-underline-offset: 3px;
+}
+
+.Diagnostic {
+  color: var(--expression-diagnostic-color, #d33);
+  overflow-wrap: anywhere;
+}
+
+.Preview {
+  color: var(--expression-preview-color, #777);
+  overflow-wrap: anywhere;
+}
+
+.ExpressionInput.Invalid {
+  border-bottom: 2px solid var(--expression-invalid-color, red);
+}
+
+.SignatureHelp.SignatureHelp {
+  position: fixed;
+  z-index: var(--expression-popup-z-index, 1600);
+  box-sizing: border-box;
+  width: min(32rem, calc(100vw - 16px));
+  max-height: min(20rem, calc(100vh - 16px));
+  overflow-y: auto;
+  overflow-wrap: anywhere;
+  padding: 0.4rem;
+  background: var(--expression-popup-background, #222);
+  color: var(--expression-popup-color, white);
+  border: 1px solid var(--expression-popup-border, #666);
+  box-shadow: 0 4px 12px #0008;
+  text-align: left;
+}
+
+.SignatureHelp * {
+  font-family: inherit;
+  font-size: inherit;
+}
+
+.SignatureHelp {
+  width: max-content;
+  max-width: min(32rem, calc(100vw - 16px));
+  pointer-events: none;
+}
+
+.CompletionTooltip.CompletionTooltip {
+  z-index: var(--expression-popup-z-index, 1600);
+  max-width: min(48rem, calc(100vw - 16px));
+  background: var(--expression-popup-background, #222);
+  color: var(--expression-popup-color, white);
+  border: 1px solid var(--expression-popup-border, #666);
+  box-shadow: 0 4px 12px #0008;
+  font: inherit;
+}
+
+.CompletionTooltip :global(ul) {
+  max-height: 11rem;
+  min-width: min(16rem, calc(100vw - 16px));
+  max-width: min(48rem, calc(100vw - 16px));
+}
+
+.CompletionTooltip :global(li) {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 0.6ch;
+  padding: 0.2rem;
+  color: inherit;
+}
+
+.CompletionTooltip :global(.cm-completionLabel) {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.CompletionType {
+  color: var(--expression-detail-color, #ccc);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  text-align: right;
+}
+
+.CompletionTooltip.CompletionTooltip:global(.cm-tooltip-autocomplete)
+  :global(ul li[aria-selected="true"]) {
+  background: var(--expression-selection-background, #555);
+  color: inherit;
+}
+
+.CompletionTooltip:global(.cm-tooltip-autocomplete-disabled) {
+  opacity: 0.6;
+}

@@ -1,0 +1,55 @@
+:root {
+  font-family: system-ui, sans-serif;
+  color: #e9edf3;
+  background: #111820;
+}
+
+main {
+  max-width: 1000px;
+  margin: 2rem auto;
+  padding: 0 1rem;
+}
+
+label {
+  display: grid;
+  gap: 0.3rem;
+  margin: 0.8rem 0;
+}
+
+input,
+textarea,
+select,
+button {
+  font: inherit;
+  padding: 0.4rem;
+}
+
+textarea,
+input {
+  width: 100%;
+  box-sizing: border-box;
+}
+
+form {
+  display: flex;
+  align-items: end;
+  gap: 1rem;
+}
+
+form label {
+  flex: 1;
+}
+
+form button,
+form span {
+  margin-bottom: 0.8rem;
+}
+
+svg {
+  width: 100%;
+  border: 1px solid #718096;
+}
+
+[role="alert"] {
+  color: #ff9a9a;
+}

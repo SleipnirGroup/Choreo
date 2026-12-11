@@ -6,8 +6,8 @@ include(CMakePackageConfigHelpers)
 if(NOT TARGET choreo::expression_evaluation)
     find_package(choreo-expression-evaluation CONFIG REQUIRED)
 endif()
-if(NOT TARGET choreo::expression_lsp)
-    find_package(expression-lsp CONFIG REQUIRED)
+if(NOT TARGET wpiutil::wpiutil)
+    find_package(wpiutil CONFIG REQUIRED)
 endif()
 add_library(choreo_expression_service src/service.cpp)
 add_library(choreo::expression_service ALIAS choreo_expression_service)
@@ -20,7 +20,7 @@ target_include_directories(
 )
 target_link_libraries(
     choreo_expression_service
-    PUBLIC choreo::expression_evaluation choreo::expression_lsp
+    PUBLIC choreo::expression_evaluation wpiutil::wpiutil
 )
 set_target_properties(
     choreo_expression_service
@@ -59,19 +59,19 @@ if(CHOREO_EXPRESSION_SERVICE_BUILD_TESTS)
     endif()
     foreach(
         case
-        geometry-completion
-        getter-completion-Rotation
-        getter-completion-Translation
         legacy-geometry-names
         unsupported-twist
         declared-variables
         analysis
         constant-collision
         context-isolation
+        rpc-lifecycle
         rpc-analysis
         rpc-variables
+        rpc-variable-document
         rpc-invalid-variables
         rpc-declarations
+        rpc-catalog
         rpc-unknown-dimension
         native-unknown-dimension
         rpc-invalid-params
@@ -88,24 +88,6 @@ if(CHOREO_EXPRESSION_SERVICE_BUILD_TESTS)
         add_test(
             NAME choreo_expression_service.${case}
             COMMAND choreo_expression_service_test ${case}
-        )
-    endforeach()
-    foreach(
-        constructor
-        Pose
-        Translation
-        Rotation
-        Transform
-        Rectangle
-        Ellipse
-        Inscribed
-        Circumscribed
-    )
-        add_test(
-            NAME choreo_expression_service.constructor-overloads-${constructor}
-            COMMAND
-                choreo_expression_service_test
-                constructor-overloads-${constructor}
         )
     endforeach()
     find_package(Python3 COMPONENTS Interpreter QUIET)

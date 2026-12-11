@@ -23,6 +23,9 @@
     "fmt": "pnpm run fmtCpp && pnpm run fmtJava && pnpm run fmtJs && pnpm run fmtRs && pnpm run lintJs",
     "clean": "cargo clean && rm -rf dist && rm -rf node_modules",
     "dev": "tauri dev",
+    "demo:geometry": "node scripts/geometry-demo.mjs",
+    "demo:expression": "node scripts/geometry-demo.mjs --editor",
+    "demo:expression:build": "cmake -S expression -B build-expression-demo -DCMAKE_BUILD_TYPE=Release -DCHOREO_EXPRESSION_BUILD_TESTS=OFF -DCHOREO_EXPRESSION_EVALUATION_BUILD_TESTS=OFF -DCHOREO_EXPRESSION_SERVICE_BUILD_TESTS=OFF && cmake --build build-expression-demo --config Release --target choreo_expression_server --parallel 3 && node scripts/geometry-demo.mjs --editor --built",
     "build": "tauri build -- --workspace",
     "build-cli": "cargo build --release -p choreo-cli",
     "tauri": "tauri"
@@ -50,8 +53,10 @@
     "vite-plugin-svgr": "^4.5.0"
   },
   "devDependencies": {
+    "@choreo/expression-ui": "workspace:*",
     "@eslint/eslintrc": "^3.3.3",
     "@eslint/js": "^9.39.2",
+    "@playwright/test": "1.65.1",
     "@tauri-apps/cli": "2.9.6",
     "@types/d3": "^7.4.3",
     "@types/node": "^25.0.3",

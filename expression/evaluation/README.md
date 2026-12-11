@@ -101,6 +101,9 @@ Choose a way to populate the context according to where values come from:
 - `set_variables` replaces a collection of definitions with stable IDs, optional
   namespace paths, names, and expressions. Use this for structured project
   variables.
+- `evaluate_variable_document` parses typed declarations and returns
+  diagnostics for each declaration plus a context containing all successful
+  independent declarations.
 
 Variable rules:
 
@@ -139,6 +142,57 @@ auto result = context.evaluate("distance + target.X()");
 context.rename_variable("distance-id", "length");
 auto references = context.find_references("distance-id");
 ```
+
+### C++ variable declaration documents
+
+Include `choreo/expression/evaluation/variable_document.hpp` for the
+document-oriented API. It supports semicolon-terminated declarations using
+`Number`, `Length`, `LinVel`, `LinAcc`, `Angle`, `AngVel`, `AngAcc`, `Time`,
+`Mass`, `Torque`, `MoI`, `Current`, `KT`, `KV`, geometry types (`Pose`,
+`Translation`, `Polygon`, `Rotation`, `Transform`, `Rectangle`, and `Ellipse`),
+and `Quantity("unit-expression")`. Namespaces use `namespace name { ... }`;
+line and block comments and multiline declarations are accepted.
+
+```cpp
+auto document = wpilib::expression::evaluate_variable_document(R"(
+    wheelbase: Length = 24 in;
+    namespace robot {
+      track: Length = wheelbase * 2;
+      origin: Pose = Pose(0 m, 0 m, 0 deg);
+    }
+)");
+for (const auto& declaration : document.declarations) {
+  if (declaration.diagnostic) {
+    // Diagnostic range is a half-open byte range in the original document.
+  }
+}
+auto evaluated_context = document.context;
+```
+
+`VariableDocumentResult::definitions` contains the resulting context's
+evaluated definitions; `context` is the corresponding usable evaluation
+snapshot. A failed declaration does not discard independent successful
+declarations. The first declaration of a qualified name owns it even if it is
+malformed or fails evaluation; dependents receive an unavailable-dependency
+diagnostic. A nested variable may have the same name as a variable in an
+enclosing namespace. References use full paths from the document root:
+`robot.track` inside or outside `robot`,
+and a bare name for a root variable. Initializers can reference only earlier
+declarations, so self-references and forward references are rejected.
+Dependents of an invalid declaration remain unavailable. Built-in names,
+including unit names, constants, and functions, are reserved for both
+variables and namespace names at every level. Structured definitions already in the
+optional base context are replaced rather than retained; directly assigned
+`set_variable` values remain as base globals unless the document owns their root
+name. Prior values and types never fall back after failure or replacement.
+`KT` means torque/current (`N*m/A`), and `KV` means voltage/angular velocity
+(`V*s/rad`). `Quantity` annotations use LLNL unit syntax inside the quoted
+text and reject invalid units. Recovery also recognizes a following declaration
+or namespace when a semicolon is missing. A missing-semicolon diagnostic points
+at that next token, the closing brace, or the end of the document. Other errors
+in the incomplete declaration remain visible. Diagnostic ranges are half-open
+UTF-8 byte ranges, not editor UTF-16 offsets; some diagnostics use whole
+declaration ranges.
 
 Related operations:
 
@@ -326,8 +380,11 @@ Circumscribed(x, y, heading, radius, vertexCount)
 Coordinates, radii, and sizes are length quantities; headings and angles are
 angle quantities. Rectangle dimensions are full widths, while ellipse
 dimensions are semi-axes. The four-argument rectangle form uses a center and
-full widths, not opposite corners; use `Rectangle(minCorner, maxCorner)` for
-the corner representation. Flat rectangle, ellipse, and regular-polygon forms
+full widths, not opposite corners; use `Rectangle(corner, oppositeCorner)` for
+the corner representation. Its `corner` is a `Pose` whose heading aligns the
+rectangle's local x axis, and `oppositeCorner` is a `Translation` in the same
+frame, for example `Rectangle(Pose(2 m, 1 m, 20 deg), Translation(6 m, 4 m))`.
+Flat rectangle, ellipse, and regular-polygon forms
 are supported by geometry handles, which edit explicitly supplied literal
 components and keep omitted components locked.
 
@@ -378,6 +435,8 @@ its scalar components: each has an ID, evaluated value, `editable` flag, and
 reason when locked. `edit_geometry_handles` accepts component IDs and desired
 values and returns rewritten source or an error. Lengths are in meters, headings
 in radians, and regular polygon vertex counts are unitless.
+Heading edits may opt into `format_degrees` to write the changed literal,
+including a variable offset, in degrees rounded to 0.001 degree.
 
 Component IDs depend on the representation:
 
@@ -386,7 +445,7 @@ Component IDs depend on the representation:
 | Translation | `x`, `y` |
 | Rotation | `heading` |
 | Pose or transform | `x`, `y`, `heading` |
-| Rectangle | `center.x`, `center.y`, `center.heading`, `size.x`, `size.y`; corner form also exposes `corner.0.x`, `corner.0.y`, `corner.1.x`, `corner.1.y` |
+| Rectangle | `center.x`, `center.y`, `center.heading`, `size.x`, `size.y`; corner form also exposes `corner.0.x`, `corner.0.y`, `corner.0.heading`, `corner.1.x`, `corner.1.y` |
 | Ellipse | Center components as above, plus `radius` for a circle or `size.x` and `size.y` for other ellipses |
 | Regular polygon | Center components as above, `radius`, `vertexCount` |
 | Other polygon | `vertex.0.x`, `vertex.0.y`, and corresponding IDs for each subsequent vertex |
@@ -420,8 +479,8 @@ circles, regular polygons, and inline polygon vertices:
 Analysis reports representation independently of editability:
 
 - A circle with a locked radius remains a circle.
-- A two-corner rectangle exposes its corners while its derived center and size
-  are locked.
+- A corner rectangle exposes its corner pose and opposite corner while its
+  derived center and size are locked.
 - Rectangle sizes are full widths; ellipse sizes are semi-axes.
 
 Edits reject non-finite values, negative rectangle sizes, non-positive ellipse

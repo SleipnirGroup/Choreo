@@ -1,14 +1,12 @@
 # Expression engine
 
-This project builds the ChaiScript fork and completion library used by
-Choreo's expression engine.
+This project builds the ChaiScript fork used by Choreo's expression engine.
 CMake fetches ChaiScript revision `f635b51e3f8e95868210edfc66fdbd8e475710f5`,
-copies its headers into the build tree, and applies
-`patches/chaiscript.patch`. The upstream BSD license is included in `patches`.
+copies its headers into the build tree, applies `patches/chaiscript.patch`, and
+adds `patches/chaiscript_document_parser.hpp` to the fork. The upstream BSD license is included in `patches`.
 The original checkout is not modified.
 
-Headers, sources, and tests are organized by their C++ namespaces, with
-completion code under `choreo/expression/completion`.
+Headers, sources, and tests are organized by their C++ namespaces.
 
 The fork has no dependency on WPILib. It reuses LLNL units for runtime
 quantities, dimension checking, unit names, and quantity-aware math bindings.
@@ -42,6 +40,13 @@ Main differences from the original ChaiScript include:
   Bindings identify unit names without hard-coding WPILib types into the
   parser.
 - The default parser retains upstream syntax.
+- The separate `chaiscript::parser::Document_Parser` parses typed variable
+  documents, retaining declaration byte ranges and expression ASTs while
+  recovering malformed declarations at subsequent declarations, semicolons,
+  or namespace braces. It
+  does not execute declarations; type and unit validation belong to the
+  evaluator. Initializer AST locations are relative to the comment-masked
+  initializer text.
 - Only the header library is copied into the build tree; Choreo supplies its
   own build and tests.
 
@@ -75,26 +80,4 @@ and function metadata. These binding-specific operations are separate from
 the generic syntax tree API. For geometry component locking and offset editing,
 see [Geometry handles](../evaluation/README.md#geometry-handles).
 
-## Native completion
-
-`choreo::expression_completion` is a separate native library. Its public
-`choreo/expression/completion/completion.hpp` interface provides
-`choreo::expression::completion::complete_expression`, which takes an expression,
-a UTF-16 cursor, an optional expected type/dimension, and a
-`choreo::expression::completion::Catalog`. It returns ranked completion items,
-replacement edits and cursor positions, signature help, and static argument
-diagnostics. The library uses the unoptimized native syntax tree
-for receivers, nested calls, argument boundaries, and dimensional arithmetic.
-For incomplete input it inserts a cursor placeholder and balances unfinished
-delimiters before parsing; it never changes the original expression.
-
-This target links only the parser headers: it does not link WPILib, LLNL units,
-or quantity bindings, and never invokes an evaluator. The catalog contains
-qualified variable names and declared types/dimensions, registered units,
-function overloads, and type aliases/conversions. It contains no variable values
-or initializers. Unknown types remain unknown rather than being evaluated.
-Consumers supply any WPILib-specific type mappings in the catalog.
-
-The completion library can also be installed independently with the CMake
-component `choreo-expression-completion` and consumed using
-`find_package(choreo-expression-completion CONFIG REQUIRED)`.
+Text editing assistance is implemented in the [TypeScript language package](../language).

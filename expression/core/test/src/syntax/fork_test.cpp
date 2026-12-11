@@ -9,6 +9,7 @@
 #include <string_view>
 
 #include <chaiscript/chaiscript.hpp>
+#include <chaiscript/language/chaiscript_document_parser.hpp>
 #include <choreo/expression/syntax.hpp>
 
 #ifdef _WIN32
@@ -59,6 +60,75 @@ int main(int argc, char** argv) {
                                  chaiscript::Options::No_External_Scripts},
                                 {chaiscript::Library_Options::No_IO}};
   const std::string_view test{argv[1]};
+  if (test == "document-syntax") {
+    const std::string source = R"(// comments
+namespace field {
+  width: Length = 28 in;
+  broken: Length = ;
+  speed: Quantity("m/s") = 3 m / s;
+}
+valid: Number = 2;)";
+    auto document = chaiscript::parser::Document_Parser{source}.parse();
+    if (document.namespaces.size() != 1 ||
+        document.namespaces[0].path != "field" ||
+        document.declarations.size() != 4 ||
+        document.declarations[0].name != "width" ||
+        !document.declarations[0].initializer ||
+        document.declarations[1].name != "broken" ||
+        document.declarations[1].error.empty() ||
+        document.declarations[2].unit != "m/s" ||
+        !document.declarations[2].initializer ||
+        document.declarations[3].name != "valid" ||
+        !document.declarations[3].initializer) {
+      std::cerr << "Document parsing or recovery failed\n";
+      return 1;
+    }
+    const auto& width = document.declarations[0];
+    if (source.substr(width.start, width.end - width.start) !=
+        "width: Length = 28 in;") {
+      std::cerr << "Document source range was incorrect\n";
+      return 1;
+    }
+    try {
+      choreo::expression::SyntaxTree::parse("width: Length = 28 in;");
+      std::cerr << "Expression mode accepted a declaration\n";
+      return 1;
+    } catch (const chaiscript::exception::eval_error&) {
+    }
+    if (engine.eval<int>("var x = 2; x") != 2) {
+      std::cerr << "Ordinary ChaiScript mode changed\n";
+      return 1;
+    }
+    const std::string missing_source =
+        "width: Length = 2 m\n"
+        "bad: Length = 1 + * 2\n"
+        "namespace field { valid: Length = 3 m\n}";
+    auto missing = chaiscript::parser::Document_Parser{missing_source}.parse();
+    if (missing.declarations.size() != 4 ||
+        missing.declarations[0].name != "width" ||
+        !missing.declarations[0].error_range ||
+        missing_source.substr(missing.declarations[0].error_range->first,
+                              missing.declarations[0].error_range->second -
+                                  missing.declarations[0].error_range->first) !=
+            "bad" ||
+        missing.declarations[1].name != "bad" ||
+        missing.declarations[1].error.empty() ||
+        missing.declarations[2].error != "Expected ';' after declaration" ||
+        missing_source.substr(
+            missing.declarations[2].start,
+            missing.declarations[2].end - missing.declarations[2].start) !=
+            "namespace" ||
+        missing.declarations[3].name != "valid" ||
+        !missing.declarations[3].error_range ||
+        missing_source.substr(missing.declarations[3].error_range->first,
+                              missing.declarations[3].error_range->second -
+                                  missing.declarations[3].error_range->first) !=
+            "}") {
+      std::cerr << "Missing-semicolon recovery or diagnostic ranges failed\n";
+      return 1;
+    }
+    return 0;
+  }
   if (test == "reject-line-comments") {
     return reject_comment_syntax(
         {"// leading\n2", "2 // middle\n+ 3", "2 // trailing", "2 //"});
