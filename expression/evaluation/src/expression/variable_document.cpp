@@ -5,8 +5,10 @@
 #include <algorithm>
 #include <map>
 #include <set>
+#include <string>
 #include <string_view>
 #include <utility>
+#include <vector>
 
 #include <chaiscript/language/chaiscript_document_parser.hpp>
 #include <choreo/expression/quantity_bindings.hpp>

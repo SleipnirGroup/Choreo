@@ -129,6 +129,10 @@ test("the editor demo provides local assistance and saves edits", async ({
   });
   for (const character of ["o", "s"]) {
     await page.keyboard.insertText(character);
+    await expect(page.locator(".cm-tooltip-autocomplete")).not.toHaveClass(
+      /cm-tooltip-autocomplete-disabled/
+    );
+    await expect(editor).not.toHaveAttribute("aria-busy", "true");
     await expect(
       page.getByRole("option", {
         name: "Pose(x: Length, y: Length, heading: Angle)"

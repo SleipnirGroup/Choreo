@@ -2089,8 +2089,9 @@ int test_variable_document_namespace_collisions() {
     dependent: Length = conflict.member;
     var: Number = 2;
     valid: Number = 5;
-    /* unterminated
-  )");
+    )"
+                                                   "/"
+                                                   "* unterminated\n");
   const auto nested = evaluate_variable_document(R"(
     namespace robot {
       m: Length = 3 m;

@@ -100,6 +100,15 @@ async function setExpression(page, source) {
   ).toHaveAttribute("data-analyzed-expression", source);
 }
 
+async function waitForEditorAssistance(page) {
+  await expect(
+    page.getByRole("status", { name: "Expression preview" })
+  ).toHaveAttribute("aria-busy", "false");
+  await expect(
+    page.getByText("Updating suggestions...", { exact: true })
+  ).toHaveCount(0);
+}
+
 async function polygonCoordinates(page, count) {
   const expression = await page
     .getByRole("textbox", { name: "Expression", exact: true })
@@ -439,8 +448,10 @@ test("rotated size handles use grab cursors", async ({ page }) => {
 });
 
 test("rotation handles indicate rotation and grabbing", async ({ page }) => {
+  await waitForEditorAssistance(page);
   const handle = page.locator('[data-geometry-handle="Geometry heading"]');
   await expect(handle).toHaveAttribute("data-degrees-of-freedom", "rotation");
+  await expect(handle).toHaveAttribute("aria-disabled", "false");
   await handle.hover();
   await expect(handle).toHaveCSS("cursor", "grab");
   await page.mouse.down();
@@ -1251,6 +1262,7 @@ for (const { name, source, handle, origin, reference } of [
 ]) {
   test(`Shift snaps ${name} during drag`, async ({ page }) => {
     await setExpression(page, source);
+    await waitForEditorAssistance(page);
     const handleLocator = page.locator(`[data-geometry-handle="${handle}"]`);
     await handleLocator.scrollIntoViewIfNeeded();
     const readAngle = () =>
