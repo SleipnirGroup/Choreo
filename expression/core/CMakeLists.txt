@@ -94,6 +94,8 @@ FetchContent_Declare(
     SYSTEM
 )
 FetchContent_MakeAvailable(llnl_units)
+# LLNL units' u8 string literals don't compile as C++20 or later
+set_target_properties(units PROPERTIES CXX_STANDARD 17)
 
 add_library(
     choreo_expression_quantity_objects
