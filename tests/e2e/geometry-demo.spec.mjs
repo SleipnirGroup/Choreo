@@ -75,6 +75,7 @@ async function drag(page, label, dx, dy) {
   await expect(
     page.getByRole("img", { name: "Geometry editor" })
   ).toHaveAttribute("data-analyzed-expression", expression);
+  await waitForEditorAssistance(page);
   const handle = page.locator(`[data-geometry-handle="${label}"]`);
   await handle.scrollIntoViewIfNeeded();
   const box = await handle.boundingBox();
@@ -207,6 +208,7 @@ test("a released handle keeps its preview while rewritten geometry is analyzed",
     "data-analyzed-expression",
     "Translation(3 m, 2 m)"
   );
+  await waitForEditorAssistance(page);
   const handle = page.locator('[data-geometry-handle="Geometry position"]');
   await handle.scrollIntoViewIfNeeded();
   const box = await handle.boundingBox();
@@ -296,6 +298,7 @@ test("unrestricted positions use grab and grabbing cursors", async ({
   await selectExample(page, "Translation");
   const handle = page.locator('[data-geometry-handle="Geometry position"]');
   await expect(handle).toHaveAttribute("data-degrees-of-freedom", "xy");
+  await waitForEditorAssistance(page);
   await handle.hover();
   await expect(handle).toHaveCSS("cursor", "grab");
   await page.mouse.down();
@@ -315,6 +318,7 @@ test("translation guide follows the position handle during a drag", async ({
   await expect(guide).toHaveAttribute("x2", await handle.getAttribute("cx"));
   await expect(guide).toHaveAttribute("y2", await handle.getAttribute("cy"));
   await expect(guide).toHaveCSS("pointer-events", "none");
+  await waitForEditorAssistance(page);
   await handle.scrollIntoViewIfNeeded();
   const box = await handle.boundingBox();
   expect(box).not.toBeNull();
@@ -420,6 +424,7 @@ test("transform rotation sector updates during drag preview", async ({
   const sector = page.locator('[data-geometry-guide="rotation-sector"]');
   const initialPath = await sector.getAttribute("d");
   const handle = page.locator('[data-geometry-handle="Geometry heading"]');
+  await waitForEditorAssistance(page);
   await handle.scrollIntoViewIfNeeded();
   const box = await handle.boundingBox();
   expect(box).not.toBeNull();
@@ -437,6 +442,7 @@ test("rotated size handles use grab cursors", async ({ page }) => {
   const y = page.locator('[data-geometry-handle="Geometry y size"]');
   await expect(x).toHaveAttribute("data-degrees-of-freedom", "x");
   await expect(y).toHaveAttribute("data-degrees-of-freedom", "y");
+  await waitForEditorAssistance(page);
   await x.hover();
   await expect(x).toHaveCSS("cursor", "grab");
   await page.mouse.down();
@@ -540,6 +546,7 @@ test("changing the expression during a drag cannot apply the old handle", async 
   page
 }) => {
   const handle = page.locator('[data-geometry-handle="Geometry position"]');
+  await waitForEditorAssistance(page);
   await handle.scrollIntoViewIfNeeded();
   const box = await handle.boundingBox();
   expect(box).not.toBeNull();
@@ -760,6 +767,7 @@ test("polygon rotation preserves the vertex-mean center and shape", async ({
   await expect(rotation).toHaveAttribute("data-degrees-of-freedom", "rotation");
   await page.getByText("Component editability").click();
   const before = await polygonCoordinates(page, 3);
+  await waitForEditorAssistance(page);
   await rotation.scrollIntoViewIfNeeded();
   const centerBox = await center.boundingBox();
   const rotationBox = await rotation.boundingBox();
@@ -843,6 +851,7 @@ test("pressed polygon handles keep a bounded focus indicator", async ({
 }) => {
   await selectExample(page, "Polygon");
   const edge = page.getByRole("button", { name: "Add vertex on edge 1" });
+  await waitForEditorAssistance(page);
   await edge.scrollIntoViewIfNeeded();
   const bounds = await edge.boundingBox();
   expect(bounds).not.toBeNull();
@@ -1391,6 +1400,7 @@ test("Shift-clicking a rotation handle without moving does not edit", async ({
   const source = "Pose(3 m, 2 m, 12 deg)";
   await setExpression(page, source);
   const handle = page.locator('[data-geometry-handle="Geometry heading"]');
+  await waitForEditorAssistance(page);
   await handle.scrollIntoViewIfNeeded();
   const box = await handle.boundingBox();
   expect(box).not.toBeNull();
@@ -1415,6 +1425,7 @@ test("Shift-dragging a position does not show rotation marks", async ({
 }) => {
   await setExpression(page, "Pose(3 m, 2 m, 12 deg)");
   const handle = page.locator('[data-geometry-handle="Geometry position"]');
+  await waitForEditorAssistance(page);
   await handle.scrollIntoViewIfNeeded();
   const box = await handle.boundingBox();
   expect(box).not.toBeNull();
@@ -1439,6 +1450,7 @@ test("Shift-dragging a translation commits only the dominant axis", async ({
   ).toHaveAttribute("data-analyzed-expression", "Translation(3 m, 2 m)");
   await expect(control).toHaveAttribute("cx", "3");
   await expect(control).toHaveAttribute("cy", "2");
+  await waitForEditorAssistance(page);
   await control.scrollIntoViewIfNeeded();
   const box = await control.boundingBox();
   const x = box.x + box.width / 2;
@@ -1470,6 +1482,7 @@ test("rectangle corner drag previews before committing", async ({ page }) => {
     "Rectangle(Pose(2 m, 1 m, 20 deg), Translation(6 m, 4 m))"
   );
   const handle = page.locator('[data-geometry-handle="Corner 1"]');
+  await waitForEditorAssistance(page);
   await handle.scrollIntoViewIfNeeded();
   const box = await handle.boundingBox();
   expect(box).not.toBeNull();
