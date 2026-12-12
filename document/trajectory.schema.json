@@ -1,0 +1,249 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://choreo.autos/schemas/trajectory.schema.json",
+  "title": "Choreo Trajectory File Schema",
+  "$defs": {
+    "Waypoint": {
+      "type": "object",
+      "description": "A trajectory waypoint with pose and optimization hints.",
+      "properties": {
+        "uuid": {
+          "$ref": "./shared.schema.json#/$defs/UUID",
+          "description": "Stable UUID for this waypoint."
+        },
+        "pose": {
+          "$ref": "./shared.schema.json#/$defs/PoseExpr",
+          "description": "Field-relative position and orientation (m, rad).",
+          "x-choreo-expression-type": "Pose",
+          "x-choreo-coordinate-frame": "field"
+        },
+        "intervals": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "Saved manual interval count for the next segment; used when overrideIntervals is true."
+        },
+        "split": {
+          "type": "boolean",
+          "description": "Start a new trajectory split here without requiring a stop. Ignored at the first and last waypoints."
+        },
+        "fixTranslation": {
+          "type": "boolean",
+          "description": "Constrain XY position exactly during optimization"
+        },
+        "fixHeading": {
+          "type": "boolean",
+          "description": "Constrain heading exactly during optimization"
+        },
+        "overrideIntervals": {
+          "type": "boolean",
+          "description": "Use the saved manual interval count instead of auto-selection; ignored on the last waypoint."
+        }
+      },
+      "required": [
+        "uuid",
+        "pose",
+        "intervals",
+        "split",
+        "fixTranslation",
+        "fixHeading",
+        "overrideIntervals"
+      ],
+      "additionalProperties": false
+    },
+    "Constraint": {
+      "type": "object",
+      "description": "A typed constraint applied at or between waypoints.",
+      "properties": {
+        "uuid": {
+          "$ref": "./shared.schema.json#/$defs/UUID",
+          "description": "Stable UUID for this constraint."
+        },
+        "from": {
+          "$ref": "./shared.schema.json#/$defs/WaypointID",
+          "description": "Waypoint the constraint starts at"
+        },
+        "to": {
+          "$ref": "./shared.schema.json#/$defs/WaypointID",
+          "description": "Waypoint the constraint ends at (omit for point constraint)"
+        },
+        "data": {
+          "$ref": "./constraints.schema.json#/$defs/ConstraintVariant"
+        },
+        "enabled": { "type": "boolean" }
+      },
+      "required": ["uuid", "from", "data", "enabled"],
+      "if": {
+        "properties": {
+          "data": { "$ref": "./constraints.schema.json#/$defs/StopPoint" }
+        }
+      },
+      "then": { "not": { "required": ["to"] } },
+      "additionalProperties": false
+    },
+    "Parameters": {
+      "type": "object",
+      "description": "Trajectory parameters: waypoints, constraints, and target time step.",
+      "properties": {
+        "waypoints": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/Waypoint" }
+        },
+        "constraints": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/Constraint" }
+        },
+        "targetDt": {
+          "$ref": "./shared.schema.json#/$defs/Expr",
+          "description": "Target optimization time step (s); must evaluate to a positive value for generation.",
+          "x-choreo-expression-type": "Time"
+        }
+      },
+      "required": ["waypoints", "constraints", "targetDt"],
+      "additionalProperties": false
+    },
+    "EventMarkerData": {
+      "type": "object",
+      "description": "Timing information anchoring an event marker to the trajectory.",
+      "properties": {
+        "target": {
+          "$ref": "./shared.schema.json#/$defs/WaypointID",
+          "description": "Target waypoint reference."
+        },
+        "targetTime": {
+          "oneOf": [{ "type": "number" }, { "type": "null" }],
+          "description": "Cached target waypoint time for the stored generated output (s), or null if unavailable."
+        },
+        "offset": {
+          "$ref": "./shared.schema.json#/$defs/Expr",
+          "description": "Time offset from the target (s).",
+          "x-choreo-expression-type": "Time"
+        }
+      },
+      "required": ["target", "targetTime", "offset"],
+      "additionalProperties": false
+    },
+    "EventMarker": {
+      "type": "object",
+      "description": "A named event placed at a time on the trajectory.",
+      "properties": {
+        "uuid": {
+          "$ref": "./shared.schema.json#/$defs/UUID",
+          "description": "Stable UUID for this event marker."
+        },
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "pattern": "^\\S(?:[\\s\\S]*\\S)?$",
+          "description": "Trimmed, case-sensitive event name; duplicate names are allowed."
+        },
+        "from": { "$ref": "#/$defs/EventMarkerData" },
+        "enabled": { "type": "boolean" }
+      },
+      "required": ["uuid", "name", "from", "enabled"],
+      "additionalProperties": false
+    },
+    "Output": {
+      "type": "object",
+      "description": "A generated trajectory, tagged by sample format rather than drive type.",
+      "properties": {
+        "sampleType": {
+          "type": "string",
+          "enum": ["Holonomic", "Differential"],
+          "description": "Sample format discriminator; swerve and mecanum use Holonomic."
+        },
+        "waypoints": {
+          "type": "array",
+          "minItems": 2,
+          "items": { "type": "number" },
+          "description": "Trajectory timestamps (s) in generation-snapshot waypoint order."
+        },
+        "intervals": {
+          "type": "array",
+          "minItems": 1,
+          "items": { "type": "integer", "minimum": 1 },
+          "description": "Interval counts used by the last generation, in snapshot segment order; one per adjacent waypoint pair."
+        },
+        "splits": {
+          "type": "array",
+          "items": { "type": "integer", "minimum": 0 },
+          "description": "Sample indices at which trajectory splits begin."
+        },
+        "trajectory": {
+          "type": "object",
+          "description": "WPILib trajectory samples matching sampleType."
+        }
+      },
+      "required": ["sampleType", "waypoints", "intervals", "splits", "trajectory"],
+      "allOf": [
+        {
+          "if": { "properties": { "sampleType": { "const": "Holonomic" } } },
+          "then": {
+            "properties": {
+              "trajectory": { "$ref": "./wpi.schema.json#/$defs/WpiHolonomicTrajectory" }
+            }
+          }
+        },
+        {
+          "if": { "properties": { "sampleType": { "const": "Differential" } } },
+          "then": {
+            "properties": {
+              "trajectory": { "$ref": "./wpi.schema.json#/$defs/WpiDifferentialTrajectory" }
+            }
+          }
+        }
+      ],
+      "additionalProperties": false
+    },
+    "TrajectoryFile": {
+      "type": "object",
+      "description": "Contents of a .traj file: a single named trajectory with its parameters and events.",
+      "properties": {
+        "uuid": {
+          "$ref": "./shared.schema.json#/$defs/UUID",
+          "description": "Stable UUID for this trajectory document."
+        },
+        "name": { "type": "string" },
+        "version": {
+          "type": "integer",
+          "const": 4,
+          "description": "File format version"
+        },
+        "config": {
+          "oneOf": [
+            { "$ref": "./project.schema.json#/$defs/RobotConfig" },
+            { "type": "null" }
+          ],
+          "description": "Robot config snapshot used when the trajectory was generated; null if not stored."
+        },
+        "snapshot": {
+          "oneOf": [{ "$ref": "#/$defs/Parameters" }, { "type": "null" }],
+          "description": "Frozen parameter snapshot from the last generation run; null if not generated yet."
+        },
+        "params": {
+          "$ref": "#/$defs/Parameters",
+          "description": "Current (editable) trajectory parameters."
+        },
+        "output": {
+          "oneOf": [{ "$ref": "#/$defs/Output" }, { "type": "null" }],
+          "description": "Generated trajectory output; null if not yet generated."
+        },
+        "events": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/EventMarker" }
+        }
+      },
+      "required": [
+        "uuid",
+        "name",
+        "version",
+        "config",
+        "snapshot",
+        "params",
+        "output",
+        "events"
+      ],
+      "additionalProperties": false
+    }
+  },
+  "oneOf": [{ "$ref": "#/$defs/TrajectoryFile" }]
+}
