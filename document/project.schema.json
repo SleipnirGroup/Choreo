@@ -159,7 +159,9 @@
       "allOf": [
         {
           "if": { "properties": { "driveType": { "const": "Differential" } } },
-          "then": { "properties": { "wheels": { "required": ["differential"] } } }
+          "then": {
+            "properties": { "wheels": { "required": ["differential"] } }
+          }
         },
         {
           "if": { "properties": { "driveType": { "const": "Swerve" } } },

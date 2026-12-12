@@ -44,7 +44,9 @@
       "description": "A geometry expression evaluated to a 2D translation.",
       "properties": {
         "exp": { "type": "string" },
-        "val": { "oneOf": [{ "$ref": "#/$defs/Translation2d" }, { "type": "null" }] }
+        "val": {
+          "oneOf": [{ "$ref": "#/$defs/Translation2d" }, { "type": "null" }]
+        }
       },
       "required": ["exp", "val"],
       "additionalProperties": false
@@ -54,7 +56,9 @@
       "description": "A geometry expression evaluated to a 2D rotation.",
       "properties": {
         "exp": { "type": "string" },
-        "val": { "oneOf": [{ "$ref": "#/$defs/Rotation2d" }, { "type": "null" }] }
+        "val": {
+          "oneOf": [{ "$ref": "#/$defs/Rotation2d" }, { "type": "null" }]
+        }
       },
       "required": ["exp", "val"],
       "additionalProperties": false
@@ -74,7 +78,9 @@
       "description": "A geometry expression evaluated to an oriented rectangular region.",
       "properties": {
         "exp": { "type": "string" },
-        "val": { "oneOf": [{ "$ref": "#/$defs/Rectangle2d" }, { "type": "null" }] }
+        "val": {
+          "oneOf": [{ "$ref": "#/$defs/Rectangle2d" }, { "type": "null" }]
+        }
       },
       "required": ["exp", "val"],
       "additionalProperties": false
@@ -84,7 +90,9 @@
       "description": "A geometry expression evaluated to a polygon.",
       "properties": {
         "exp": { "type": "string" },
-        "val": { "oneOf": [{ "$ref": "#/$defs/Polygon2d" }, { "type": "null" }] }
+        "val": {
+          "oneOf": [{ "$ref": "#/$defs/Polygon2d" }, { "type": "null" }]
+        }
       },
       "required": ["exp", "val"],
       "additionalProperties": false
@@ -94,7 +102,9 @@
       "description": "A geometry expression evaluated to a WPILib ellipse.",
       "properties": {
         "exp": { "type": "string" },
-        "val": { "oneOf": [{ "$ref": "#/$defs/Ellipse2d" }, { "type": "null" }] }
+        "val": {
+          "oneOf": [{ "$ref": "#/$defs/Ellipse2d" }, { "type": "null" }]
+        }
       },
       "required": ["exp", "val"],
       "additionalProperties": false

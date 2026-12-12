@@ -173,13 +173,21 @@
           "description": "WPILib trajectory samples matching sampleType."
         }
       },
-      "required": ["sampleType", "waypoints", "intervals", "splits", "trajectory"],
+      "required": [
+        "sampleType",
+        "waypoints",
+        "intervals",
+        "splits",
+        "trajectory"
+      ],
       "allOf": [
         {
           "if": { "properties": { "sampleType": { "const": "Holonomic" } } },
           "then": {
             "properties": {
-              "trajectory": { "$ref": "./wpi.schema.json#/$defs/WpiHolonomicTrajectory" }
+              "trajectory": {
+                "$ref": "./wpi.schema.json#/$defs/WpiHolonomicTrajectory"
+              }
             }
           }
         },
@@ -187,7 +195,9 @@
           "if": { "properties": { "sampleType": { "const": "Differential" } } },
           "then": {
             "properties": {
-              "trajectory": { "$ref": "./wpi.schema.json#/$defs/WpiDifferentialTrajectory" }
+              "trajectory": {
+                "$ref": "./wpi.schema.json#/$defs/WpiDifferentialTrajectory"
+              }
             }
           }
         }
