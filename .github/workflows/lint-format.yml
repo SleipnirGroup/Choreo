@@ -56,7 +56,7 @@ jobs:
         with:
           python-version: 3.14
 
-      - run: pip install wpiformat==2026.76
+      - run: pip install wpiformat==2026.79
 
       # - name: Install Rust nightly
       #   run: rustup toolchain install nightly --profile minimal --component clippy,rustfmt
