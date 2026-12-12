@@ -25,7 +25,7 @@ class Rotation2 {
   /// Constructs a rotation with the given angle.
   ///
   /// @param angle The angle in radians.
-  // NOLINTNEXTLINE (google-explicit-constructor)
+  // NOLINTNEXTLINE(google-explicit-constructor)
   constexpr Rotation2(const T& angle) {
     using std::cos;
     using std::sin;
