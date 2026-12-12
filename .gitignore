@@ -28,3 +28,7 @@ uv.lock
 
 # mkdocs
 site/
+
+# Playwright
+/test-results/
+/playwright-report/
