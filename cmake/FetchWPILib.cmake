@@ -34,7 +34,7 @@ macro(fetch_wpilib)
         set(WPILIB_WITH_WPIMATH ON CACHE INTERNAL "With WPIMath")
         set(WPILIB_WITH_WPILIB OFF CACHE INTERNAL "With WPILib")
         set(WPILIB_NO_WERROR ON)
-        if(MSVC)
+        if(MSVC AND CMAKE_CXX_COMPILER_ID STREQUAL "Clang")
             set(WPILIB_TARGET_WARNINGS
                 "/clang:-Wno-c++11-narrowing"
                 "/clang:-Wno-unused-command-line-argument"
@@ -62,7 +62,7 @@ macro(fetch_wpilib)
         FetchContent_Declare(
             wpilib
             GIT_REPOSITORY https://github.com/wpilibsuite/allwpilib.git
-            GIT_TAG v2027.0.0-alpha-8
+            GIT_TAG afecc119428dd5a290ce9829b8d272c4c3d43790
             EXCLUDE_FROM_ALL
             SYSTEM
             UPDATE_DISCONNECTED 1
