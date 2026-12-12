@@ -15,7 +15,7 @@ if(NOT TARGET wpi::extras)
 endif()
 
 add_library(
-    choreo_document_core
+    choreo_document_core STATIC
     src/codegen_config.cpp
     src/constraints/constraint.cpp
     src/constraints/heading_constraint.cpp

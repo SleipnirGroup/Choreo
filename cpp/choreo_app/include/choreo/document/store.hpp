@@ -1,0 +1,33 @@
+#pragma once
+
+#include <string>
+#include <vector>
+
+#include <choreo/expression/evaluation/variable_document.hpp>
+#include <immer/map.hpp>
+
+#include "choreo/document/document.hpp"
+
+namespace choreo::document {
+
+struct EvaluationDiagnostic {
+  std::string objectId;
+  std::string field;
+  std::string message;
+};
+
+class Document {
+ public:
+  Project project;
+  immer::map<std::string, Trajectory> trajectories;
+  std::string variablesSource;
+  wpilib::expression::EvaluationContext context;
+  std::vector<wpilib::expression::VariableInfo> variables;
+  std::vector<EvaluationDiagnostic> diagnostics;
+  bool variablesValid = false;
+  bool configValid = false;
+
+  bool CanGenerate(const std::string& trajectoryId) const;
+};
+
+}  // namespace choreo::document
