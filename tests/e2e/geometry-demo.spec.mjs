@@ -520,7 +520,9 @@ test("rotated rectangle sizing changes its local width only", async ({
     name: "Expression",
     exact: true
   });
+  const original = await expression.textContent();
   await drag(page, "Geometry x size", 60, -35);
+  await expect(expression).not.toHaveText(original);
   await expect(expression).toHaveText(/width, 30 deg\), [^(),]+ m, 2 m/);
   await expect(page.getByRole("alert")).toHaveCount(0);
   await expect(
