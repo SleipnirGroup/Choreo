@@ -14,8 +14,9 @@
 #include <variant>
 #include <vector>
 
-#include <sleipnir/autodiff/variable.hpp>
+#include <sleipnir/autodiff/real.hpp>
 #include <sleipnir/optimization/problem.hpp>
+#include <sleipnir/optimization/solver/control_flow.hpp>
 #include <sleipnir/optimization/solver/exit_status.hpp>
 #include <sleipnir/optimization/solver/iteration_info.hpp>
 
@@ -48,7 +49,8 @@ SwerveTrajectoryGenerator::SwerveTrajectoryGenerator(
   auto initial_guess = path_builder.calculate_linear_initial_guess();
 
   problem.add_callback(
-      [this, handle = handle](const slp::IterationInfo<double>&) -> bool {
+      [this,
+       handle = handle](const slp::IterationInfo<double>&) -> slp::ControlFlow {
         constexpr int fps = 60;
         constexpr std::chrono::duration<double> time_per_frame{1.0 / fps};
 
@@ -97,23 +99,23 @@ SwerveTrajectoryGenerator::SwerveTrajectoryGenerator(
   dts.reserve(samp_tot);
 
   for (size_t index = 0; index < samp_tot; ++index) {
-    x.emplace_back(problem.decision_variable());
-    y.emplace_back(problem.decision_variable());
-    cosθ.emplace_back(problem.decision_variable());
-    sinθ.emplace_back(problem.decision_variable());
-    vx.emplace_back(problem.decision_variable());
-    vy.emplace_back(problem.decision_variable());
-    ω.emplace_back(problem.decision_variable());
-    ax.emplace_back(problem.decision_variable());
-    ay.emplace_back(problem.decision_variable());
-    α.emplace_back(problem.decision_variable());
+    x.emplace_back(problem.real_decision_variable());
+    y.emplace_back(problem.real_decision_variable());
+    cosθ.emplace_back(problem.real_decision_variable());
+    sinθ.emplace_back(problem.real_decision_variable());
+    vx.emplace_back(problem.real_decision_variable());
+    vy.emplace_back(problem.real_decision_variable());
+    ω.emplace_back(problem.real_decision_variable());
+    ax.emplace_back(problem.real_decision_variable());
+    ay.emplace_back(problem.real_decision_variable());
+    α.emplace_back(problem.real_decision_variable());
 
     for (size_t module_index = 0; module_index < module_cnt; ++module_index) {
-      Fx.at(index).emplace_back(problem.decision_variable());
-      Fy.at(index).emplace_back(problem.decision_variable());
+      Fx.at(index).emplace_back(problem.real_decision_variable());
+      Fy.at(index).emplace_back(problem.real_decision_variable());
     }
 
-    dts.emplace_back(problem.decision_variable());
+    dts.emplace_back(problem.real_decision_variable());
   }
 
   double min_width = INFINITY;
@@ -173,7 +175,7 @@ SwerveTrajectoryGenerator::SwerveTrajectoryGenerator(
       }
     }
   }
-  problem.minimize(std::accumulate(dts.begin(), dts.end(), slp::Variable{0.0}));
+  problem.minimize(std::accumulate(dts.begin(), dts.end(), slp::Real{0.0}));
 
   // Apply kinematics constraints
   for (size_t wpt_index = 0; wpt_index < wpt_cnt - 1; ++wpt_index) {
@@ -225,12 +227,12 @@ SwerveTrajectoryGenerator::SwerveTrajectoryGenerator(
 
     // Solve for net force
     auto Fx_net = std::accumulate(Fx.at(index).begin(), Fx.at(index).end(),
-                                  slp::Variable{0.0});
+                                  slp::Real{0.0});
     auto Fy_net = std::accumulate(Fy.at(index).begin(), Fy.at(index).end(),
-                                  slp::Variable{0.0});
+                                  slp::Real{0.0});
 
     // Solve for net torque
-    slp::Variable τ_net = 0.0;
+    slp::Real τ_net = 0.0;
     for (size_t module_index = 0; module_index < path.drivetrain.modules.size();
          ++module_index) {
       const auto& translation = path.drivetrain.modules.at(module_index);
@@ -330,7 +332,7 @@ SwerveTrajectoryGenerator::SwerveTrajectoryGenerator(
 
 std::expected<SwerveSolution, slp::ExitStatus>
 SwerveTrajectoryGenerator::generate(bool diagnostics) {
-  get_cancellation_flag() = 0;
+  get_cancellation_flag() = slp::ControlFlow::CONTINUE;
 
   // tolerance of 1e-4 is 0.1 mm
   auto status = problem.solve({.tolerance = 1e-4, .diagnostics = diagnostics});
@@ -393,19 +395,18 @@ void SwerveTrajectoryGenerator::apply_initial_guess(
 SwerveSolution SwerveTrajectoryGenerator::construct_swerve_solution() {
   auto get_value = [](auto& var) { return var.value(); };
 
-  auto vector_value = [&](std::vector<slp::Variable<double>>& row) {
+  auto vector_value = [&](std::vector<slp::Real<double>>& row) {
     return row | std::views::transform(get_value) |
            std::ranges::to<std::vector>();
   };
 
-  auto matrix_value =
-      [&](std::vector<std::vector<slp::Variable<double>>>& mat) {
-        return mat | std::views::transform([&](auto& v) {
-                 return v | std::views::transform(get_value) |
-                        std::ranges::to<std::vector>();
-               }) |
-               std::ranges::to<std::vector>();
-      };
+  auto matrix_value = [&](std::vector<std::vector<slp::Real<double>>>& mat) {
+    return mat | std::views::transform([&](auto& v) {
+             return v | std::views::transform(get_value) |
+                    std::ranges::to<std::vector>();
+           }) |
+           std::ranges::to<std::vector>();
+  };
 
   return SwerveSolution{
       vector_value(dts),  vector_value(x),    vector_value(y),

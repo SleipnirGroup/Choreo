@@ -6,7 +6,7 @@
 
 #include <utility>
 
-#include <sleipnir/autodiff/variable.hpp>
+#include <sleipnir/autodiff/real.hpp>
 #include <sleipnir/optimization/problem.hpp>
 
 #include "trajopt/geometry/pose2.hpp"
@@ -53,12 +53,11 @@ class TRAJOPT_DLLEXPORT PointLineRegionConstraint {
   /// @param angular_velocity The robot's angular velocity.
   /// @param linear_acceleration The robot's linear acceleration.
   /// @param angular_acceleration The robot's angular acceleration.
-  void apply(
-      slp::Problem<double>& problem, const Pose2v<double>& pose,
-      [[maybe_unused]] const Translation2v<double>& linear_velocity,
-      [[maybe_unused]] const slp::Variable<double>& angular_velocity,
-      [[maybe_unused]] const Translation2v<double>& linear_acceleration,
-      [[maybe_unused]] const slp::Variable<double>& angular_acceleration) {
+  void apply(slp::Problem<double>& problem, const Pose2v<double>& pose,
+             [[maybe_unused]] const Translation2v<double>& linear_velocity,
+             [[maybe_unused]] const slp::Real<double>& angular_velocity,
+             [[maybe_unused]] const Translation2v<double>& linear_acceleration,
+             [[maybe_unused]] const slp::Real<double>& angular_acceleration) {
     auto point = pose.translation() + m_robot_point.rotate_by(pose.rotation());
 
     // Determine which side of the start-end field line a point is on.

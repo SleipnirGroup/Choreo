@@ -8,8 +8,8 @@
 #include <type_traits>
 #include <utility>
 
-#include <sleipnir/autodiff/variable.hpp>
-#include <sleipnir/autodiff/variable_matrix.hpp>
+#include <sleipnir/autodiff/matrix.hpp>
+#include <sleipnir/autodiff/real.hpp>
 #include <sleipnir/util/concepts.hpp>
 
 #include "trajopt/geometry/rotation2.hpp"
@@ -185,15 +185,15 @@ constexpr decltype(auto) get(const trajopt::Translation2<T>& translation) {
 using Translation2d = Translation2<double>;
 
 template <typename Scalar>
-using Translation2v = Translation2<slp::Variable<Scalar>>;
+using Translation2v = Translation2<slp::Real<Scalar>>;
 
 template <typename LHS, typename RHS>
   requires slp::SleipnirType<LHS> && (!slp::SleipnirType<RHS>)
 auto operator==(const Translation2<LHS>& lhs, const Translation2<RHS>& rhs) {
   using Scalar = typename std::decay_t<LHS>::Scalar;
 
-  return slp::VariableMatrix<Scalar>{{lhs.x()}, {lhs.y()}} ==
-         slp::VariableMatrix<Scalar>{{rhs.x()}, {rhs.y()}};
+  return slp::RealMatrix<Scalar>{{lhs.x()}, {lhs.y()}} ==
+         slp::RealMatrix<Scalar>{{rhs.x()}, {rhs.y()}};
 }
 
 template <typename LHS, typename RHS>
@@ -201,8 +201,8 @@ template <typename LHS, typename RHS>
 auto operator==(const Translation2<LHS>& lhs, const Translation2<RHS>& rhs) {
   using Scalar = typename std::decay_t<RHS>::Scalar;
 
-  return slp::VariableMatrix<Scalar>{{lhs.x()}, {lhs.y()}} ==
-         slp::VariableMatrix<Scalar>{{rhs.x()}, {rhs.y()}};
+  return slp::RealMatrix<Scalar>{{lhs.x()}, {lhs.y()}} ==
+         slp::RealMatrix<Scalar>{{rhs.x()}, {rhs.y()}};
 }
 
 template <typename LHS, typename RHS>
@@ -210,8 +210,8 @@ template <typename LHS, typename RHS>
 auto operator==(const Translation2<LHS>& lhs, const Translation2<RHS>& rhs) {
   using Scalar = typename std::decay_t<LHS>::Scalar;
 
-  return slp::VariableMatrix<Scalar>{{lhs.x()}, {lhs.y()}} ==
-         slp::VariableMatrix<Scalar>{{rhs.x()}, {rhs.y()}};
+  return slp::RealMatrix<Scalar>{{lhs.x()}, {lhs.y()}} ==
+         slp::RealMatrix<Scalar>{{rhs.x()}, {rhs.y()}};
 }
 
 inline bool operator==(const Translation2d& lhs, const Translation2d& rhs) {

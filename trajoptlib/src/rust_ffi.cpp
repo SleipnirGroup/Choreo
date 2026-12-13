@@ -471,7 +471,7 @@ differential_trajectory_generator_new() {
 }
 
 void cancel_all() {
-  trajopt::get_cancellation_flag() = 1;
+  trajopt::get_cancellation_flag() = slp::ControlFlow::BREAK;
 }
 
 }  // namespace trajopt::rsffi

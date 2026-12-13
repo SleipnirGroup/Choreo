@@ -9,7 +9,7 @@
 #include <utility>
 #include <vector>
 
-#include <sleipnir/autodiff/variable.hpp>
+#include <sleipnir/autodiff/real.hpp>
 #include <sleipnir/optimization/problem.hpp>
 #include <sleipnir/optimization/solver/exit_status.hpp>
 
@@ -225,20 +225,20 @@ class TRAJOPT_DLLEXPORT DifferentialTrajectoryGenerator {
   DifferentialPath path;
 
   /// State Variables
-  std::vector<slp::Variable<double>> x;
-  std::vector<slp::Variable<double>> y;
-  std::vector<slp::Variable<double>> θ;
-  std::vector<slp::Variable<double>> vl;
-  std::vector<slp::Variable<double>> vr;
-  std::vector<slp::Variable<double>> al;
-  std::vector<slp::Variable<double>> ar;
+  std::vector<slp::Real<double>> x;
+  std::vector<slp::Real<double>> y;
+  std::vector<slp::Real<double>> θ;
+  std::vector<slp::Real<double>> vl;
+  std::vector<slp::Real<double>> vr;
+  std::vector<slp::Real<double>> al;
+  std::vector<slp::Real<double>> ar;
 
   /// Input Variables
-  std::vector<slp::Variable<double>> Fl;
-  std::vector<slp::Variable<double>> Fr;
+  std::vector<slp::Real<double>> Fl;
+  std::vector<slp::Real<double>> Fr;
 
   /// Time Variables
-  std::vector<slp::Variable<double>> dts;
+  std::vector<slp::Real<double>> dts;
 
   /// Discretization Constants
   std::vector<size_t> Ns;

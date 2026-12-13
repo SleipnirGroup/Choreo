@@ -4,10 +4,12 @@
 
 #include <atomic>
 
+#include <sleipnir/optimization/solver/control_flow.hpp>
+
 #include "trajopt/util/symbol_exports.hpp"
 
 namespace trajopt {
 
-TRAJOPT_DLLEXPORT std::atomic<int>& get_cancellation_flag();
+TRAJOPT_DLLEXPORT std::atomic<slp::ControlFlow>& get_cancellation_flag();
 
 }  // namespace trajopt
