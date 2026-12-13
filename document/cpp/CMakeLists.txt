@@ -18,6 +18,8 @@ add_library(choreo_document_core
     src/constraints/max_angular_velocity.cpp
     src/constraints/max_linear_acceleration.cpp
     src/constraints/max_linear_velocity.cpp
+    src/constraints/point_at.cpp
+    src/constraints/stop_point.cpp
     src/differential_wheels.cpp
     src/event_marker.cpp
     src/event_marker_data.cpp

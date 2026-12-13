@@ -9,33 +9,6 @@
 
 namespace choreo::document::constraints {
 
-void to_json(wpi::util::json& json, const StopPoint&) {
-  json = wpi::util::json::object("type", "StopPoint");
-}
-
-void from_json(const wpi::util::json& json, StopPoint&) {
-  detail::CheckProperties(json, {"type"});
-  if (json.at("type").get_string() != "StopPoint") {
-    throw std::invalid_argument("invalid constraint type");
-  }
-}
-
-void to_json(wpi::util::json& json, const PointAt& value) {
-  json = wpi::util::json::object("type", "PointAt", "target", value.target,
-                                 "tolerance", value.tolerance, "heading",
-                                 value.heading);
-}
-
-void from_json(const wpi::util::json& json, PointAt& value) {
-  detail::CheckProperties(json, {"type", "target", "tolerance", "heading"});
-  if (json.at("type").get_string() != "PointAt") {
-    throw std::invalid_argument("invalid constraint type");
-  }
-  value = {json.at("target").get<TranslationExpression>(),
-           json.at("tolerance").get<Expression<dimension::Angle>>(),
-           json.at("heading").get<RotationExpression>()};
-}
-
 void to_json(wpi::util::json& json, const Constraint& value) {
   detail::CheckUuid(value.uuid);
   if (value.to && std::holds_alternative<StopPoint>(value.data)) {

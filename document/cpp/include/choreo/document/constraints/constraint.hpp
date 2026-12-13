@@ -10,23 +10,11 @@
 #include "choreo/document/constraints/max_angular_velocity.hpp"
 #include "choreo/document/constraints/max_linear_acceleration.hpp"
 #include "choreo/document/constraints/max_linear_velocity.hpp"
+#include "choreo/document/constraints/point_at.hpp"
+#include "choreo/document/constraints/stop_point.hpp"
 #include "choreo/document/waypoint_id.hpp"
 
 namespace choreo::document::constraints {
-
-struct StopPoint {};
-
-void to_json(wpi::util::json& json, const StopPoint& value);
-void from_json(const wpi::util::json& json, StopPoint& value);
-
-struct PointAt {
-  TranslationExpression target;
-  Expression<dimension::Angle> tolerance;
-  RotationExpression heading;
-};
-
-void to_json(wpi::util::json& json, const PointAt& value);
-void from_json(const wpi::util::json& json, PointAt& value);
 
 using ConstraintData =
     std::variant<MaxLinearVelocity, MaxAngularVelocity, HeadingConstraint,

@@ -1,9 +1,12 @@
 #include <exception>
+#include <iostream>
 #include <variant>
 
 #include <wpi/util/json.hpp>
 
 #include "choreo/document/constraints/constraint.hpp"
+#include "choreo/document/constraints/point_at.hpp"
+#include "choreo/document/constraints/stop_point.hpp"
 #include "choreo/document/trajectory.hpp"
 
 #if defined(CHOREO_CONSUMER_APP)
@@ -13,6 +16,18 @@
 int main() {
 #if !defined(CHOREO_CONSUMER_APP)
   try {
+    const auto point = wpi::util::json::parse_or_throw(R"({
+      "type":"PointAt","target":{"exp":"target","val":null},
+      "tolerance":{"exp":"1 rad","val":1},
+      "heading":{"exp":"heading","val":null}
+    })");
+    const auto serialized =
+        wpi::util::json{point.get<choreo::document::constraints::PointAt>()};
+    if (wpi::util::json::parse_or_throw(serialized.to_string()) !=
+        wpi::util::json::parse_or_throw(point.to_string())) {
+      std::cerr << "PointAt did not round-trip\n";
+      return 1;
+    }
     const auto constraint =
         wpi::util::json::parse_or_throw(R"({
       "uuid":"00000000-0000-4000-8000-000000000001",
@@ -23,7 +38,8 @@ int main() {
             constraint.data)) {
       return 1;
     }
-  } catch (const std::exception&) {
+  } catch (const std::exception& error) {
+    std::cerr << error.what() << '\n';
     return 1;
   }
 #endif
