@@ -52,7 +52,9 @@ const fromStringCases = names
       `  if (value == ${JSON.stringify(values[index])}) {\n    return CodeGenLanguage::${name};\n  }`
   )
   .join("\n");
-const generated = `// Generated from document/project.schema.json. Do not edit by hand.
+const generated = `// Copyright (c) Choreo contributors
+
+// Generated from document/project.schema.json. Do not edit by hand.
 
 #pragma once
 

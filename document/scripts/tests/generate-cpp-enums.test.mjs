@@ -50,6 +50,7 @@ test("C++ enum generation follows the schema and rejects stale output", async ()
       join(root, "cpp/include/choreo/document/codegen_language.hpp"),
       "utf8"
     );
+    assert.match(output, /\/\/ Copyright \(c\) Choreo contributors/);
     assert.match(output, /case CodeGenLanguage::Rust:\s+return "Rust";/);
     assert.match(
       output,
