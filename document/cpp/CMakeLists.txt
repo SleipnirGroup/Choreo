@@ -26,7 +26,6 @@ add_library(choreo_document_core
     src/parameters.cpp
     src/project.cpp
     src/robot_config.cpp
-    src/robot_trajectory.cpp
     src/swerve_wheels.cpp
     src/trajectory.cpp
     src/trajectory_output.cpp

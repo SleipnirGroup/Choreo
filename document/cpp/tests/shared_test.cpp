@@ -10,7 +10,6 @@
 #include <utility>
 
 #include "choreo/document/document.hpp"
-#include "choreo/document/robot_trajectory.hpp"
 
 using wpi::util::json;
 
@@ -298,9 +297,6 @@ int main(int argc, char** argv) {
               normalizedDifferential.events[0].from.targetTime ==
                   wpi::units::second_t{0.5},
           "differential timestamps must share the sample time origin");
-    Check(choreo::document::LoadRobotTrajectory(trajectory.to_string())
-              .events.empty(),
-          "disabled markers must not trigger");
     invalid = marker;
     invalid["name"] = " Intake";
     Rejects<choreo::document::EventMarker>(invalid);

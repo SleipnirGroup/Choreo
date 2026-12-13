@@ -32,10 +32,9 @@ ctest --test-dir build\document -C Release --output-on-failure
 ```
 
 The shared test emits project and trajectory fixtures. The schema test validates
-the emitted JSON against the same schemas as the application.
-`LoadRobotTrajectory` rejects missing output, excludes disabled markers and
-reports unresolved enabled markers. Samples are normalized to start at zero;
-sorting that changes split membership or split-boundary identity is rejected.
+the emitted JSON against the same schemas as the application. Output samples
+are normalized to start at zero; sorting that changes split membership or
+split-boundary identity is rejected.
 
 ## Schema Change Notes
 
