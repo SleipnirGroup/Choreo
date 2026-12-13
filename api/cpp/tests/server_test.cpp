@@ -1,3 +1,5 @@
+// Copyright (c) Choreo contributors
+
 #include "choreo/api/server.hpp"
 
 #include <atomic>

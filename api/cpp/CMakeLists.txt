@@ -3,7 +3,11 @@ project(choreo_api LANGUAGES CXX)
 
 include(CTest)
 include(FetchContent)
-option(CHOREO_WPILIB_SOURCE_BUILD "Build native server networking dependencies" ON)
+option(
+    CHOREO_WPILIB_SOURCE_BUILD
+    "Build native server networking dependencies"
+    ON
+)
 include("${CMAKE_CURRENT_LIST_DIR}/../../cmake/FetchWPILib.cmake")
 include("${CMAKE_CURRENT_LIST_DIR}/../../cmake/CopyRuntimeDlls.cmake")
 if(PROJECT_IS_TOP_LEVEL)

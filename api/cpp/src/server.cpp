@@ -1,3 +1,5 @@
+// Copyright (c) Choreo contributors
+
 #include "choreo/api/server.hpp"
 
 #include <algorithm>
@@ -9,6 +11,7 @@
 #include <filesystem>
 #include <format>
 #include <fstream>
+#include <functional>
 #include <iterator>
 #include <map>
 #include <memory>
@@ -711,10 +714,9 @@ struct ApiServer::Impl : public std::enable_shared_from_this<ApiServer::Impl> {
       : wpi::net::HttpWebSocketServerConnection<ClientConnection> {
     ClientConnection(std::shared_ptr<wpi::net::uv::Stream> stream,
                      std::weak_ptr<Impl> owner, std::size_t maxBodyBytes)
-        : HttpWebSocketServerConnection{std::move(stream),
-                                        std::initializer_list<
-                                            std::string_view>{},
-                                        wpi::net::uv::Timer::Time{10}},
+        : HttpWebSocketServerConnection{
+              std::move(stream), std::initializer_list<std::string_view>{},
+              wpi::net::uv::Timer::Time{10}},
           impl{std::move(owner)},
           bodyLimit{maxBodyBytes} {
       m_request.messageBegin.connect([this] {
