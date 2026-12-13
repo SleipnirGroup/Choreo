@@ -1,3 +1,5 @@
+// Copyright (c) Choreo contributors
+
 #include "choreo/document/parameters.hpp"
 
 #include <utility>

@@ -1,3 +1,5 @@
+// Copyright (c) Choreo contributors
+
 // Generated from document/project.schema.json. Do not edit by hand.
 
 #pragma once

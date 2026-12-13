@@ -1,3 +1,5 @@
+// Copyright (c) Choreo contributors
+
 #include "choreo/document/trajectory_output.hpp"
 
 #include <algorithm>
@@ -7,6 +9,7 @@
 #include <stdexcept>
 #include <type_traits>
 #include <utility>
+#include <vector>
 
 #include "choreo/document/json_validation.hpp"
 

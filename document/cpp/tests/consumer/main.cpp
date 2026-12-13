@@ -1,3 +1,5 @@
+// Copyright (c) Choreo contributors
+
 #include <exception>
 #include <iostream>
 #include <variant>

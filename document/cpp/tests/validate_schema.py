@@ -22,7 +22,9 @@ def main() -> None:
         ("project.schema.json", "schema-project.json"),
         ("trajectory.schema.json", "schema-trajectory.json"),
     ):
-        document = json.loads((args.build_directory / document_name).read_text(encoding="utf-8"))
+        document = json.loads(
+            (args.build_directory / document_name).read_text(encoding="utf-8")
+        )
         validator = Draft202012Validator(
             schemas[schema_name],
             registry=registry,

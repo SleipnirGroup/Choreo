@@ -1,3 +1,5 @@
+// Copyright (c) Choreo contributors
+
 #include "choreo/document/constraints/heading_constraint.hpp"
 
 #include <stdexcept>

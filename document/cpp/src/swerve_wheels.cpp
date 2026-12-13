@@ -1,3 +1,5 @@
+// Copyright (c) Choreo contributors
+
 #include "choreo/document/swerve_wheels.hpp"
 
 #include "choreo/document/json_validation.hpp"

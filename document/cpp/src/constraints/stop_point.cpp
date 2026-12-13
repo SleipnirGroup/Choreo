@@ -1,3 +1,5 @@
+// Copyright (c) Choreo contributors
+
 #include "choreo/document/constraints/stop_point.hpp"
 
 #include <stdexcept>

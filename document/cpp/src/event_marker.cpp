@@ -1,7 +1,10 @@
+// Copyright (c) Choreo contributors
+
 #include "choreo/document/event_marker.hpp"
 
 #include <cctype>
 #include <stdexcept>
+#include <string>
 #include <utility>
 
 #include "choreo/document/json_validation.hpp"

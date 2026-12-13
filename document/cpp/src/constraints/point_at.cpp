@@ -1,3 +1,5 @@
+// Copyright (c) Choreo contributors
+
 #include "choreo/document/constraints/point_at.hpp"
 
 #include <stdexcept>

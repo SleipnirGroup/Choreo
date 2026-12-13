@@ -1,3 +1,5 @@
+// Copyright (c) Choreo contributors
+
 #include "choreo/document/robot_config.hpp"
 
 #include "choreo/document/json_validation.hpp"

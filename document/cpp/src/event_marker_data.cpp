@@ -1,3 +1,5 @@
+// Copyright (c) Choreo contributors
+
 #include "choreo/document/event_marker_data.hpp"
 
 #include <cmath>

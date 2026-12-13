@@ -1,3 +1,5 @@
+// Copyright (c) Choreo contributors
+
 #include "choreo/document/constraints/max_linear_velocity.hpp"
 
 #include <stdexcept>

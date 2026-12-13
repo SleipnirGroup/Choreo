@@ -1,3 +1,5 @@
+// Copyright (c) Choreo contributors
+
 #include "choreo/document/codegen_config.hpp"
 
 #include <filesystem>

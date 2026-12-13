@@ -1,6 +1,9 @@
+// Copyright (c) Choreo contributors
+
 #include "choreo/document/waypoint_id.hpp"
 
 #include <stdexcept>
+#include <string>
 
 #include "choreo/document/json_validation.hpp"
 
