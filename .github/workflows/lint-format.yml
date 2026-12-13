@@ -56,7 +56,7 @@ jobs:
         with:
           python-version: 3.14
 
-      - run: pip install wpiformat==2026.76
+      - run: pip install wpiformat==2026.79
 
       # - name: Install Rust nightly
       #   run: rustup toolchain install nightly --profile minimal --component clippy,rustfmt
@@ -131,7 +131,7 @@ jobs:
         with:
           python-version: 3.14
 
-      - run: pip install wpiformat==2026.76
+      - run: pip install clang-tidy==23.1.4 "ctcache @ git+https://github.com/matus-chochlik/ctcache@2cb1c2bdd86f5e56a9044908f7c36a8a04a30ca2"
 
       - name: Create compile_commands.json
         working-directory: choreolib
@@ -140,13 +140,40 @@ jobs:
           ../.github/workflows/fix_compile_commands.py build/TargetedCompileCommands/linuxx86-64release/compile_commands.json
           ../.github/workflows/fix_compile_commands.py build/TargetedCompileCommands/linuxx86-64debug/compile_commands.json
 
+      # ctcache doesn't hash the clang-tidy version, so the cache key does
+      - name: Get clang-tidy version
+        id: clang-tidy
+        run: echo "version=$(clang-tidy --version | sha256sum | cut -c1-16)" >> $GITHUB_OUTPUT
+
+      - name: Restore ctcache
+        uses: actions/cache/restore@v6
+        with:
+          path: ${{ runner.temp }}/ctcache
+          key: ctcache-choreolib-${{ steps.clang-tidy.outputs.version }}-${{ hashFiles('.github/workflows/lint-format.yml') }}-${{ github.sha }}
+          restore-keys: ctcache-choreolib-${{ steps.clang-tidy.outputs.version }}-${{ hashFiles('.github/workflows/lint-format.yml') }}-
+
+      # Each build type has its own cache directory because run_clang_tidy.py
+      # deletes the entries its run didn't use
       - name: Run clang-tidy debug
         working-directory: choreolib
-        run: wpiformat -f . -no-format -tidy-all -compile-commands=build/TargetedCompileCommands/linuxx86-64debug
+        run: ../run_clang_tidy.py -p build/TargetedCompileCommands/linuxx86-64debug
+        env:
+          CTCACHE_DIR: ${{ runner.temp }}/ctcache/debug
 
       - name: Run clang-tidy release
+        if: ${{ !cancelled() }}
         working-directory: choreolib
-        run: wpiformat -f . -no-format -tidy-all -compile-commands=build/TargetedCompileCommands/linuxx86-64release
+        run: ../run_clang_tidy.py -p build/TargetedCompileCommands/linuxx86-64release
+        env:
+          CTCACHE_DIR: ${{ runner.temp }}/ctcache/release
+
+      # Clean files stay cached even if other files have findings
+      - name: Save ctcache
+        if: ${{ !cancelled() }}
+        uses: actions/cache/save@v6
+        with:
+          path: ${{ runner.temp }}/ctcache
+          key: ctcache-choreolib-${{ steps.clang-tidy.outputs.version }}-${{ hashFiles('.github/workflows/lint-format.yml') }}-${{ github.sha }}
 
   trajoptlib-tidy:
     name: "TrajoptLib clang-tidy"
@@ -175,16 +202,39 @@ jobs:
           sudo ./llvm.sh 23 all
           sudo update-alternatives --install /usr/bin/clang clang /usr/bin/clang-23 200
           sudo update-alternatives --install /usr/bin/clang++ clang++ /usr/bin/clang++-23 200
+          sudo update-alternatives --install /usr/bin/clang-tidy clang-tidy /usr/bin/clang-tidy-23 200
           echo "CC=clang" >> $GITHUB_ENV
           echo "CXX=clang++" >> $GITHUB_ENV
           echo "CXXFLAGS=-stdlib=libc++" >> $GITHUB_ENV
 
-      - run: pip install wpiformat==2026.76
+      - run: pip install "ctcache @ git+https://github.com/matus-chochlik/ctcache@2cb1c2bdd86f5e56a9044908f7c36a8a04a30ca2"
 
       - name: Create compile_commands.json
         run: cmake -B build -S . -DCMAKE_EXPORT_COMPILE_COMMANDS=YES
         working-directory: trajoptlib
 
+      # ctcache doesn't hash the clang-tidy version, so the cache key does
+      - name: Get clang-tidy version
+        id: clang-tidy
+        run: echo "version=$(clang-tidy --version | sha256sum | cut -c1-16)" >> $GITHUB_OUTPUT
+
+      - name: Restore ctcache
+        uses: actions/cache/restore@v6
+        with:
+          path: ${{ runner.temp }}/ctcache
+          key: ctcache-trajoptlib-${{ steps.clang-tidy.outputs.version }}-${{ hashFiles('.github/workflows/lint-format.yml') }}-${{ github.sha }}
+          restore-keys: ctcache-trajoptlib-${{ steps.clang-tidy.outputs.version }}-${{ hashFiles('.github/workflows/lint-format.yml') }}-
+
       - name: Run clang-tidy
-        run: wpiformat -f . -no-format -tidy-all -compile-commands=build -tidy-extra-args std=c++23
+        run: ../run_clang_tidy.py -p build --extra-arg=-std=c++23
         working-directory: trajoptlib
+        env:
+          CTCACHE_DIR: ${{ runner.temp }}/ctcache
+
+      # Clean files stay cached even if other files have findings
+      - name: Save ctcache
+        if: ${{ !cancelled() }}
+        uses: actions/cache/save@v6
+        with:
+          path: ${{ runner.temp }}/ctcache
+          key: ctcache-trajoptlib-${{ steps.clang-tidy.outputs.version }}-${{ hashFiles('.github/workflows/lint-format.yml') }}-${{ github.sha }}

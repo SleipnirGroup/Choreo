@@ -5,7 +5,7 @@
 #include <concepts>
 #include <variant>
 
-#include <sleipnir/autodiff/variable.hpp>
+#include <sleipnir/autodiff/real.hpp>
 #include <sleipnir/optimization/problem.hpp>
 
 #include "trajopt/constraint/angular_velocity_max_magnitude_constraint.hpp"
@@ -31,9 +31,9 @@ template <typename T>
 concept ConstraintLike =
     requires(T self, slp::Problem<double>& problem, const Pose2v<double>& pose,
              const Translation2v<double>& linear_velocity,
-             const slp::Variable<double>& angular_velocity,
+             const slp::Real<double>& angular_velocity,
              const Translation2v<double>& linear_acceleration,
-             const slp::Variable<double>& angular_acceleration) {
+             const slp::Real<double>& angular_acceleration) {
       {
         self.apply(problem, pose, linear_velocity, angular_velocity,
                    linear_acceleration, angular_acceleration)

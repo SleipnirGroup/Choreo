@@ -5,7 +5,7 @@
 #include <type_traits>
 #include <utility>
 
-#include <sleipnir/autodiff/variable.hpp>
+#include <sleipnir/autodiff/real.hpp>
 #include <sleipnir/util/concepts.hpp>
 
 #include "trajopt/geometry/rotation2.hpp"
@@ -81,7 +81,7 @@ class Pose2 {
 using Pose2d = Pose2<double>;
 
 template <typename Scalar>
-using Pose2v = Pose2<slp::Variable<Scalar>>;
+using Pose2v = Pose2<slp::Real<Scalar>>;
 
 template <typename LHS, typename RHS>
   requires slp::SleipnirType<LHS> && (!slp::SleipnirType<RHS>)
