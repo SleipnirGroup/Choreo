@@ -107,6 +107,7 @@ jobs:
       - name: Check generated document types
         run: |
           pnpm --filter @choreo/document check-generated
+          pnpm --filter @choreo/document test-codegen
           pnpm --filter @choreo/document typecheck
       - run: npx tsc
 

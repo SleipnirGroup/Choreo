@@ -219,6 +219,7 @@
         "language": {
           "type": "string",
           "enum": ["Java", "C++", "Python"],
+          "x-choreo-cpp-enum-names": ["Java", "Cpp", "Python"],
           "description": "The single selected code-generation target language."
         },
         "namespace": {

@@ -19,6 +19,8 @@ these types do not implement application-side evaluation, autosave or codegen.
 - Outputs use `Holonomic` or `Differential` samples and one positive interval
   count per snapshot segment. Markers have an `enabled` flag, not command trees.
 - Readers reject other schema versions; there is no v3 migration.
+- The code-generation language enum is generated from `project.schema.json`.
+  Regenerate it with `pnpm --filter @choreo/document generate` after changes.
 
 With a supported C++23 compiler and Python's `jsonschema` and `referencing`
 packages:

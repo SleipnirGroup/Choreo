@@ -252,9 +252,9 @@ run `python -m unittest discover -s document\tests`. These tests check schema
 shapes and references; they do not implement or test the runtime requirements
 above.
 
-The TypeScript document types are generated from `document/schema.json` and
-its referenced schemas. After changing a schema, run
-`pnpm --filter @choreo/document generate` and commit the generated types.
+The TypeScript document types and C++ code-generation language enum are
+generated from the document schemas. After changing a schema, run
+`pnpm --filter @choreo/document generate` and commit the generated files.
 Run `pnpm --filter @choreo/document check-generated` and
 `pnpm --filter @choreo/document typecheck` to verify them. Update the schema
 version constants when the corresponding schema versions change. TypeScript

@@ -7,6 +7,7 @@
 #include <stdexcept>
 #include <string>
 #include <type_traits>
+#include <utility>
 
 #include "choreo/document/document.hpp"
 #include "choreo/document/robot_trajectory.hpp"
@@ -153,6 +154,34 @@ int main(int argc, char** argv) {
     project["codegen"] =
         json::object("root", "../src/main/java", "language", "Java", "genVars",
                      true, "genTrajData", false);
+    using choreo::document::CodeGenConfig;
+    using choreo::document::CodeGenLanguage;
+    for (const auto& [name, language] :
+         {std::pair{"Java", CodeGenLanguage::Java},
+          std::pair{"C++", CodeGenLanguage::Cpp},
+          std::pair{"Python", CodeGenLanguage::Python}}) {
+      auto codegen = project["codegen"];
+      codegen["language"] = name;
+      const auto parsed = codegen.get<CodeGenConfig>();
+      Check(parsed.language == language && json{parsed} == codegen,
+            "code generation language must round-trip through its enum");
+    }
+    invalid = project["codegen"];
+    invalid["language"] = "Rust";
+    Rejects<CodeGenConfig>(invalid);
+    invalid = project["codegen"];
+    invalid.erase("language");
+    Rejects<CodeGenConfig>(invalid);
+    CodeGenConfig unspecified;
+    unspecified.root = "generated";
+    bool rejectedUnspecified = false;
+    try {
+      unspecified.ToJson();
+    } catch (const std::invalid_argument&) {
+      rejectedUnspecified = true;
+    }
+    Check(rejectedUnspecified,
+          "unspecified code generation language must fail");
     Check(RoundTrips<choreo::document::Project>(project),
           "evaluated config and codegen must round-trip");
 

@@ -10,13 +10,12 @@ namespace choreo::document {
 wpi::util::json CodeGenConfig::ToJson() const {
   const std::filesystem::path path{root};
   if (root.empty() || path.is_absolute() || path.has_root_name() ||
-      (language != "Java" && language != "C++" && language != "Python") ||
       (namespaceOverride && namespaceOverride->empty())) {
     throw std::invalid_argument("invalid code generation settings");
   }
-  auto json =
-      wpi::util::json::object("root", root, "language", language, "genVars",
-                              genVars, "genTrajData", genTrajData);
+  auto json = wpi::util::json::object(
+      "root", root, "language", CodeGenLanguageToString(language), "genVars",
+      genVars, "genTrajData", genTrajData);
   if (namespaceOverride) {
     json["namespace"] = *namespaceOverride;
   }
@@ -31,7 +30,7 @@ CodeGenConfig CodeGenConfig::FromJson(const wpi::util::json& json) {
                                  "genTrajData", "useChoreoLib"});
   CodeGenConfig result;
   result.root = json.at("root").get_string();
-  result.language = json.at("language").get_string();
+  result.language = CodeGenLanguageFromString(json.at("language").get_string());
   result.genVars = json.at("genVars").get_bool();
   result.genTrajData = json.at("genTrajData").get_bool();
   if (json.contains("namespace")) {

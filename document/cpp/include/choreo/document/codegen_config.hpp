@@ -3,11 +3,14 @@
 #include <string>
 
 #include <wpi/util/json.hpp>
+
+#include "choreo/document/codegen_language.hpp"
+
 namespace choreo::document {
 class CodeGenConfig {
  public:
   std::string root;
-  std::string language;
+  CodeGenLanguage language = CodeGenLanguage::Unspecified;
   std::optional<std::string> namespaceOverride;
   bool genVars = false;
   bool genTrajData = false;
