@@ -18,7 +18,7 @@ void from_json(const wpi::util::json& json, Parameters& value) {
     result.waypoints.push_back(waypoint.get<Waypoint>());
   }
   for (const auto& constraint : json.at("constraints").get_array()) {
-    result.constraints.push_back(constraint.get<Constraint>());
+    result.constraints.push_back(constraint.get<constraints::Constraint>());
   }
   result.targetDt = json.at("targetDt").get<Expression<dimension::Time>>();
   value = std::move(result);

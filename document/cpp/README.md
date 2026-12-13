@@ -16,6 +16,8 @@ these types do not implement application-side evaluation, autosave or codegen.
   JSON representation remains numeric SI values. Gearing and friction
   coefficient are dimensionless.
 - `PointAt` uses a field-frame translation and a robot-local rotation.
+- Constraint types are in `choreo::document::constraints`, with headers under
+  `choreo/document/constraints/`.
 - Outputs use `Holonomic` or `Differential` samples and one positive interval
   count per snapshot segment. Markers have an `enabled` flag, not command trees.
 - Readers reject other schema versions; there is no v3 migration.

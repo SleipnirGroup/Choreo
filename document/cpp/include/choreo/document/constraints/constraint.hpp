@@ -6,13 +6,13 @@
 #include <string>
 #include <variant>
 
-#include "choreo/document/heading_constraint.hpp"
-#include "choreo/document/max_angular_velocity.hpp"
-#include "choreo/document/max_linear_acceleration.hpp"
-#include "choreo/document/max_linear_velocity.hpp"
+#include "choreo/document/constraints/heading_constraint.hpp"
+#include "choreo/document/constraints/max_angular_velocity.hpp"
+#include "choreo/document/constraints/max_linear_acceleration.hpp"
+#include "choreo/document/constraints/max_linear_velocity.hpp"
 #include "choreo/document/waypoint_id.hpp"
 
-namespace choreo::document {
+namespace choreo::document::constraints {
 
 struct StopPoint {};
 
@@ -44,4 +44,4 @@ class Constraint {
 void to_json(wpi::util::json& json, const Constraint& value);
 void from_json(const wpi::util::json& json, Constraint& value);
 
-}  // namespace choreo::document
+}  // namespace choreo::document::constraints

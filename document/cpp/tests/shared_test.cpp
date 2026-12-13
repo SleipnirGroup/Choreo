@@ -221,14 +221,28 @@ int main(int argc, char** argv) {
                                   json::object("radians", 0)),
                      "tolerance", json::object("exp", "1 deg", "val", 0.02)));
     params["constraints"] = std::vector<json>{point};
-    Check(RoundTrips<choreo::document::Constraint>(point),
+    Check(RoundTrips<choreo::document::constraints::Constraint>(point),
           "PointAt must use target translation and local heading");
+    const auto scalar = json::object("exp", "1", "val", 1);
+    for (const auto& data : std::vector<json>{
+             json::object("type", "StopPoint"),
+             json::object("type", "MaxLinearVelocity", "max", scalar),
+             json::object("type", "MaxLinearAcceleration", "max", scalar),
+             json::object("type", "MaxAngularVelocity", "max", scalar),
+             json::object("type", "Heading", "heading",
+                          point.at("data").at("heading"), "tolerance",
+                          scalar)}) {
+      auto constraint = point;
+      constraint["data"] = data;
+      Check(RoundTrips<choreo::document::constraints::Constraint>(constraint),
+            "constraint variants must round-trip in their new namespace");
+    }
     invalid = point;
     invalid["data"]["flip"] = true;
-    Rejects<choreo::document::Constraint>(invalid);
+    Rejects<choreo::document::constraints::Constraint>(invalid);
     invalid = point;
     invalid["data"] = json::object("type", "KeepInCircle");
-    Rejects<choreo::document::Constraint>(invalid);
+    Rejects<choreo::document::constraints::Constraint>(invalid);
     const auto velocity = json::object("vx", 0, "vy", 0, "omega", 0);
     const auto acceleration = json::object("ax", 0, "ay", 0, "alpha", 0);
     auto sample = json::object("time", 0, "pose", pose, "velocity", velocity,

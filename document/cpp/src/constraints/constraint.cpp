@@ -1,13 +1,13 @@
 // Copyright (c) Choreo contributors
 
-#include "choreo/document/constraint.hpp"
+#include "choreo/document/constraints/constraint.hpp"
 
 #include <stdexcept>
 #include <utility>
 
 #include "choreo/document/json_validation.hpp"
 
-namespace choreo::document {
+namespace choreo::document::constraints {
 
 void to_json(wpi::util::json& json, const StopPoint&) {
   json = wpi::util::json::object("type", "StopPoint");
@@ -84,4 +84,4 @@ void from_json(const wpi::util::json& json, Constraint& value) {
   value = std::move(result);
 }
 
-}  // namespace choreo::document
+}  // namespace choreo::document::constraints

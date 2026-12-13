@@ -1,12 +1,12 @@
 // Copyright (c) Choreo contributors
 
-#include "choreo/document/max_linear_acceleration.hpp"
+#include "choreo/document/constraints/max_linear_acceleration.hpp"
 
 #include <stdexcept>
 
 #include "choreo/document/json_validation.hpp"
 
-namespace choreo::document {
+namespace choreo::document::constraints {
 
 void to_json(wpi::util::json& json, const MaxLinearAcceleration& value) {
   json = wpi::util::json::object("type", "MaxLinearAcceleration", "max",
@@ -21,4 +21,4 @@ void from_json(const wpi::util::json& json, MaxLinearAcceleration& value) {
   value = {json.at("max").get<Expression<dimension::LinearAcceleration>>()};
 }
 
-}  // namespace choreo::document
+}  // namespace choreo::document::constraints

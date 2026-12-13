@@ -4,7 +4,7 @@
 
 #include "choreo/document/expression.hpp"
 
-namespace choreo::document {
+namespace choreo::document::constraints {
 
 class MaxLinearAcceleration {
  public:
@@ -14,4 +14,4 @@ class MaxLinearAcceleration {
 void to_json(wpi::util::json& json, const MaxLinearAcceleration& value);
 void from_json(const wpi::util::json& json, MaxLinearAcceleration& value);
 
-}  // namespace choreo::document
+}  // namespace choreo::document::constraints

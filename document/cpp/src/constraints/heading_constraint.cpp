@@ -1,10 +1,10 @@
-#include "choreo/document/heading_constraint.hpp"
+#include "choreo/document/constraints/heading_constraint.hpp"
 
 #include <stdexcept>
 
 #include "choreo/document/json_validation.hpp"
 
-namespace choreo::document {
+namespace choreo::document::constraints {
 
 void to_json(wpi::util::json& json, const HeadingConstraint& value) {
   json = wpi::util::json::object("type", "Heading", "heading", value.heading,
@@ -20,4 +20,4 @@ void from_json(const wpi::util::json& json, HeadingConstraint& value) {
            json.at("tolerance").get<Expression<dimension::Angle>>()};
 }
 
-}  // namespace choreo::document
+}  // namespace choreo::document::constraints

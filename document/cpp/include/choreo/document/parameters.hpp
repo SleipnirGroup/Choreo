@@ -2,7 +2,7 @@
 
 #include <vector>
 
-#include "choreo/document/constraint.hpp"
+#include "choreo/document/constraints/constraint.hpp"
 #include "choreo/document/waypoint.hpp"
 
 namespace choreo::document {
@@ -10,7 +10,7 @@ namespace choreo::document {
 class Parameters {
  public:
   std::vector<Waypoint> waypoints;
-  std::vector<Constraint> constraints;
+  std::vector<constraints::Constraint> constraints;
   Expression<dimension::Time> targetDt;
 };
 

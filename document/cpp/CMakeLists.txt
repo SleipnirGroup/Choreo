@@ -13,14 +13,14 @@ endif()
 
 add_library(choreo_document_core
     src/codegen_config.cpp
-    src/constraint.cpp
+    src/constraints/constraint.cpp
+    src/constraints/heading_constraint.cpp
+    src/constraints/max_angular_velocity.cpp
+    src/constraints/max_linear_acceleration.cpp
+    src/constraints/max_linear_velocity.cpp
     src/differential_wheels.cpp
     src/event_marker.cpp
     src/event_marker_data.cpp
-    src/heading_constraint.cpp
-    src/max_angular_velocity.cpp
-    src/max_linear_acceleration.cpp
-    src/max_linear_velocity.cpp
     src/mecanum_wheels.cpp
     src/motor_config.cpp
     src/parameters.cpp

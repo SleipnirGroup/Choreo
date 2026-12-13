@@ -1,10 +1,10 @@
-#include "choreo/document/max_angular_velocity.hpp"
+#include "choreo/document/constraints/max_angular_velocity.hpp"
 
 #include <stdexcept>
 
 #include "choreo/document/json_validation.hpp"
 
-namespace choreo::document {
+namespace choreo::document::constraints {
 
 void to_json(wpi::util::json& json, const MaxAngularVelocity& value) {
   json =
@@ -19,4 +19,4 @@ void from_json(const wpi::util::json& json, MaxAngularVelocity& value) {
   value = {json.at("max").get<Expression<dimension::AngularVelocity>>()};
 }
 
-}  // namespace choreo::document
+}  // namespace choreo::document::constraints
