@@ -3,6 +3,15 @@
   "version": "0.0.0",
   "private": true,
   "type": "module",
+  "scripts": {
+    "generate": "node scripts/generate-types.mjs",
+    "check-generated": "node scripts/generate-types.mjs --check",
+    "typecheck": "tsc --noEmit -p tsconfig.json"
+  },
+  "devDependencies": {
+    "json-schema-to-typescript": "15.0.4",
+    "typescript": "^6.0.3"
+  },
   "exports": {
     ".": "./src/index.ts",
     "./constraints": "./src/constraints.ts",

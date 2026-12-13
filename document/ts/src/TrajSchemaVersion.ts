@@ -1,1 +1,1 @@
-export const TRAJ_SCHEMA_VERSION = 3;
+export const TRAJ_SCHEMA_VERSION = 4;

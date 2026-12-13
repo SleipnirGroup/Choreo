@@ -104,6 +104,10 @@ jobs:
           cache: "pnpm"
 
       - run: pnpm install
+      - name: Check generated document types
+        run: |
+          pnpm --filter @choreo/document check-generated
+          pnpm --filter @choreo/document typecheck
       - run: npx tsc
 
   choreolib-tidy:

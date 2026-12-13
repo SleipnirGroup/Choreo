@@ -3,6 +3,7 @@ allowBuilds:
 
 packages:
   - "."
+  - "document/ts"
   - "expression/ui"
   - "expression/types"
   - "expression/language"
