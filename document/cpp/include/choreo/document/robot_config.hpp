@@ -1,4 +1,9 @@
 #pragma once
+
+#include <wpi/units/length.hpp>
+#include <wpi/units/mass.hpp>
+#include <wpi/units/moment_of_inertia.hpp>
+
 #include "choreo/document/motor_config.hpp"
 #include "choreo/document/wheels.hpp"
 namespace choreo::document {
@@ -6,10 +11,10 @@ enum class DriveType { Swerve, Differential, Mecanum };
 class RobotConfig {
  public:
   DriveType driveType = DriveType::Swerve;
-  double mass = 0;
-  double inertia = 0;
+  wpi::units::kilogram_t mass{0};
+  wpi::units::kilogram_square_meter_t inertia{0};
   double gearing = 0;
-  double radius = 0;
+  wpi::units::meter_t radius{0};
   double cof = 0;
   Wheels wheels;
   wpi::math::Polygon2d bumpers;

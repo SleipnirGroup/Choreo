@@ -40,7 +40,7 @@ std::vector<std::uint32_t> ReadSplits(const json& value,
 }
 
 template <typename Sample, typename TrajectoryType>
-std::pair<TrajectoryType, double> ReadSamples(
+std::pair<TrajectoryType, wpi::units::second_t> ReadSamples(
     const json& serialized, const std::vector<std::uint32_t>& splits) {
   const auto& array = serialized.at("samples").get_array();
   if (array.empty()) {
@@ -105,12 +105,12 @@ std::pair<TrajectoryType, double> ReadSamples(
     }
   }
 
-  const double origin = samples[order.front()].time.value();
+  const auto origin = samples[order.front()].time;
   std::vector<Sample> sorted;
   sorted.reserve(samples.size());
   for (auto index : order) {
     auto sample = samples[index];
-    sample.time = wpi::units::second_t{sample.time.value() - origin};
+    sample.time -= origin;
     if (!std::isfinite(sample.time.value())) {
       throw std::invalid_argument("normalized sample timestamp must be finite");
     }
@@ -121,7 +121,8 @@ std::pair<TrajectoryType, double> ReadSamples(
 
 }  // namespace
 
-TrajectoryOutput ReadTrajectoryOutput(const json& serialized, double& origin) {
+TrajectoryOutput ReadTrajectoryOutput(const json& serialized,
+                                      wpi::units::second_t& origin) {
   detail::CheckProperties(serialized, {"sampleType", "waypoints", "intervals",
                                        "splits", "trajectory"});
   detail::CheckProperties(serialized.at("trajectory"), {"samples"});
@@ -129,7 +130,7 @@ TrajectoryOutput ReadTrajectoryOutput(const json& serialized, double& origin) {
   TrajectoryOutput result;
   result.splits = ReadSplits(serialized.at("splits"), samples.size());
   const auto sampleType = serialized.at("sampleType").get_string();
-  origin = 0;
+  origin = wpi::units::second_t{0};
   if (samples.empty()) {
     throw std::invalid_argument("generated trajectory has no samples");
   }
@@ -157,8 +158,8 @@ TrajectoryOutput ReadTrajectoryOutput(const json& serialized, double& origin) {
     throw std::invalid_argument("unsupported trajectory sample type");
   }
   for (const auto& time : serialized.at("waypoints").get_array()) {
-    const double normalized = time.get_number() - origin;
-    if (!std::isfinite(normalized)) {
+    const auto normalized = wpi::units::second_t{time.get_number()} - origin;
+    if (!std::isfinite(normalized.value())) {
       throw std::invalid_argument(
           "normalized waypoint timestamp must be finite");
     }
@@ -181,7 +182,12 @@ TrajectoryOutput ReadTrajectoryOutput(const json& serialized, double& origin) {
 }
 
 void to_json(json& serialized, const TrajectoryOutput& output) {
-  serialized = json::object("waypoints", output.waypoints, "intervals",
+  std::vector<double> waypoints;
+  waypoints.reserve(output.waypoints.size());
+  for (const auto time : output.waypoints) {
+    waypoints.push_back(time.value());
+  }
+  serialized = json::object("waypoints", waypoints, "intervals",
                             output.intervals, "splits", output.splits);
   std::visit(
       [&](const auto& trajectory) {
@@ -196,12 +202,12 @@ void to_json(json& serialized, const TrajectoryOutput& output) {
                                        : json::object("samples", json::array());
       },
       output.trajectory);
-  double origin;
+  wpi::units::second_t origin;
   ReadTrajectoryOutput(serialized, origin);
 }
 
 void from_json(const json& serialized, TrajectoryOutput& output) {
-  double origin;
+  wpi::units::second_t origin;
   output = ReadTrajectoryOutput(serialized, origin);
 }
 

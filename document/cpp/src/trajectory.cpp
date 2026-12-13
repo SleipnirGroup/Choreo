@@ -43,7 +43,7 @@ void from_json(const json& root, Trajectory& trajectory) {
     result.snapshot = root.at("snapshot").get<Parameters>();
   }
   result.params = root.at("params").get<Parameters>();
-  double origin = 0;
+  wpi::units::second_t origin{0};
   if (!root.at("output").is_null()) {
     result.output = ReadTrajectoryOutput(root.at("output"), origin);
   }
@@ -51,7 +51,7 @@ void from_json(const json& root, Trajectory& trajectory) {
     auto event = serializedEvent.get<EventMarker>();
     if (event.from.targetTime) {
       *event.from.targetTime -= origin;
-      if (!std::isfinite(*event.from.targetTime)) {
+      if (!std::isfinite(event.from.targetTime->value())) {
         throw std::invalid_argument("invalid event timestamp");
       }
     }

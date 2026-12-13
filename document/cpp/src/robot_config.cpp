@@ -5,7 +5,8 @@
 namespace choreo::document {
 
 wpi::util::json RobotConfig::ToJson() const {
-  for (const auto value : {mass, inertia, gearing, radius, cof}) {
+  for (const auto value :
+       {mass.value(), inertia.value(), gearing, radius.value(), cof}) {
     detail::CheckPositive(value);
   }
   const bool matches =
@@ -23,8 +24,9 @@ wpi::util::json RobotConfig::ToJson() const {
       driveType == DriveType::Swerve         ? "Swerve"
       : driveType == DriveType::Differential ? "Differential"
                                              : "Mecanum",
-      "mass", mass, "inertia", inertia, "gearing", gearing, "radius", radius,
-      "cof", cof, "wheels", wheels, "bumpers", polygon, "motor", motor);
+      "mass", mass.value(), "inertia", inertia.value(), "gearing", gearing,
+      "radius", radius.value(), "cof", cof, "wheels", wheels, "bumpers",
+      polygon, "motor", motor);
 }
 
 RobotConfig RobotConfig::FromJson(const wpi::util::json& json) {
@@ -42,10 +44,11 @@ RobotConfig RobotConfig::FromJson(const wpi::util::json& json) {
   } else {
     throw std::invalid_argument("unsupported drive type");
   }
-  result.mass = json.at("mass").get_number();
-  result.inertia = json.at("inertia").get_number();
+  result.mass = wpi::units::kilogram_t{json.at("mass").get_number()};
+  result.inertia =
+      wpi::units::kilogram_square_meter_t{json.at("inertia").get_number()};
   result.gearing = json.at("gearing").get_number();
-  result.radius = json.at("radius").get_number();
+  result.radius = wpi::units::meter_t{json.at("radius").get_number()};
   result.cof = json.at("cof").get_number();
   result.wheels = json.at("wheels").get<Wheels>();
   detail::CheckConvexPolygon(json.at("bumpers"));

@@ -6,11 +6,47 @@
 #include <iostream>
 #include <stdexcept>
 #include <string>
+#include <type_traits>
 
 #include "choreo/document/document.hpp"
 #include "choreo/document/robot_trajectory.hpp"
 
 using wpi::util::json;
+
+static_assert(std::is_same_v<decltype(choreo::document::RobotConfig::mass),
+                             wpi::units::kilogram_t>);
+static_assert(std::is_same_v<decltype(choreo::document::RobotConfig::inertia),
+                             wpi::units::kilogram_square_meter_t>);
+static_assert(std::is_same_v<decltype(choreo::document::RobotConfig::radius),
+                             wpi::units::meter_t>);
+static_assert(std::is_same_v<decltype(choreo::document::MotorConfig::freeSpeed),
+                             wpi::units::radians_per_second_t>);
+static_assert(
+    std::is_same_v<decltype(choreo::document::MotorConfig::stallTorque),
+                   wpi::units::newton_meter_t>);
+static_assert(
+    std::is_same_v<decltype(choreo::document::MotorConfig::kT),
+                   choreo::document::dimension::TorqueConstant::Value>);
+static_assert(
+    std::is_same_v<decltype(choreo::document::MotorConfig::kV),
+                   choreo::document::dimension::BackEmfConstant::Value>);
+static_assert(
+    std::is_same_v<decltype(choreo::document::MotorConfig::supplyLimit),
+                   wpi::units::ampere_t>);
+static_assert(
+    std::is_same_v<decltype(choreo::document::MotorConfig::statorLimit),
+                   wpi::units::ampere_t>);
+static_assert(
+    std::is_same_v<decltype(choreo::document::DifferentialWheels::trackwidth),
+                   wpi::units::meter_t>);
+static_assert(
+    std::is_same_v<decltype(choreo::document::EventMarkerData::targetTime),
+                   std::optional<wpi::units::second_t>>);
+static_assert(
+    std::is_same_v<decltype(choreo::document::TrajectoryOutput::waypoints),
+                   std::vector<wpi::units::second_t>>);
+static_assert(!wpi::units::traits::is_convertible_unit_t<
+              wpi::units::meter_t, wpi::units::second_t>::value);
 
 void Check(bool condition, const std::string& message) {
   if (!condition) {
@@ -83,6 +119,23 @@ int main(int argc, char** argv) {
         json::object("differential", json::object("trackwidth", 0.6));
     Check(RoundTrips<choreo::document::RobotConfig>(differential),
           "differential config must round-trip");
+    auto dimensionalConfig = differential.get<choreo::document::RobotConfig>();
+    dimensionalConfig.radius = wpi::units::centimeter_t{10};
+    dimensionalConfig.wheels.differential->trackwidth =
+        wpi::units::centimeter_t{60};
+    const json dimensionalJson{dimensionalConfig};
+    Check(dimensionalJson.at("radius").get_number() == 0.1 &&
+              dimensionalJson.at("wheels")
+                      .at("differential")
+                      .at("trackwidth")
+                      .get_number() == 0.6,
+          "config quantities must serialize as SI values");
+    invalid = differential;
+    invalid["wheels"]["differential"]["trackwidth"] = 0;
+    Rejects<choreo::document::RobotConfig>(invalid);
+    invalid = config;
+    invalid["motor"]["kV"] = 0;
+    Rejects<choreo::document::RobotConfig>(invalid);
     auto mecanum = config;
     mecanum["driveType"] = "Mecanum";
     const auto pose = json::parse_or_throw(
@@ -178,9 +231,44 @@ int main(int argc, char** argv) {
                      "Intake", "enabled", false, "from",
                      json::object("target", "first", "targetTime", 0, "offset",
                                   json::object("exp", "0 s", "val", 0)));
+    auto unresolvedMarker = marker;
+    unresolvedMarker["from"]["targetTime"] = nullptr;
+    Check(RoundTrips<choreo::document::EventMarker>(unresolvedMarker),
+          "unresolved marker timestamps must remain null");
     trajectory["events"] = std::vector<json>{marker};
     Check(RoundTrips<choreo::document::Trajectory>(trajectory),
           "generated trajectory must round-trip");
+    auto shifted = trajectory;
+    shifted["output"]["waypoints"] = std::vector<double>{5, 6};
+    shifted["output"]["trajectory"]["samples"][0]["time"] = 5;
+    shifted["output"]["trajectory"]["samples"][1]["time"] = 6;
+    shifted["events"][0]["from"]["targetTime"] = 5.5;
+    const auto normalized = shifted.get<choreo::document::Trajectory>();
+    Check(normalized.output->waypoints[0] == wpi::units::second_t{0} &&
+              normalized.output->waypoints[1] == wpi::units::second_t{1} &&
+              normalized.events[0].from.targetTime == wpi::units::second_t{0.5},
+          "waypoint and event times must share the sample time origin");
+    const json normalizedJson{normalized};
+    Check(normalizedJson.at("output").at("waypoints").at(1).get_number() == 1 &&
+              normalizedJson.at("events")
+                      .at(0)
+                      .at("from")
+                      .at("targetTime")
+                      .get_number() == 0.5,
+          "normalized timestamps must serialize as seconds");
+    shifted["output"]["sampleType"] = "Differential";
+    for (auto& differentialSample :
+         shifted["output"]["trajectory"]["samples"].get_array()) {
+      differentialSample["leftVelocity"] = 1;
+      differentialSample["rightVelocity"] = 1;
+    }
+    const auto normalizedDifferential =
+        shifted.get<choreo::document::Trajectory>();
+    Check(normalizedDifferential.output->waypoints[1] ==
+                  wpi::units::second_t{1} &&
+              normalizedDifferential.events[0].from.targetTime ==
+                  wpi::units::second_t{0.5},
+          "differential timestamps must share the sample time origin");
     Check(choreo::document::LoadRobotTrajectory(trajectory.to_string())
               .events.empty(),
           "disabled markers must not trigger");

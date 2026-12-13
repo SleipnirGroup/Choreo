@@ -9,12 +9,13 @@
 namespace choreo::document {
 
 void to_json(wpi::util::json& json, const EventMarkerData& value) {
-  if (value.targetTime && !std::isfinite(*value.targetTime)) {
+  if (value.targetTime && !std::isfinite(value.targetTime->value())) {
     throw std::invalid_argument("event timestamp must be finite");
   }
   json = wpi::util::json::object(
       "target", WriteWaypointId(value.target), "targetTime",
-      value.targetTime ? wpi::util::json{*value.targetTime} : wpi::util::json{},
+      value.targetTime ? wpi::util::json{value.targetTime->value()}
+                       : wpi::util::json{},
       "offset", value.offset);
 }
 
@@ -23,8 +24,9 @@ void from_json(const wpi::util::json& json, EventMarkerData& value) {
   EventMarkerData result;
   result.target = ReadWaypointId(json.at("target"));
   if (!json.at("targetTime").is_null()) {
-    result.targetTime = json.at("targetTime").get_number();
-    if (!std::isfinite(*result.targetTime)) {
+    result.targetTime =
+        wpi::units::second_t{json.at("targetTime").get_number()};
+    if (!std::isfinite(result.targetTime->value())) {
       throw std::invalid_argument("event timestamp must be finite");
     }
   }

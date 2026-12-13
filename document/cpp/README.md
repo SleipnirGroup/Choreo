@@ -12,6 +12,9 @@ these types do not implement application-side evaluation, autosave or codegen.
 - Config caches contain evaluated SI values. Swerve positions are an ordered
   polygon; mecanum positions retain their rectangle representation. Bumpers
   must be convex with nonzero area, with either winding.
+- Physical config values and cached timestamps use WPILib units in C++; their
+  JSON representation remains numeric SI values. Gearing and friction
+  coefficient are dimensionless.
 - `PointAt` uses a field-frame translation and a robot-local rotation.
 - Outputs use `Holonomic` or `Differential` samples and one positive interval
   count per snapshot segment. Markers have an `enabled` flag, not command trees.

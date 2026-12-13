@@ -1,14 +1,20 @@
 #pragma once
-#include "choreo/document/expression.hpp"
+
+#include <wpi/units/angular_velocity.hpp>
+#include <wpi/units/current.hpp>
+#include <wpi/units/torque.hpp>
+#include <wpi/util/json.hpp>
+
+#include "choreo/document/dimension.hpp"
 namespace choreo::document {
 class MotorConfig {
  public:
-  double freeSpeed = 0;
-  double stallTorque = 0;
-  double kT = 0;
-  double kV = 0;
-  double supplyLimit = 0;
-  double statorLimit = 0;
+  wpi::units::radians_per_second_t freeSpeed{0};
+  wpi::units::newton_meter_t stallTorque{0};
+  dimension::TorqueConstant::Value kT{0};
+  dimension::BackEmfConstant::Value kV{0};
+  wpi::units::ampere_t supplyLimit{0};
+  wpi::units::ampere_t statorLimit{0};
   wpi::util::json ToJson() const;
   static MotorConfig FromJson(const wpi::util::json& json);
 };

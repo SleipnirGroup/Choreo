@@ -6,21 +6,26 @@ namespace choreo::document {
 
 wpi::util::json MotorConfig::ToJson() const {
   for (const auto value :
-       {freeSpeed, stallTorque, kT, kV, supplyLimit, statorLimit}) {
+       {freeSpeed.value(), stallTorque.value(), kT.value(), kV.value(),
+        supplyLimit.value(), statorLimit.value()}) {
     detail::CheckPositive(value);
   }
-  return wpi::util::json::object("freeSpeed", freeSpeed, "stallTorque",
-                                 stallTorque, "kT", kT, "kV", kV, "supplyLimit",
-                                 supplyLimit, "statorLimit", statorLimit);
+  return wpi::util::json::object("freeSpeed", freeSpeed.value(), "stallTorque",
+                                 stallTorque.value(), "kT", kT.value(), "kV",
+                                 kV.value(), "supplyLimit", supplyLimit.value(),
+                                 "statorLimit", statorLimit.value());
 }
 
 MotorConfig MotorConfig::FromJson(const wpi::util::json& json) {
   detail::CheckProperties(json, {"freeSpeed", "stallTorque", "kT", "kV",
                                  "supplyLimit", "statorLimit"});
   MotorConfig result{
-      json.at("freeSpeed").get_number(),   json.at("stallTorque").get_number(),
-      json.at("kT").get_number(),          json.at("kV").get_number(),
-      json.at("supplyLimit").get_number(), json.at("statorLimit").get_number()};
+      wpi::units::radians_per_second_t{json.at("freeSpeed").get_number()},
+      wpi::units::newton_meter_t{json.at("stallTorque").get_number()},
+      dimension::TorqueConstant::Value{json.at("kT").get_number()},
+      dimension::BackEmfConstant::Value{json.at("kV").get_number()},
+      wpi::units::ampere_t{json.at("supplyLimit").get_number()},
+      wpi::units::ampere_t{json.at("statorLimit").get_number()}};
   result.ToJson();
   return result;
 }

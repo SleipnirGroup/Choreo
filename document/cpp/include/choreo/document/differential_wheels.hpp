@@ -1,9 +1,11 @@
 #pragma once
-#include "choreo/document/expression.hpp"
+
+#include <wpi/units/length.hpp>
+#include <wpi/util/json.hpp>
 namespace choreo::document {
 class DifferentialWheels {
  public:
-  double trackwidth = 0;
+  wpi::units::meter_t trackwidth{0};
   wpi::util::json ToJson() const;
   static DifferentialWheels FromJson(const wpi::util::json& json);
 };
