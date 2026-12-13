@@ -62,7 +62,7 @@ macro(fetch_wpilib)
         FetchContent_Declare(
             wpilib
             GIT_REPOSITORY https://github.com/wpilibsuite/allwpilib.git
-            GIT_TAG afecc119428dd5a290ce9829b8d272c4c3d43790
+            GIT_TAG v2027.0.0-alpha-8
             EXCLUDE_FROM_ALL
             SYSTEM
             UPDATE_DISCONNECTED 1

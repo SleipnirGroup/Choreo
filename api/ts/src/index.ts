@@ -1,4 +1,5 @@
 import type {
+  DifferentialTrajectorySample,
   ProjectDocument,
   ServerEventMarkerDocument,
   ServerTrajectorySample,
@@ -32,7 +33,7 @@ export interface GenerationJob {
   progress: {
     message: string;
     data: unknown;
-    samples?: ServerTrajectorySample[];
+    samples?: (ServerTrajectorySample | DifferentialTrajectorySample)[];
   } | null;
 }
 
