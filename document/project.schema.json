@@ -48,6 +48,76 @@
       ],
       "additionalProperties": false
     },
+    "DifferentialWheels": {
+      "type": "object",
+      "properties": {
+        "differential": {
+          "type": "object",
+          "properties": {
+            "trackwidth": {
+              "type": "number",
+              "exclusiveMinimum": 0,
+              "description": "Distance between the left and right wheel contact patches (m)"
+            }
+          },
+          "required": ["trackwidth"],
+          "additionalProperties": false
+        },
+        "swerve": false,
+        "mecanum": false
+      },
+      "required": ["differential"],
+      "additionalProperties": false
+    },
+    "SwerveWheels": {
+      "type": "object",
+      "properties": {
+        "swerve": {
+          "type": "object",
+          "properties": {
+            "positions": {
+              "$ref": "./shared.schema.json#/$defs/Polygon2d",
+              "description": "At least three distinct wheel positions in declaration order (m); convexity and winding are not required.",
+              "x-choreo-coordinate-frame": "robot",
+              "properties": {
+                "vertices": { "minItems": 3, "uniqueItems": true }
+              }
+            }
+          },
+          "required": ["positions"],
+          "additionalProperties": false
+        },
+        "differential": false,
+        "mecanum": false
+      },
+      "required": ["swerve"],
+      "additionalProperties": false
+    },
+    "MecanumWheels": {
+      "type": "object",
+      "properties": {
+        "mecanum": {
+          "type": "object",
+          "properties": {
+            "positions": {
+              "$ref": "./shared.schema.json#/$defs/Rectangle2d",
+              "description": "Rectangle whose corners define the four wheel positions (m), with positive local x and y widths.",
+              "x-choreo-coordinate-frame": "robot",
+              "properties": {
+                "xWidth": { "exclusiveMinimum": 0 },
+                "yWidth": { "exclusiveMinimum": 0 }
+              }
+            }
+          },
+          "required": ["positions"],
+          "additionalProperties": false
+        },
+        "differential": false,
+        "swerve": false
+      },
+      "required": ["mecanum"],
+      "additionalProperties": false
+    },
     "RobotConfig": {
       "type": "object",
       "description": "Cached evaluated robot configuration. The config namespace in the standalone variables document is authoritative; this value may be stale.",
@@ -84,54 +154,11 @@
         "wheels": {
           "type": "object",
           "description": "Exactly one drive-type-specific wheel configuration, matching driveType.",
-          "properties": {
-            "differential": {
-              "type": "object",
-              "properties": {
-                "trackwidth": {
-                  "type": "number",
-                  "exclusiveMinimum": 0,
-                  "description": "Distance between the left and right wheel contact patches (m)"
-                }
-              },
-              "required": ["trackwidth"],
-              "additionalProperties": false
-            },
-            "swerve": {
-              "type": "object",
-              "properties": {
-                "positions": {
-                  "$ref": "./shared.schema.json#/$defs/Polygon2d",
-                  "description": "At least three distinct wheel positions in declaration order (m); convexity and winding are not required.",
-                  "x-choreo-coordinate-frame": "robot",
-                  "properties": {
-                    "vertices": { "minItems": 3, "uniqueItems": true }
-                  }
-                }
-              },
-              "required": ["positions"],
-              "additionalProperties": false
-            },
-            "mecanum": {
-              "type": "object",
-              "properties": {
-                "positions": {
-                  "$ref": "./shared.schema.json#/$defs/Rectangle2d",
-                  "description": "Rectangle whose corners define the four wheel positions (m), with positive local x and y widths.",
-                  "x-choreo-coordinate-frame": "robot",
-                  "properties": {
-                    "xWidth": { "exclusiveMinimum": 0 },
-                    "yWidth": { "exclusiveMinimum": 0 }
-                  }
-                }
-              },
-              "required": ["positions"],
-              "additionalProperties": false
-            }
-          },
-          "minProperties": 1,
-          "maxProperties": 1,
-          "additionalProperties": false
+          "oneOf": [
+            { "$ref": "#/$defs/DifferentialWheels" },
+            { "$ref": "#/$defs/SwerveWheels" },
+            { "$ref": "#/$defs/MecanumWheels" }
+          ]
         },
         "bumpers": {
           "$ref": "./shared.schema.json#/$defs/Polygon2d",
@@ -156,20 +183,27 @@
         "motor"
       ],
       "additionalProperties": false,
-      "allOf": [
+      "oneOf": [
         {
-          "if": { "properties": { "driveType": { "const": "Differential" } } },
-          "then": {
-            "properties": { "wheels": { "required": ["differential"] } }
-          }
+          "properties": {
+            "driveType": { "const": "Differential" },
+            "wheels": { "$ref": "#/$defs/DifferentialWheels" }
+          },
+          "required": ["driveType", "wheels"]
         },
         {
-          "if": { "properties": { "driveType": { "const": "Swerve" } } },
-          "then": { "properties": { "wheels": { "required": ["swerve"] } } }
+          "properties": {
+            "driveType": { "const": "Swerve" },
+            "wheels": { "$ref": "#/$defs/SwerveWheels" }
+          },
+          "required": ["driveType", "wheels"]
         },
         {
-          "if": { "properties": { "driveType": { "const": "Mecanum" } } },
-          "then": { "properties": { "wheels": { "required": ["mecanum"] } } }
+          "properties": {
+            "driveType": { "const": "Mecanum" },
+            "wheels": { "$ref": "#/$defs/MecanumWheels" }
+          },
+          "required": ["driveType", "wheels"]
         }
       ]
     },
@@ -185,6 +219,7 @@
         "language": {
           "type": "string",
           "enum": ["Java", "C++", "Python"],
+          "x-choreo-cpp-enum-names": ["Java", "Cpp", "Python"],
           "description": "The single selected code-generation target language."
         },
         "namespace": {

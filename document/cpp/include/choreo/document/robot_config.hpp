@@ -1,0 +1,29 @@
+// Copyright (c) Choreo contributors
+
+#pragma once
+
+#include <wpi/units/length.hpp>
+#include <wpi/units/mass.hpp>
+#include <wpi/units/moment_of_inertia.hpp>
+
+#include "choreo/document/motor_config.hpp"
+#include "choreo/document/wheels.hpp"
+namespace choreo::document {
+enum class DriveType { Swerve, Differential, Mecanum };
+class RobotConfig {
+ public:
+  DriveType driveType = DriveType::Swerve;
+  wpi::units::kilogram_t mass{0};
+  wpi::units::kilogram_square_meter_t inertia{0};
+  double gearing = 0;
+  wpi::units::meter_t radius{0};
+  double cof = 0;
+  Wheels wheels;
+  wpi::math::Polygon2d bumpers;
+  MotorConfig motor;
+  wpi::util::json ToJson() const;
+  static RobotConfig FromJson(const wpi::util::json& json);
+};
+void to_json(wpi::util::json& json, const RobotConfig& value);
+void from_json(const wpi::util::json& json, RobotConfig& value);
+}  // namespace choreo::document

@@ -140,6 +140,16 @@ class SchemaTests(unittest.TestCase):
         for drive in ("Swerve", "Mecanum", "Differential"):
             with self.subTest(drive=drive):
                 self.assert_valid(check, robot_config(drive))
+                for other in ("Swerve", "Mecanum", "Differential"):
+                    if drive != other:
+                        config = robot_config(drive)
+                        config["wheels"] = robot_config(other)["wheels"]
+                        self.assertFalse(check.is_valid(config))
+                config = robot_config(drive)
+                config["wheels"] = {}
+                self.assertFalse(check.is_valid(config))
+                config["wheels"] = {"unknown": {}}
+                self.assertFalse(check.is_valid(config))
 
         config = robot_config("Swerve")
         config["driveType"] = "Mecanum"
@@ -292,6 +302,10 @@ class SchemaTests(unittest.TestCase):
             "trajectory": {"samples": [sample()]},
         }
         self.assert_valid(output_check, output)
+        for field in ("sampleType", "trajectory"):
+            invalid_output = copy.deepcopy(output)
+            del invalid_output[field]
+            self.assertFalse(output_check.is_valid(invalid_output))
         output["trajectory"]["samples"] = [sample(differential=True)]
         self.assertFalse(output_check.is_valid(output))
         output["sampleType"] = "Differential"
