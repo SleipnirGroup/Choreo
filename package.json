@@ -53,6 +53,8 @@
     "vite-plugin-svgr": "^4.5.0"
   },
   "devDependencies": {
+    "@choreo/api": "workspace:*",
+    "@choreo/document": "workspace:*",
     "@choreo/expression-ui": "workspace:*",
     "@eslint/eslintrc": "^3.3.3",
     "@eslint/js": "^9.39.2",

@@ -4,6 +4,7 @@ allowBuilds:
 packages:
   - "."
   - "document/ts"
+  - "api/ts"
   - "expression/ui"
   - "expression/types"
   - "expression/language"

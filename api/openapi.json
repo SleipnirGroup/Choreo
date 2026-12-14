@@ -1,0 +1,2328 @@
+{
+  "openapi": "3.1.1",
+  "info": {
+    "title": "Choreo Local API",
+    "version": "1.0.0",
+    "description": "Resource-oriented API for the locally running Choreo server. The server owns one active project. Session open/new/close/save and generation-start requests return 202 after enqueueing work; operation outcomes, committed document revisions, and generator progress arrive over the WebSocket event channel. Connect before fetching the snapshot and buffer events during the fetch. document.changed invalidates the snapshot, rather than describing a change to apply; refetch for events newer than the snapshot revision. Events are not replayed, so refetch after reconnecting or detecting a revision gap."
+  },
+  "servers": [
+    {
+      "url": "http://127.0.0.1:{port}",
+      "description": "Locally running Choreo server",
+      "variables": {
+        "port": {
+          "default": "8080"
+        }
+      }
+    }
+  ],
+  "security": [],
+  "paths": {
+    "/api/v1/session/open": {
+      "post": {
+        "operationId": "openSession",
+        "summary": "Save modified active files, then open a project or show the file picker",
+        "description": "A missing variables file is reported in the session snapshot and is not silently recreated.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/OpenSessionRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "202": {
+            "description": "Session open was accepted; completion is reported over the events WebSocket. If saving modified current files fails, the current session remains active.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SessionOperationAccepted"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/ApiError"
+          },
+          "default": {
+            "$ref": "#/components/responses/ApiError"
+          }
+        }
+      }
+    },
+    "/api/v1/session/new": {
+      "post": {
+        "operationId": "createSession",
+        "summary": "Save modified active files, then create a project from a v4 document",
+        "description": "The supplied variables source is the initial standalone document. When saved, it is written to the project-relative project.variablesFile path.",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/IdempotencyKey"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/NewSessionRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "202": {
+            "description": "Session creation was accepted; completion is reported over the events WebSocket. If saving modified current files fails, the current session remains active.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SessionOperationAccepted"
+                }
+              }
+            }
+          },
+          "409": {
+            "$ref": "#/components/responses/ApiError"
+          },
+          "default": {
+            "$ref": "#/components/responses/ApiError"
+          }
+        }
+      }
+    },
+    "/api/v1/session/close": {
+      "post": {
+        "operationId": "closeSession",
+        "summary": "Save modified files and close the active project, cancelling active generation",
+        "responses": {
+          "202": {
+            "description": "Session close was accepted; completion or SAVE_FAILED is reported over the events WebSocket",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SessionOperationAccepted"
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/ApiError"
+          }
+        }
+      }
+    },
+    "/api/v1/session/shutdown": {
+      "post": {
+        "operationId": "shutdownSession",
+        "summary": "Cancel generation, save, and close the active session",
+        "description": "A desktop client may request a save path using requestSavePath. Resume a needs_save_path event with its operationId and either projectPath or discard. With prepare=true, a successful save retains the session and reports its revision; resume the original operationId with finish=true after processing that revision. Finish fails with SESSION_CHANGED if the session, revision, or save location changed.",
+        "requestBody": {
+          "required": false,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "discard": { "type": "boolean" },
+                  "requestSavePath": { "type": "boolean" },
+                  "resumeOperationId": { "$ref": "#/components/schemas/UUID" },
+                  "projectPath": { "type": "string" },
+                  "prepare": { "type": "boolean" },
+                  "finish": { "type": "boolean" }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "202": {
+            "description": "Shutdown was accepted; its outcome is reported over the events WebSocket.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SessionOperationAccepted"
+                }
+              }
+            }
+          },
+          "default": { "$ref": "#/components/responses/ApiError" }
+        }
+      }
+    },
+    "/api/v1/session/save": {
+      "post": {
+        "operationId": "saveSession",
+        "summary": "Persist the active project and trajectory files",
+        "requestBody": {
+          "required": false,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SaveSessionRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "202": {
+            "description": "Session save was accepted; completion is reported over the events WebSocket",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SessionOperationAccepted"
+                }
+              }
+            }
+          },
+          "409": {
+            "$ref": "#/components/responses/ApiError"
+          },
+          "default": {
+            "$ref": "#/components/responses/ApiError"
+          }
+        }
+      }
+    },
+    "/api/v1/session/status": {
+      "get": {
+        "operationId": "getSessionStatus",
+        "summary": "Get active session persistence and revision status",
+        "responses": {
+          "200": {
+            "description": "Session state, published revision, and persistence status",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SessionStatus"
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/ApiError"
+          }
+        }
+      }
+    },
+    "/api/v1/session/operations/{operationId}": {
+      "parameters": [{ "$ref": "#/components/parameters/OperationId" }],
+      "get": {
+        "operationId": "getSessionOperation",
+        "summary": "Get a session operation's latest status",
+        "description": "Returns the latest operation event, including queued or terminal status. Results remain available until the server stops, even after the session closes or changes.",
+        "responses": {
+          "200": {
+            "description": "Latest session operation status",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SessionOperationEvent"
+                }
+              }
+            }
+          },
+          "404": { "$ref": "#/components/responses/ApiError" },
+          "default": { "$ref": "#/components/responses/ApiError" }
+        }
+      }
+    },
+    "/api/v1/snapshot": {
+      "get": {
+        "operationId": "getSnapshot",
+        "summary": "Get the full active document state and revision",
+        "responses": {
+          "200": {
+            "description": "Current logical project state",
+            "headers": {
+              "ETag": {
+                "$ref": "#/components/headers/RevisionTag"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SessionSnapshot"
+                }
+              }
+            }
+          },
+          "409": {
+            "$ref": "#/components/responses/ApiError"
+          },
+          "default": {
+            "$ref": "#/components/responses/ApiError"
+          }
+        }
+      }
+    },
+    "/api/v1/projects/{projectId}": {
+      "parameters": [
+        {
+          "$ref": "#/components/parameters/ProjectId"
+        }
+      ],
+      "get": {
+        "operationId": "getProject",
+        "summary": "Get the active project document",
+        "responses": {
+          "200": {
+            "description": "Project document",
+            "headers": {
+              "ETag": {
+                "$ref": "#/components/headers/RevisionTag"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProjectDocument"
+                }
+              }
+            }
+          },
+          "404": {
+            "$ref": "#/components/responses/ApiError"
+          },
+          "409": {
+            "$ref": "#/components/responses/ApiError"
+          },
+          "default": {
+            "$ref": "#/components/responses/ApiError"
+          }
+        }
+      },
+      "patch": {
+        "operationId": "patchProject",
+        "summary": "Update editable project fields",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/IfMatch"
+          },
+          {
+            "$ref": "#/components/parameters/IdempotencyKey"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json-patch+json": {
+              "schema": {
+                "$ref": "#/components/schemas/ProjectPatch"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "$ref": "#/components/responses/MutationAck"
+          },
+          "400": {
+            "$ref": "#/components/responses/ApiError"
+          },
+          "409": {
+            "$ref": "#/components/responses/RevisionConflict"
+          },
+          "422": {
+            "$ref": "#/components/responses/ApiError"
+          },
+          "default": {
+            "$ref": "#/components/responses/ApiError"
+          }
+        }
+      }
+    },
+    "/api/v1/projects/{projectId}/variables": {
+      "parameters": [
+        {
+          "$ref": "#/components/parameters/ProjectId"
+        }
+      ],
+      "put": {
+        "operationId": "replaceVariablesDocument",
+        "summary": "Replace the standalone variables declaration document",
+        "description": "Malformed drafts are accepted, autosaved, and diagnosed. Retrieve diagnostics from the variables diagnostics endpoint. A new expression context is published only when the entire document is valid; otherwise the last published context is retained. Invalid config blocks generation but not publication of valid variables.",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/IfMatch"
+          },
+          {
+            "$ref": "#/components/parameters/IdempotencyKey"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/VariablesDocument"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "$ref": "#/components/responses/MutationAck"
+          },
+          "400": {
+            "$ref": "#/components/responses/ApiError"
+          },
+          "404": {
+            "$ref": "#/components/responses/ApiError"
+          },
+          "409": {
+            "$ref": "#/components/responses/RevisionConflict"
+          },
+          "422": {
+            "$ref": "#/components/responses/ApiError"
+          },
+          "default": {
+            "$ref": "#/components/responses/ApiError"
+          }
+        }
+      }
+    },
+    "/api/v1/projects/{projectId}/variables/diagnostics": {
+      "parameters": [
+        {
+          "$ref": "#/components/parameters/ProjectId"
+        }
+      ],
+      "get": {
+        "operationId": "getVariablesDiagnostics",
+        "summary": "Get diagnostics for the variables document",
+        "description": "Returns completed diagnostics for the document at the returned session revision. Configuration validation may be unavailable when expression analysis fails. Compare the revision with the snapshot before applying source ranges, and refetch after document.changed events or reconnecting. A missing variables file returns 404.",
+        "responses": {
+          "200": {
+            "description": "Variables and configuration diagnostics",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/VariablesDiagnostics"
+                }
+              }
+            }
+          },
+          "404": { "$ref": "#/components/responses/ApiError" },
+          "default": { "$ref": "#/components/responses/ApiError" }
+        }
+      }
+    },
+    "/api/v1/projects/{projectId}/codegen": {
+      "parameters": [
+        { "$ref": "#/components/parameters/ProjectId" },
+        { "$ref": "#/components/parameters/IfMatch" }
+      ],
+      "post": {
+        "operationId": "generateCode",
+        "summary": "Generate files for the project's configured language",
+        "description": "Generates the language selected by the saved project codegen configuration. Generation is serialized with document mutations. The project directory and If-Match revision must match the current session; obsolete roots must have been observed in that session. Codegen must be configured (not null).",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": ["projectDirectory", "obsoleteRoots"],
+                "additionalProperties": false,
+                "properties": {
+                  "projectDirectory": { "type": "string" },
+                  "obsoleteRoots": {
+                    "type": "array",
+                    "items": { "type": "string" }
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Code generated successfully",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": ["generated", "language"],
+                  "properties": {
+                    "generated": { "const": true },
+                    "language": {
+                      "$ref": "../document/project.schema.json#/$defs/CodeGenConfig/properties/language"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Code generation is disabled or the configuration is invalid",
+            "$ref": "#/components/responses/ApiError"
+          },
+          "default": { "$ref": "#/components/responses/ApiError" }
+        }
+      }
+    },
+    "/api/v1/projects/{projectId}/robot-metrics": {
+      "parameters": [{ "$ref": "#/components/parameters/ProjectId" }],
+      "post": {
+        "operationId": "evaluateRobotMetrics",
+        "summary": "Evaluate theoretical metrics for a draft robot configuration",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": ["type", "config"],
+                "additionalProperties": false,
+                "properties": {
+                  "type": { "enum": ["Swerve", "Differential"] },
+                  "config": {
+                    "$ref": "../document/project.schema.json#/$defs/RobotConfig"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Theoretical metrics in SI units",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "tractionAcceleration",
+                    "motorAcceleration",
+                    "floorSpeed",
+                    "floorAcceleration",
+                    "angularSpeed",
+                    "angularAcceleration"
+                  ],
+                  "properties": {
+                    "tractionAcceleration": {
+                      "type": "number",
+                      "description": "m/s²"
+                    },
+                    "motorAcceleration": {
+                      "type": "number",
+                      "description": "m/s²"
+                    },
+                    "floorSpeed": { "type": "number", "description": "m/s" },
+                    "floorAcceleration": {
+                      "type": "number",
+                      "description": "m/s²"
+                    },
+                    "angularSpeed": {
+                      "type": "number",
+                      "description": "rad/s"
+                    },
+                    "angularAcceleration": {
+                      "type": "number",
+                      "description": "rad/s²"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": { "$ref": "#/components/responses/ApiError" },
+          "404": { "$ref": "#/components/responses/ApiError" },
+          "409": { "$ref": "#/components/responses/ApiError" },
+          "422": { "$ref": "#/components/responses/ApiError" }
+        }
+      }
+    },
+    "/api/v1/projects/{projectId}/trajectories": {
+      "parameters": [
+        {
+          "$ref": "#/components/parameters/ProjectId"
+        }
+      ],
+      "get": {
+        "operationId": "listTrajectories",
+        "summary": "List trajectories in the active project",
+        "responses": {
+          "200": {
+            "description": "Trajectory collection",
+            "headers": {
+              "ETag": {
+                "$ref": "#/components/headers/RevisionTag"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TrajectoryCollection"
+                }
+              }
+            }
+          },
+          "404": {
+            "$ref": "#/components/responses/ApiError"
+          },
+          "409": {
+            "$ref": "#/components/responses/ApiError"
+          },
+          "default": {
+            "$ref": "#/components/responses/ApiError"
+          }
+        }
+      },
+      "post": {
+        "operationId": "createTrajectory",
+        "summary": "Add a trajectory to the project",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/IfMatch"
+          },
+          {
+            "$ref": "#/components/parameters/IdempotencyKey"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TrajectoryDocument"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Trajectory added",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MutationResult"
+                }
+              }
+            }
+          },
+          "409": {
+            "$ref": "#/components/responses/RevisionConflict"
+          },
+          "default": {
+            "$ref": "#/components/responses/ApiError"
+          }
+        }
+      }
+    },
+    "/api/v1/projects/{projectId}/trajectories/{trajectoryId}": {
+      "parameters": [
+        {
+          "$ref": "#/components/parameters/ProjectId"
+        },
+        {
+          "$ref": "#/components/parameters/TrajectoryId"
+        }
+      ],
+      "get": {
+        "operationId": "getTrajectory",
+        "summary": "Get one trajectory document",
+        "responses": {
+          "200": {
+            "description": "Trajectory document",
+            "headers": {
+              "ETag": {
+                "$ref": "#/components/headers/RevisionTag"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TrajectoryDocument"
+                }
+              }
+            }
+          },
+          "404": {
+            "$ref": "#/components/responses/ApiError"
+          },
+          "409": {
+            "$ref": "#/components/responses/ApiError"
+          },
+          "default": {
+            "$ref": "#/components/responses/ApiError"
+          }
+        }
+      },
+      "patch": {
+        "operationId": "patchTrajectory",
+        "summary": "Update editable trajectory fields",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/IfMatch"
+          },
+          {
+            "$ref": "#/components/parameters/IdempotencyKey"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json-patch+json": {
+              "schema": {
+                "$ref": "#/components/schemas/TrajectoryPatch"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "$ref": "#/components/responses/MutationAck"
+          },
+          "400": {
+            "$ref": "#/components/responses/ApiError"
+          },
+          "409": {
+            "$ref": "#/components/responses/RevisionConflict"
+          },
+          "422": {
+            "$ref": "#/components/responses/ApiError"
+          },
+          "default": {
+            "$ref": "#/components/responses/ApiError"
+          }
+        }
+      },
+      "delete": {
+        "operationId": "deleteTrajectory",
+        "summary": "Remove a trajectory",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/IfMatch"
+          },
+          {
+            "$ref": "#/components/parameters/IdempotencyKey"
+          }
+        ],
+        "responses": {
+          "200": {
+            "$ref": "#/components/responses/MutationAck"
+          },
+          "409": {
+            "$ref": "#/components/responses/RevisionConflict"
+          },
+          "default": {
+            "$ref": "#/components/responses/ApiError"
+          }
+        }
+      }
+    },
+    "/api/v1/projects/{projectId}/trajectories/{trajectoryId}/waypoints": {
+      "parameters": [
+        {
+          "$ref": "#/components/parameters/ProjectId"
+        },
+        {
+          "$ref": "#/components/parameters/TrajectoryId"
+        }
+      ],
+      "get": {
+        "operationId": "listWaypoints",
+        "summary": "List editable waypoints",
+        "responses": {
+          "200": {
+            "description": "Waypoint collection",
+            "headers": {
+              "ETag": {
+                "$ref": "#/components/headers/RevisionTag"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WaypointCollection"
+                }
+              }
+            }
+          },
+          "404": {
+            "$ref": "#/components/responses/ApiError"
+          },
+          "409": {
+            "$ref": "#/components/responses/ApiError"
+          },
+          "default": {
+            "$ref": "#/components/responses/ApiError"
+          }
+        }
+      },
+      "post": {
+        "operationId": "createWaypoint",
+        "summary": "Add a waypoint",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/IfMatch"
+          },
+          {
+            "$ref": "#/components/parameters/IdempotencyKey"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Waypoint"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Waypoint added",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MutationResult"
+                }
+              }
+            }
+          },
+          "409": {
+            "$ref": "#/components/responses/RevisionConflict"
+          },
+          "default": {
+            "$ref": "#/components/responses/ApiError"
+          }
+        }
+      }
+    },
+    "/api/v1/projects/{projectId}/trajectories/{trajectoryId}/waypoints/{waypointId}": {
+      "parameters": [
+        {
+          "$ref": "#/components/parameters/ProjectId"
+        },
+        {
+          "$ref": "#/components/parameters/TrajectoryId"
+        },
+        {
+          "$ref": "#/components/parameters/WaypointId"
+        }
+      ],
+      "get": {
+        "operationId": "getWaypoint",
+        "summary": "Get one waypoint by UUID",
+        "responses": {
+          "200": {
+            "description": "Waypoint",
+            "headers": {
+              "ETag": {
+                "$ref": "#/components/headers/RevisionTag"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Waypoint"
+                }
+              }
+            }
+          },
+          "404": {
+            "$ref": "#/components/responses/ApiError"
+          },
+          "409": {
+            "$ref": "#/components/responses/ApiError"
+          },
+          "default": {
+            "$ref": "#/components/responses/ApiError"
+          }
+        }
+      },
+      "patch": {
+        "operationId": "patchWaypoint",
+        "summary": "Update a waypoint without changing its UUID",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/IfMatch"
+          },
+          {
+            "$ref": "#/components/parameters/IdempotencyKey"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json-patch+json": {
+              "schema": {
+                "$ref": "#/components/schemas/WaypointPatch"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "$ref": "#/components/responses/MutationAck"
+          },
+          "409": {
+            "$ref": "#/components/responses/RevisionConflict"
+          },
+          "default": {
+            "$ref": "#/components/responses/ApiError"
+          }
+        }
+      },
+      "delete": {
+        "operationId": "deleteWaypoint",
+        "summary": "Remove a waypoint by UUID",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/IfMatch"
+          },
+          {
+            "$ref": "#/components/parameters/IdempotencyKey"
+          }
+        ],
+        "responses": {
+          "200": {
+            "$ref": "#/components/responses/MutationAck"
+          },
+          "409": {
+            "$ref": "#/components/responses/RevisionConflict"
+          },
+          "default": {
+            "$ref": "#/components/responses/ApiError"
+          }
+        }
+      }
+    },
+    "/api/v1/projects/{projectId}/trajectories/{trajectoryId}/constraints": {
+      "parameters": [
+        {
+          "$ref": "#/components/parameters/ProjectId"
+        },
+        {
+          "$ref": "#/components/parameters/TrajectoryId"
+        }
+      ],
+      "get": {
+        "operationId": "listConstraints",
+        "summary": "List trajectory constraints",
+        "responses": {
+          "200": {
+            "description": "Constraint collection",
+            "headers": {
+              "ETag": {
+                "$ref": "#/components/headers/RevisionTag"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConstraintCollection"
+                }
+              }
+            }
+          },
+          "404": {
+            "$ref": "#/components/responses/ApiError"
+          },
+          "409": {
+            "$ref": "#/components/responses/ApiError"
+          },
+          "default": {
+            "$ref": "#/components/responses/ApiError"
+          }
+        }
+      },
+      "post": {
+        "operationId": "createConstraint",
+        "summary": "Add a constraint",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/IfMatch"
+          },
+          {
+            "$ref": "#/components/parameters/IdempotencyKey"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Constraint"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Constraint added",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MutationResult"
+                }
+              }
+            }
+          },
+          "409": {
+            "$ref": "#/components/responses/RevisionConflict"
+          },
+          "default": {
+            "$ref": "#/components/responses/ApiError"
+          }
+        }
+      }
+    },
+    "/api/v1/projects/{projectId}/trajectories/{trajectoryId}/constraints/{constraintId}": {
+      "parameters": [
+        {
+          "$ref": "#/components/parameters/ProjectId"
+        },
+        {
+          "$ref": "#/components/parameters/TrajectoryId"
+        },
+        {
+          "$ref": "#/components/parameters/ConstraintId"
+        }
+      ],
+      "get": {
+        "operationId": "getConstraint",
+        "summary": "Get one constraint by UUID",
+        "responses": {
+          "200": {
+            "description": "Constraint",
+            "headers": {
+              "ETag": {
+                "$ref": "#/components/headers/RevisionTag"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Constraint"
+                }
+              }
+            }
+          },
+          "404": {
+            "$ref": "#/components/responses/ApiError"
+          },
+          "409": {
+            "$ref": "#/components/responses/ApiError"
+          },
+          "default": {
+            "$ref": "#/components/responses/ApiError"
+          }
+        }
+      },
+      "patch": {
+        "operationId": "patchConstraint",
+        "summary": "Update a constraint without changing its UUID",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/IfMatch"
+          },
+          {
+            "$ref": "#/components/parameters/IdempotencyKey"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json-patch+json": {
+              "schema": {
+                "$ref": "#/components/schemas/ConstraintPatch"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "$ref": "#/components/responses/MutationAck"
+          },
+          "409": {
+            "$ref": "#/components/responses/RevisionConflict"
+          },
+          "default": {
+            "$ref": "#/components/responses/ApiError"
+          }
+        }
+      },
+      "delete": {
+        "operationId": "deleteConstraint",
+        "summary": "Remove a constraint by UUID",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/IfMatch"
+          },
+          {
+            "$ref": "#/components/parameters/IdempotencyKey"
+          }
+        ],
+        "responses": {
+          "200": {
+            "$ref": "#/components/responses/MutationAck"
+          },
+          "409": {
+            "$ref": "#/components/responses/RevisionConflict"
+          },
+          "default": {
+            "$ref": "#/components/responses/ApiError"
+          }
+        }
+      }
+    },
+    "/api/v1/projects/{projectId}/trajectories/{trajectoryId}/event-markers": {
+      "parameters": [
+        {
+          "$ref": "#/components/parameters/ProjectId"
+        },
+        {
+          "$ref": "#/components/parameters/TrajectoryId"
+        }
+      ],
+      "get": {
+        "operationId": "listEventMarkers",
+        "summary": "List trajectory event markers",
+        "responses": {
+          "200": {
+            "description": "Event marker collection",
+            "headers": {
+              "ETag": {
+                "$ref": "#/components/headers/RevisionTag"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EventMarkerCollection"
+                }
+              }
+            }
+          },
+          "404": {
+            "$ref": "#/components/responses/ApiError"
+          },
+          "409": {
+            "$ref": "#/components/responses/ApiError"
+          },
+          "default": {
+            "$ref": "#/components/responses/ApiError"
+          }
+        }
+      },
+      "post": {
+        "operationId": "createEventMarker",
+        "summary": "Add an event marker",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/IfMatch"
+          },
+          {
+            "$ref": "#/components/parameters/IdempotencyKey"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/EventMarker"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Event marker added",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MutationResult"
+                }
+              }
+            }
+          },
+          "409": {
+            "$ref": "#/components/responses/RevisionConflict"
+          },
+          "default": {
+            "$ref": "#/components/responses/ApiError"
+          }
+        }
+      }
+    },
+    "/api/v1/projects/{projectId}/trajectories/{trajectoryId}/event-markers/{eventMarkerId}": {
+      "parameters": [
+        {
+          "$ref": "#/components/parameters/ProjectId"
+        },
+        {
+          "$ref": "#/components/parameters/TrajectoryId"
+        },
+        {
+          "$ref": "#/components/parameters/EventMarkerId"
+        }
+      ],
+      "get": {
+        "operationId": "getEventMarker",
+        "summary": "Get one event marker by UUID",
+        "responses": {
+          "200": {
+            "description": "Event marker",
+            "headers": {
+              "ETag": {
+                "$ref": "#/components/headers/RevisionTag"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EventMarker"
+                }
+              }
+            }
+          },
+          "404": {
+            "$ref": "#/components/responses/ApiError"
+          },
+          "409": {
+            "$ref": "#/components/responses/ApiError"
+          },
+          "default": {
+            "$ref": "#/components/responses/ApiError"
+          }
+        }
+      },
+      "patch": {
+        "operationId": "patchEventMarker",
+        "summary": "Update an event marker without changing its UUID",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/IfMatch"
+          },
+          {
+            "$ref": "#/components/parameters/IdempotencyKey"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json-patch+json": {
+              "schema": {
+                "$ref": "#/components/schemas/EventMarkerPatch"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "$ref": "#/components/responses/MutationAck"
+          },
+          "409": {
+            "$ref": "#/components/responses/RevisionConflict"
+          },
+          "default": {
+            "$ref": "#/components/responses/ApiError"
+          }
+        }
+      },
+      "delete": {
+        "operationId": "deleteEventMarker",
+        "summary": "Remove an event marker by UUID",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/IfMatch"
+          },
+          {
+            "$ref": "#/components/parameters/IdempotencyKey"
+          }
+        ],
+        "responses": {
+          "200": {
+            "$ref": "#/components/responses/MutationAck"
+          },
+          "409": {
+            "$ref": "#/components/responses/RevisionConflict"
+          },
+          "default": {
+            "$ref": "#/components/responses/ApiError"
+          }
+        }
+      }
+    },
+    "/api/v1/session/undo": {
+      "post": {
+        "operationId": "undo",
+        "summary": "Undo the most recent committed document change",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/IfMatch"
+          },
+          {
+            "$ref": "#/components/parameters/IdempotencyKey"
+          }
+        ],
+        "responses": {
+          "200": {
+            "$ref": "#/components/responses/MutationAck"
+          },
+          "400": {
+            "$ref": "#/components/responses/ApiError"
+          },
+          "409": {
+            "$ref": "#/components/responses/RevisionConflict"
+          },
+          "default": {
+            "$ref": "#/components/responses/ApiError"
+          }
+        }
+      }
+    },
+    "/api/v1/session/redo": {
+      "post": {
+        "operationId": "redo",
+        "summary": "Redo the most recently undone document change",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/IfMatch"
+          },
+          {
+            "$ref": "#/components/parameters/IdempotencyKey"
+          }
+        ],
+        "responses": {
+          "200": {
+            "$ref": "#/components/responses/MutationAck"
+          },
+          "400": {
+            "$ref": "#/components/responses/ApiError"
+          },
+          "409": {
+            "$ref": "#/components/responses/RevisionConflict"
+          },
+          "default": {
+            "$ref": "#/components/responses/ApiError"
+          }
+        }
+      }
+    },
+    "/api/v1/projects/{projectId}/trajectories/{trajectoryId}/generations": {
+      "parameters": [
+        {
+          "$ref": "#/components/parameters/ProjectId"
+        },
+        {
+          "$ref": "#/components/parameters/TrajectoryId"
+        }
+      ],
+      "post": {
+        "operationId": "startGeneration",
+        "summary": "Start generation for a trajectory",
+        "description": "Generation is blocked if the variables file is missing or the current variables or configuration are invalid.",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/IfMatch"
+          },
+          {
+            "$ref": "#/components/parameters/IdempotencyKey"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/GenerationRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "202": {
+            "description": "Generation accepted",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GenerationAccepted"
+                }
+              }
+            }
+          },
+          "409": {
+            "$ref": "#/components/responses/RevisionConflict"
+          },
+          "422": {
+            "description": "Generation inputs, variables, or configuration are invalid, or the variables file is missing",
+            "$ref": "#/components/responses/ApiError"
+          },
+          "default": {
+            "$ref": "#/components/responses/ApiError"
+          }
+        }
+      }
+    },
+    "/api/v1/projects/{projectId}/trajectories/{trajectoryId}/generations/{operationId}": {
+      "parameters": [
+        {
+          "$ref": "#/components/parameters/ProjectId"
+        },
+        {
+          "$ref": "#/components/parameters/TrajectoryId"
+        },
+        {
+          "$ref": "#/components/parameters/OperationId"
+        }
+      ],
+      "delete": {
+        "operationId": "cancelGeneration",
+        "summary": "Cancel an active generation",
+        "responses": {
+          "202": {
+            "description": "Cancellation requested",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OperationCancellation"
+                }
+              }
+            }
+          },
+          "404": {
+            "$ref": "#/components/responses/ApiError"
+          },
+          "default": {
+            "$ref": "#/components/responses/ApiError"
+          }
+        }
+      }
+    }
+  },
+  "components": {
+    "parameters": {
+      "ProjectId": {
+        "name": "projectId",
+        "in": "path",
+        "required": true,
+        "schema": {
+          "$ref": "#/components/schemas/UUID"
+        }
+      },
+      "TrajectoryId": {
+        "name": "trajectoryId",
+        "in": "path",
+        "required": true,
+        "schema": {
+          "$ref": "#/components/schemas/UUID"
+        }
+      },
+      "WaypointId": {
+        "name": "waypointId",
+        "in": "path",
+        "required": true,
+        "schema": {
+          "$ref": "#/components/schemas/UUID"
+        }
+      },
+      "ConstraintId": {
+        "name": "constraintId",
+        "in": "path",
+        "required": true,
+        "schema": {
+          "$ref": "#/components/schemas/UUID"
+        }
+      },
+      "EventMarkerId": {
+        "name": "eventMarkerId",
+        "in": "path",
+        "required": true,
+        "schema": {
+          "$ref": "#/components/schemas/UUID"
+        }
+      },
+      "OperationId": {
+        "name": "operationId",
+        "in": "path",
+        "required": true,
+        "schema": {
+          "$ref": "#/components/schemas/UUID"
+        }
+      },
+      "IfMatch": {
+        "name": "If-Match",
+        "in": "header",
+        "required": true,
+        "description": "Current entity tag, returned by GET as ETag.",
+        "schema": {
+          "type": "string",
+          "pattern": "^\"revision-[0-9]+\"$"
+        }
+      },
+      "IdempotencyKey": {
+        "name": "Idempotency-Key",
+        "in": "header",
+        "required": true,
+        "description": "UUID identifying this mutation; retries with the same request replay its result.",
+        "schema": {
+          "$ref": "#/components/schemas/UUID"
+        }
+      }
+    },
+    "headers": {
+      "RevisionTag": {
+        "description": "Current session revision, formatted as an entity tag.",
+        "schema": {
+          "type": "string",
+          "pattern": "^\"revision-[0-9]+\"$"
+        }
+      }
+    },
+    "responses": {
+      "ApiError": {
+        "description": "Structured API error",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/ApiError"
+            }
+          }
+        }
+      },
+      "RevisionConflict": {
+        "description": "The supplied If-Match does not match the current revision",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/ApiError"
+            }
+          }
+        }
+      },
+      "MutationAck": {
+        "description": "Mutation committed in memory; the response reports its persistence state. Edits remain available if saving fails and autosave retries.",
+        "headers": {
+          "ETag": {
+            "$ref": "#/components/headers/RevisionTag"
+          }
+        },
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/MutationResult"
+            }
+          }
+        }
+      }
+    },
+    "schemas": {
+      "UUID": {
+        "$ref": "../document/shared.schema.json#/$defs/UUID"
+      },
+      "ProjectDocument": {
+        "$ref": "../document/project.schema.json#/$defs/ProjectFile"
+      },
+      "TrajectoryDocument": {
+        "$ref": "../document/trajectory.schema.json#/$defs/TrajectoryFile"
+      },
+      "Waypoint": {
+        "$ref": "../document/trajectory.schema.json#/$defs/Waypoint"
+      },
+      "Constraint": {
+        "$ref": "../document/trajectory.schema.json#/$defs/Constraint"
+      },
+      "EventMarker": {
+        "$ref": "../document/trajectory.schema.json#/$defs/EventMarker"
+      },
+      "Parameters": {
+        "$ref": "../document/trajectory.schema.json#/$defs/Parameters"
+      },
+      "NewSessionRequest": {
+        "type": "object",
+        "properties": {
+          "projectPath": {
+            "type": "string",
+            "minLength": 1,
+            "description": "Optional absolute local .chor destination path. Omit to create an unsaved project that will request a native save dialog on first save."
+          },
+          "project": {
+            "$ref": "#/components/schemas/ProjectDocument"
+          },
+          "variables": {
+            "$ref": "#/components/schemas/VariablesDocument"
+          }
+        },
+        "required": ["project", "variables"],
+        "additionalProperties": false
+      },
+      "SaveSessionRequest": {
+        "type": "object",
+        "properties": {
+          "projectPath": {
+            "type": "string",
+            "minLength": 1,
+            "description": "Optional destination .chor path (save as). If omitted for an unsaved project, the host may show a native save dialog."
+          }
+        },
+        "additionalProperties": false
+      },
+      "SessionOperationAccepted": {
+        "type": "object",
+        "properties": {
+          "operationId": {
+            "$ref": "#/components/schemas/UUID"
+          },
+          "operation": {
+            "enum": ["open", "new", "close", "save", "shutdown"]
+          },
+          "accepted": {
+            "const": true
+          }
+        },
+        "required": ["operationId", "operation", "accepted"],
+        "additionalProperties": false
+      },
+      "SessionStatus": {
+        "type": "object",
+        "properties": {
+          "open": {
+            "type": "boolean"
+          },
+          "projectId": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/UUID"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "revision": {
+            "oneOf": [
+              {
+                "type": "integer",
+                "minimum": 0
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "dirty": {
+            "type": "boolean"
+          },
+          "hasProjectPath": {
+            "type": "boolean"
+          },
+          "projectDirectory": {
+            "type": ["string", "null"],
+            "description": "Absolute project directory, or null when no save path is assigned."
+          },
+          "persistenceBlocked": {
+            "type": "boolean",
+            "description": "Whether a save set is blocked; this does not prevent editing."
+          },
+          "persistenceError": {
+            "description": "Most recent unresolved persistence failure, or null when none exists.",
+            "oneOf": [
+              { "$ref": "#/components/schemas/ApiError" },
+              { "type": "null" }
+            ]
+          },
+          "generations": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "operationId": { "$ref": "#/components/schemas/UUID" },
+                "trajectoryId": { "$ref": "#/components/schemas/UUID" },
+                "status": { "enum": ["queued", "running", "cancelling"] },
+                "revision": { "type": "integer", "minimum": 0 },
+                "progress": {
+                  "oneOf": [
+                    {
+                      "type": "object",
+                      "properties": {
+                        "message": { "type": "string" },
+                        "data": {},
+                        "samples": {
+                          "type": "array",
+                          "items": {
+                            "oneOf": [
+                              {
+                                "$ref": "../document/wpi.schema.json#/$defs/WpiHolonomicSample"
+                              },
+                              {
+                                "$ref": "../document/wpi.schema.json#/$defs/WpiDifferentialSample"
+                              }
+                            ]
+                          }
+                        }
+                      },
+                      "required": ["message", "data"],
+                      "additionalProperties": false
+                    },
+                    { "type": "null" }
+                  ]
+                }
+              },
+              "required": [
+                "operationId",
+                "trajectoryId",
+                "status",
+                "revision",
+                "progress"
+              ],
+              "additionalProperties": false
+            }
+          }
+        },
+        "required": [
+          "open",
+          "projectId",
+          "revision",
+          "dirty",
+          "hasProjectPath",
+          "projectDirectory",
+          "persistenceBlocked",
+          "persistenceError",
+          "generations"
+        ],
+        "additionalProperties": false
+      },
+      "OpenSessionRequest": {
+        "oneOf": [
+          {
+            "type": "object",
+            "properties": {
+              "source": {
+                "const": "picker"
+              }
+            },
+            "required": ["source"],
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "properties": {
+              "source": {
+                "const": "path"
+              },
+              "path": {
+                "type": "string",
+                "minLength": 1
+              }
+            },
+            "required": ["source", "path"],
+            "additionalProperties": false
+          }
+        ]
+      },
+      "SessionSnapshot": {
+        "type": "object",
+        "properties": {
+          "revision": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "project": {
+            "$ref": "#/components/schemas/ProjectDocument"
+          },
+          "variables": {
+            "description": "The standalone variables document, or null if its referenced file is missing. Unsaved new projects retain their supplied source in memory.",
+            "oneOf": [
+              { "$ref": "#/components/schemas/VariablesDocument" },
+              { "type": "null" }
+            ]
+          },
+          "trajectories": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/TrajectoryDocument"
+            }
+          }
+        },
+        "required": ["revision", "project", "variables", "trajectories"],
+        "additionalProperties": false
+      },
+      "TrajectoryCollection": {
+        "type": "object",
+        "properties": {
+          "revision": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/TrajectoryDocument"
+            }
+          }
+        },
+        "required": ["revision", "items"],
+        "additionalProperties": false
+      },
+      "WaypointCollection": {
+        "type": "object",
+        "properties": {
+          "revision": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Waypoint"
+            }
+          }
+        },
+        "required": ["revision", "items"],
+        "additionalProperties": false
+      },
+      "ConstraintCollection": {
+        "type": "object",
+        "properties": {
+          "revision": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Constraint"
+            }
+          }
+        },
+        "required": ["revision", "items"],
+        "additionalProperties": false
+      },
+      "EventMarkerCollection": {
+        "type": "object",
+        "properties": {
+          "revision": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/EventMarker"
+            }
+          }
+        },
+        "required": ["revision", "items"],
+        "additionalProperties": false
+      },
+      "JsonPatch": {
+        "type": "array",
+        "description": "RFC 6902 operations applied atomically in order. Paths are JSON Pointers relative to the addressed resource. The server validates the resulting document and preserves existing entity UUIDs; invalid operations or results are rejected without committing any change.",
+        "minItems": 1,
+        "items": { "$ref": "#/components/schemas/JsonPatchOperation" }
+      },
+      "JsonPatchOperation": {
+        "type": "object",
+        "properties": {
+          "op": {
+            "enum": ["add", "remove", "replace", "move", "copy", "test"]
+          },
+          "path": {
+            "type": "string",
+            "pattern": "^(?:/(?:[^~/]|~[01])*)+$"
+          },
+          "from": {
+            "type": "string",
+            "pattern": "^(?:/(?:[^~/]|~[01])*)+$"
+          },
+          "value": {}
+        },
+        "required": ["op", "path"],
+        "oneOf": [
+          {
+            "properties": { "op": { "enum": ["add", "replace", "test"] } },
+            "required": ["value"]
+          },
+          {
+            "properties": { "op": { "const": "remove" } }
+          },
+          {
+            "properties": { "op": { "enum": ["move", "copy"] } },
+            "required": ["from"]
+          }
+        ]
+      },
+      "ProjectPatch": {
+        "description": "Only name, fieldId, and codegen may be edited. Replace /codegen with null to disable code generation.",
+        "allOf": [
+          { "$ref": "#/components/schemas/JsonPatch" },
+          {
+            "items": {
+              "properties": {
+                "path": { "pattern": "^/(name|fieldId|codegen)(/|$)" },
+                "from": { "pattern": "^/(name|fieldId|codegen)(/|$)" }
+              }
+            }
+          }
+        ]
+      },
+      "VariablesDocument": {
+        "type": "object",
+        "properties": {
+          "source": {
+            "type": "string"
+          }
+        },
+        "required": ["source"],
+        "additionalProperties": false
+      },
+      "VariablesDiagnostics": {
+        "type": "object",
+        "description": "Diagnostics for the variables document at a session revision. An empty array means no diagnostics.",
+        "properties": {
+          "revision": { "type": "integer", "minimum": 0 },
+          "configValidation": {
+            "enum": ["valid", "invalid", "not_evaluated"],
+            "description": "Configuration validation result; not_evaluated means expression errors prevented validation."
+          },
+          "diagnostics": {
+            "type": "array",
+            "items": { "$ref": "#/components/schemas/VariablesDiagnostic" }
+          }
+        },
+        "required": ["revision", "configValidation", "diagnostics"],
+        "additionalProperties": false
+      },
+      "VariablesDiagnostic": {
+        "type": "object",
+        "properties": {
+          "stage": {
+            "enum": ["expression", "config"],
+            "description": "Whether the diagnostic comes from expression analysis or Choreo configuration validation."
+          },
+          "severity": { "enum": ["error", "warning"] },
+          "message": { "type": "string" },
+          "range": {
+            "type": "object",
+            "description": "Optional source range in UTF-8 bytes; start is inclusive and end is exclusive and no earlier than start. Omitted when no source location is available.",
+            "properties": {
+              "start": { "type": "integer", "minimum": 0 },
+              "end": { "type": "integer", "minimum": 0 }
+            },
+            "required": ["start", "end"],
+            "additionalProperties": false
+          }
+        },
+        "required": ["stage", "severity", "message"],
+        "additionalProperties": false
+      },
+      "TrajectoryPatch": {
+        "allOf": [
+          { "$ref": "#/components/schemas/JsonPatch" },
+          {
+            "items": {
+              "properties": {
+                "path": { "pattern": "^/(name|params|events)(/|$)" },
+                "from": { "pattern": "^/(name|params|events)(/|$)" }
+              }
+            }
+          }
+        ]
+      },
+      "WaypointPatch": {
+        "allOf": [
+          { "$ref": "#/components/schemas/JsonPatch" },
+          {
+            "items": {
+              "properties": {
+                "path": {
+                  "pattern": "^/(pose|intervals|split|fixTranslation|fixHeading|overrideIntervals)(/|$)"
+                },
+                "from": {
+                  "pattern": "^/(pose|intervals|split|fixTranslation|fixHeading|overrideIntervals)(/|$)"
+                }
+              }
+            }
+          }
+        ]
+      },
+      "ConstraintPatch": {
+        "description": "Remove /to to convert a range constraint to a point constraint.",
+        "allOf": [
+          { "$ref": "#/components/schemas/JsonPatch" },
+          {
+            "items": {
+              "properties": {
+                "path": { "pattern": "^/(from|to|data|enabled)(/|$)" },
+                "from": { "pattern": "^/(from|to|data|enabled)(/|$)" }
+              }
+            }
+          }
+        ]
+      },
+      "EventMarkerPatch": {
+        "allOf": [
+          { "$ref": "#/components/schemas/JsonPatch" },
+          {
+            "items": {
+              "properties": {
+                "path": { "pattern": "^/(name|enabled|from)(/|$)" },
+                "from": { "pattern": "^/(name|enabled|from)(/|$)" }
+              }
+            }
+          }
+        ]
+      },
+      "GenerationRequest": {
+        "type": "object",
+        "properties": {
+          "options": {
+            "type": "object",
+            "additionalProperties": true
+          }
+        },
+        "additionalProperties": false
+      },
+      "GenerationAccepted": {
+        "type": "object",
+        "properties": {
+          "operationId": {
+            "$ref": "#/components/schemas/UUID"
+          },
+          "acceptedRevision": {
+            "type": "integer",
+            "minimum": 0
+          }
+        },
+        "required": ["operationId", "acceptedRevision"],
+        "additionalProperties": false
+      },
+      "OperationCancellation": {
+        "type": "object",
+        "properties": {
+          "operationId": {
+            "$ref": "#/components/schemas/UUID"
+          },
+          "status": {
+            "const": "cancellation-requested"
+          }
+        },
+        "required": ["operationId", "status"],
+        "additionalProperties": false
+      },
+      "PersistenceStatus": {
+        "type": "object",
+        "description": "Persistence state of the committed revision. Pending includes an unsaved project awaiting a save path. A failed save does not discard the edit or prevent further editing; autosave retries.",
+        "properties": {
+          "status": { "enum": ["pending", "persisted", "failed"] },
+          "error": { "$ref": "#/components/schemas/ApiError" }
+        },
+        "required": ["status"],
+        "if": { "properties": { "status": { "const": "failed" } } },
+        "then": { "required": ["error"] },
+        "else": { "not": { "required": ["error"] } },
+        "additionalProperties": false
+      },
+      "MutationResult": {
+        "type": "object",
+        "properties": {
+          "requestId": {
+            "$ref": "#/components/schemas/UUID"
+          },
+          "revision": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "persistence": {
+            "$ref": "#/components/schemas/PersistenceStatus"
+          },
+          "resource": {
+            "type": "object",
+            "properties": {
+              "type": {
+                "enum": [
+                  "project",
+                  "trajectory",
+                  "waypoint",
+                  "constraint",
+                  "event-marker"
+                ]
+              },
+              "id": {
+                "$ref": "#/components/schemas/UUID"
+              }
+            },
+            "required": ["type", "id"],
+            "additionalProperties": false
+          }
+        },
+        "required": ["requestId", "revision", "persistence"],
+        "additionalProperties": false
+      },
+      "ApiError": {
+        "type": "object",
+        "properties": {
+          "code": {
+            "type": "string",
+            "enum": [
+              "SESSION_NOT_OPEN",
+              "SESSION_CHANGED",
+              "RESOURCE_NOT_FOUND",
+              "METHOD_NOT_ALLOWED",
+              "ORIGIN_NOT_ALLOWED",
+              "PAYLOAD_TOO_LARGE",
+              "REVISION_CONFLICT",
+              "IDEMPOTENCY_KEY_REUSE",
+              "VALIDATION_ERROR",
+              "OPERATION_NOT_FOUND",
+              "OPERATION_NOT_CANCELLABLE",
+              "PICKER_UNAVAILABLE",
+              "SAVE_FAILED",
+              "GENERATOR_UNAVAILABLE",
+              "GENERATION_FAILED",
+              "INTERNAL_ERROR"
+            ]
+          },
+          "message": {
+            "type": "string"
+          },
+          "requestId": {
+            "$ref": "#/components/schemas/UUID"
+          },
+          "currentRevision": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "details": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "path": {
+                  "type": "string"
+                },
+                "message": {
+                  "type": "string"
+                }
+              },
+              "required": ["path", "message"],
+              "additionalProperties": false
+            }
+          }
+        },
+        "required": ["code", "message"],
+        "additionalProperties": false
+      },
+      "ServerEvent": {
+        "oneOf": [
+          {
+            "$ref": "#/components/schemas/DocumentChangedEvent"
+          },
+          {
+            "$ref": "#/components/schemas/SessionClosedEvent"
+          },
+          {
+            "$ref": "#/components/schemas/SessionPersistenceEvent"
+          },
+          {
+            "$ref": "#/components/schemas/SessionOperationEvent"
+          },
+          {
+            "$ref": "#/components/schemas/GenerationProgressEvent"
+          },
+          {
+            "$ref": "#/components/schemas/GenerationStatusEvent"
+          },
+          {
+            "$ref": "#/components/schemas/GenerationFinishedEvent"
+          }
+        ],
+        "discriminator": {
+          "propertyName": "type"
+        }
+      },
+      "DocumentChangedEvent": {
+        "type": "object",
+        "description": "Invalidates the snapshot for a committed revision, including variables changes and externally reloaded changes. The event is not a patch. Refetch the snapshot and applicable diagnostics; the revision may have advanced again by the time the fetch completes.",
+        "properties": {
+          "type": {
+            "const": "document.changed"
+          },
+          "projectId": {
+            "$ref": "#/components/schemas/UUID"
+          },
+          "revision": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "requestId": {
+            "$ref": "#/components/schemas/UUID",
+            "description": "Idempotency key of the mutation that committed this revision."
+          },
+          "operationId": {
+            "$ref": "#/components/schemas/UUID",
+            "description": "Generation operation that committed this revision."
+          }
+        },
+        "required": ["type", "projectId", "revision"],
+        "additionalProperties": false
+      },
+      "SessionClosedEvent": {
+        "type": "object",
+        "properties": {
+          "type": {
+            "const": "session.closed"
+          },
+          "projectId": {
+            "$ref": "#/components/schemas/UUID"
+          },
+          "revision": {
+            "type": "integer",
+            "minimum": 0
+          }
+        },
+        "required": ["type", "projectId", "revision"],
+        "additionalProperties": false
+      },
+      "SessionPersistenceEvent": {
+        "type": "object",
+        "description": "Reports an autosave result for a revision. A failed save leaves the edit available, reports the error, and is retried.",
+        "properties": {
+          "type": { "const": "session.persistence" },
+          "projectId": { "$ref": "#/components/schemas/UUID" },
+          "revision": { "type": "integer", "minimum": 0 },
+          "success": { "type": "boolean" },
+          "error": { "$ref": "#/components/schemas/ApiError" }
+        },
+        "required": ["type", "projectId", "revision", "success"],
+        "if": { "properties": { "success": { "const": false } } },
+        "then": { "required": ["error"] },
+        "else": { "not": { "required": ["error"] } },
+        "additionalProperties": false
+      },
+      "SessionOperationEvent": {
+        "type": "object",
+        "properties": {
+          "type": {
+            "const": "session.operation"
+          },
+          "operationId": {
+            "$ref": "#/components/schemas/UUID"
+          },
+          "operation": {
+            "enum": ["open", "new", "close", "save", "shutdown"]
+          },
+          "status": {
+            "enum": [
+              "queued",
+              "running",
+              "succeeded",
+              "failed",
+              "cancelled",
+              "needs_save_path"
+            ]
+          },
+          "message": {
+            "type": "string"
+          },
+          "revision": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "error": {
+            "$ref": "#/components/schemas/ApiError"
+          }
+        },
+        "required": ["type", "operationId", "operation", "status"],
+        "if": { "properties": { "status": { "const": "failed" } } },
+        "then": { "required": ["error"] },
+        "additionalProperties": false
+      },
+      "GenerationProgressEvent": {
+        "type": "object",
+        "properties": {
+          "type": {
+            "const": "generation.progress"
+          },
+          "operationId": {
+            "$ref": "#/components/schemas/UUID"
+          },
+          "trajectoryId": {
+            "$ref": "#/components/schemas/UUID"
+          },
+          "progress": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 1
+          },
+          "message": {
+            "type": "string"
+          },
+          "data": {
+            "type": "object",
+            "additionalProperties": true
+          }
+        },
+        "required": ["type", "operationId", "trajectoryId"],
+        "additionalProperties": false
+      },
+      "GenerationStatusEvent": {
+        "type": "object",
+        "properties": {
+          "type": {
+            "const": "generation.status"
+          },
+          "operationId": {
+            "$ref": "#/components/schemas/UUID"
+          },
+          "trajectoryId": {
+            "$ref": "#/components/schemas/UUID"
+          },
+          "status": {
+            "enum": ["queued", "running", "cancelling"]
+          },
+          "message": {
+            "type": "string"
+          },
+          "revision": {
+            "type": "integer",
+            "minimum": 0
+          }
+        },
+        "required": ["type", "operationId", "trajectoryId", "status"],
+        "additionalProperties": false
+      },
+      "GenerationFinishedEvent": {
+        "type": "object",
+        "properties": {
+          "type": {
+            "const": "generation.finished"
+          },
+          "operationId": {
+            "$ref": "#/components/schemas/UUID"
+          },
+          "trajectoryId": {
+            "$ref": "#/components/schemas/UUID"
+          },
+          "status": {
+            "enum": ["succeeded", "failed", "cancelled"]
+          },
+          "revision": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "error": {
+            "$ref": "#/components/schemas/ApiError"
+          }
+        },
+        "required": ["type", "operationId", "trajectoryId", "status"],
+        "additionalProperties": false
+      }
+    }
+  },
+  "x-websocket": {
+    "url": "ws://127.0.0.1:{port}/api/v1/events",
+    "messages": {
+      "$ref": "#/components/schemas/ServerEvent"
+    }
+  }
+}
