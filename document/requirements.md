@@ -72,10 +72,12 @@ and runtime rules that JSON Schema cannot express.
 - Required declarations are `config.mass` (`Mass`), `config.inertia` (`MoI`),
   `config.gearing` (`Number`), `config.radius` (`Length`), `config.cof`
   (`Number`), and `config.bumpers` (`Polygon`). `config.motor` contains
-  `freeSpeed` (`AngVel`), `stallTorque` (`Torque`), `kT` (`KT`), `kV` (`KV`),
+  `freeSpeed` (`AngVel`), `stallTorque` (`Torque`), `kT` (`KT`), `k_V` (`KV`),
   and `supplyLimit` and `statorLimit` (`Current`). Each evaluates to a
   strictly positive value. Differential `trackwidth` is a strictly positive
   `Length`.
+- The `config.motor.k_V` declaration materializes into the cache's `motor.kV`
+  field. The declaration cannot be named `kV`, which is a reserved kilovolt unit.
 - Bumpers and wheel positions use the robot-local frame: +x forward and +y
   left. Bumpers are an implicitly closed, convex, nonzero-area polygon with at
   least three distinct vertices and either winding. Swerve `positions` is a
