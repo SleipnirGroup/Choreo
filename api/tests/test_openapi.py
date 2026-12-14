@@ -35,6 +35,37 @@ def validator(definition):
 
 
 class ApiSchemaTests(unittest.TestCase):
+    def test_waypoint_creation_supports_relative_insertion(self):
+        operation = API["paths"][
+            "/api/v1/projects/{projectId}/trajectories/{trajectoryId}/waypoints"
+        ]["post"]
+        positions = {
+            parameter["name"]: parameter
+            for parameter in operation["parameters"]
+            if parameter.get("in") == "query"
+        }
+        self.assertEqual(set(positions), {"beforeWaypointId", "afterWaypointId"})
+        for parameter in positions.values():
+            self.assertFalse(parameter["required"])
+            check = Draft202012Validator(
+                {"$ref": API_URI + parameter["schema"]["$ref"]},
+                registry=REGISTRY,
+                format_checker=FormatChecker(),
+            )
+            self.assertTrue(check.is_valid(UUID))
+            self.assertFalse(check.is_valid("not-a-uuid"))
+        schema = operation["requestBody"]["content"]["application/json"]["schema"]
+        self.assertEqual(schema["$ref"], "#/components/schemas/Waypoint")
+        for status in ("400", "404"):
+            self.assertEqual(
+                operation["responses"][status]["$ref"],
+                "#/components/responses/ApiError",
+            )
+        self.assertEqual(
+            operation["responses"]["409"]["$ref"],
+            "#/components/responses/RevisionConflict",
+        )
+
     def test_api_paths_and_references(self):
         def visit(value):
             if isinstance(value, dict):

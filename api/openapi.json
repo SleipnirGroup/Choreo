@@ -757,12 +757,31 @@
       "post": {
         "operationId": "createWaypoint",
         "summary": "Add a waypoint",
+        "description": "Insert immediately before or after an existing waypoint in this trajectory. Omit both position parameters to append. Specify at most one position parameter, and supply it only once. The anchor is resolved against the revision matched by If-Match. The position parameter is part of the idempotent request.",
         "parameters": [
           {
             "$ref": "#/components/parameters/IfMatch"
           },
           {
             "$ref": "#/components/parameters/IdempotencyKey"
+          },
+          {
+            "name": "beforeWaypointId",
+            "in": "query",
+            "required": false,
+            "description": "Insert immediately before this waypoint UUID. Cannot be combined with afterWaypointId.",
+            "schema": {
+              "$ref": "#/components/schemas/UUID"
+            }
+          },
+          {
+            "name": "afterWaypointId",
+            "in": "query",
+            "required": false,
+            "description": "Insert immediately after this waypoint UUID. Cannot be combined with beforeWaypointId.",
+            "schema": {
+              "$ref": "#/components/schemas/UUID"
+            }
           }
         ],
         "requestBody": {
@@ -785,6 +804,14 @@
                 }
               }
             }
+          },
+          "400": {
+            "description": "The position parameters are malformed, repeated, or supplied together.",
+            "$ref": "#/components/responses/ApiError"
+          },
+          "404": {
+            "description": "The project, trajectory, or anchor waypoint was not found in the active session.",
+            "$ref": "#/components/responses/ApiError"
           },
           "409": {
             "$ref": "#/components/responses/RevisionConflict"
