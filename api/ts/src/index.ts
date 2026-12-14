@@ -1,7 +1,6 @@
 import type {
   DifferentialTrajectorySample,
   ProjectDocument,
-  ServerEventMarkerDocument,
   ServerTrajectorySample,
   TrajectoryDocument
 } from "@choreo/document";
@@ -20,8 +19,9 @@ export interface SessionStatus {
   revision: number | null;
   dirty: boolean;
   hasProjectPath: boolean;
-  projectDirectory?: string | null;
+  projectDirectory: string | null;
   persistenceBlocked: boolean;
+  persistenceError: ApiErrorPayload | null;
   generations: GenerationJob[];
 }
 
@@ -37,13 +37,18 @@ export interface GenerationJob {
   } | null;
 }
 
-export interface JavaCodegenRequest {
+export type CodeGenLanguage = NonNullable<
+  ProjectDocument["codegen"]
+>["language"];
+
+export interface CodeGenRequest {
   projectDirectory: string;
   obsoleteRoots: string[];
 }
 
-export interface JavaCodegenResponse {
+export interface CodeGenResponse {
   generated: true;
+  language: CodeGenLanguage;
 }
 
 export interface RobotMetrics {
@@ -55,44 +60,97 @@ export interface RobotMetrics {
   angularAcceleration: number;
 }
 
-export type EventMarkerPatch = {
-  name?: string;
-  enabled?: boolean;
-  from?: Partial<ServerEventMarkerDocument["from"]>;
-};
+export type JsonPatchOperation =
+  | { op: "add" | "replace" | "test"; path: string; value: unknown }
+  | { op: "remove"; path: string }
+  | { op: "move" | "copy"; path: string; from: string };
 
+export type JsonPatch = JsonPatchOperation[];
+export type EventMarkerPatch = JsonPatch;
 export type EventMarkerEdit = EventMarkerPatch;
+
+export type PersistenceStatus =
+  | { status: "pending" | "persisted"; error?: never }
+  | { status: "failed"; error: ApiErrorPayload };
+
+export interface MutationResult {
+  requestId: string;
+  revision: number;
+  persistence: PersistenceStatus;
+  resource?: {
+    type: "project" | "trajectory" | "waypoint" | "constraint" | "event-marker";
+    id: string;
+  };
+}
 
 export interface VariablesDocument {
   source: string;
+}
+
+export interface NewSessionRequest {
+  projectPath?: string;
+  project: ProjectDocument;
+  variables: VariablesDocument;
+}
+
+export interface VariablesDiagnostic {
+  stage: "expression" | "config";
+  severity: "error" | "warning";
+  message: string;
+  /** UTF-8 byte offsets, with an inclusive start and exclusive end. */
+  range?: { start: number; end: number };
+}
+
+export interface VariablesDiagnostics {
+  revision: number;
+  configValidation: "valid" | "invalid" | "not_evaluated";
+  diagnostics: VariablesDiagnostic[];
 }
 
 export interface SessionSnapshot {
   revision: number;
   project: ProjectDocument;
   trajectories: TrajectoryDocument[];
-  variables: VariablesDocument;
+  variables: VariablesDocument | null;
 }
 
-export type ServerEvent =
-  | { type: "document.changed"; projectId: string; revision: number }
-  | { type: "session.closed"; projectId: string; revision: number }
+export type SessionOperationEvent = {
+  type: "session.operation";
+  operationId: string;
+  operation: "open" | "new" | "close" | "save" | "shutdown";
+  message?: string;
+  revision?: number;
+} & (
   | {
+      status:
+        | "queued"
+        | "running"
+        | "succeeded"
+        | "cancelled"
+        | "needs_save_path";
+      error?: ApiErrorPayload;
+    }
+  | { status: "failed"; error: ApiErrorPayload }
+);
+
+export type ServerEvent =
+  | {
+      type: "document.changed";
+      projectId: string;
+      revision: number;
+      requestId?: string;
+      operationId?: string;
+    }
+  | { type: "session.closed"; projectId: string; revision: number }
+  | ({
       type: "session.persistence";
       projectId: string;
       revision: number;
-      success: boolean;
-      error?: ApiErrorPayload;
-    }
-  | {
-      type: "session.operation";
-      operationId: string;
-      operation: string;
-      status: string;
-      message?: string;
-      revision?: number;
-      error?: ApiErrorPayload;
-    }
+    } & (
+      | { success: true; error?: never }
+      | { success: false; error: ApiErrorPayload }
+    ))
+  | SessionOperationEvent
   | {
       type: "generation.progress";
       operationId: string;

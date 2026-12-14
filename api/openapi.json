@@ -3,7 +3,7 @@
   "info": {
     "title": "Choreo Local API",
     "version": "1.0.0",
-    "description": "Resource-oriented API for the locally running Choreo server. The server owns one active project. Session open/new/close/save and generation-start requests return 202 after enqueueing work; operation outcomes, committed document revisions, and generator progress arrive over the WebSocket event channel. Connect before fetching the snapshot, buffer events during the fetch, and apply events newer than the snapshot revision. Events are not replayed, so clients must refetch the snapshot after reconnecting or detecting a revision gap."
+    "description": "Resource-oriented API for the locally running Choreo server. The server owns one active project. Session open/new/close/save and generation-start requests return 202 after enqueueing work; operation outcomes, committed document revisions, and generator progress arrive over the WebSocket event channel. Connect before fetching the snapshot and buffer events during the fetch. document.changed invalidates the snapshot, rather than describing a change to apply; refetch for events newer than the snapshot revision. Events are not replayed, so refetch after reconnecting or detecting a revision gap."
   },
   "servers": [
     {
@@ -22,6 +22,7 @@
       "post": {
         "operationId": "openSession",
         "summary": "Save modified active files, then open a project or show the file picker",
+        "description": "A missing variables file is reported in the session snapshot and is not silently recreated.",
         "requestBody": {
           "required": true,
           "content": {
@@ -56,6 +57,7 @@
       "post": {
         "operationId": "createSession",
         "summary": "Save modified active files, then create a project from a v4 document",
+        "description": "The supplied variables source is the initial standalone document. When saved, it is written to the project-relative project.variablesFile path.",
         "parameters": [
           {
             "$ref": "#/components/parameters/IdempotencyKey"
@@ -205,6 +207,28 @@
         }
       }
     },
+    "/api/v1/session/operations/{operationId}": {
+      "parameters": [{ "$ref": "#/components/parameters/OperationId" }],
+      "get": {
+        "operationId": "getSessionOperation",
+        "summary": "Get a session operation's latest status",
+        "description": "Returns the latest operation event, including queued or terminal status. Results remain available until the server stops, even after the session closes or changes.",
+        "responses": {
+          "200": {
+            "description": "Latest session operation status",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SessionOperationEvent"
+                }
+              }
+            }
+          },
+          "404": { "$ref": "#/components/responses/ApiError" },
+          "default": { "$ref": "#/components/responses/ApiError" }
+        }
+      }
+    },
     "/api/v1/snapshot": {
       "get": {
         "operationId": "getSnapshot",
@@ -284,7 +308,7 @@
         "requestBody": {
           "required": true,
           "content": {
-            "application/merge-patch+json": {
+            "application/json-patch+json": {
               "schema": {
                 "$ref": "#/components/schemas/ProjectPatch"
               }
@@ -304,10 +328,6 @@
           "422": {
             "$ref": "#/components/responses/ApiError"
           },
-          "500": {
-            "description": "The candidate could not be persisted and edits are paused until save succeeds",
-            "$ref": "#/components/responses/ApiError"
-          },
           "default": {
             "$ref": "#/components/responses/ApiError"
           }
@@ -323,7 +343,7 @@
       "put": {
         "operationId": "replaceVariablesDocument",
         "summary": "Replace the standalone variables declaration document",
-        "description": "Malformed drafts are saved and diagnosed. A new expression context is published only when the entire document is valid; invalid config blocks generation but not publication of valid variables.",
+        "description": "Malformed drafts are accepted, autosaved, and diagnosed. Retrieve diagnostics from the variables diagnostics endpoint. A new expression context is published only when the entire document is valid; otherwise the last published context is retained. Invalid config blocks generation but not publication of valid variables.",
         "parameters": [
           {
             "$ref": "#/components/parameters/IfMatch"
@@ -364,15 +384,41 @@
         }
       }
     },
-    "/api/v1/projects/{projectId}/java-codegen": {
+    "/api/v1/projects/{projectId}/variables/diagnostics": {
+      "parameters": [
+        {
+          "$ref": "#/components/parameters/ProjectId"
+        }
+      ],
+      "get": {
+        "operationId": "getVariablesDiagnostics",
+        "summary": "Get diagnostics for the variables document",
+        "description": "Returns completed diagnostics for the document at the returned session revision. Configuration validation may be unavailable when expression analysis fails. Compare the revision with the snapshot before applying source ranges, and refetch after document.changed events or reconnecting. A missing variables file returns 404.",
+        "responses": {
+          "200": {
+            "description": "Variables and configuration diagnostics",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/VariablesDiagnostics"
+                }
+              }
+            }
+          },
+          "404": { "$ref": "#/components/responses/ApiError" },
+          "default": { "$ref": "#/components/responses/ApiError" }
+        }
+      }
+    },
+    "/api/v1/projects/{projectId}/codegen": {
       "parameters": [
         { "$ref": "#/components/parameters/ProjectId" },
         { "$ref": "#/components/parameters/IfMatch" }
       ],
       "post": {
-        "operationId": "generateJava",
-        "summary": "Generate Java files from the current saved project snapshot",
-        "description": "Generation is serialized with document mutations. The project directory and If-Match revision must match the current session; obsolete roots must have been observed in that session.",
+        "operationId": "generateCode",
+        "summary": "Generate files for the project's configured language",
+        "description": "Generates the language selected by the saved project codegen configuration. Generation is serialized with document mutations. The project directory and If-Match revision must match the current session; obsolete roots must have been observed in that session. Codegen must be configured (not null).",
         "requestBody": {
           "required": true,
           "content": {
@@ -394,16 +440,25 @@
         },
         "responses": {
           "200": {
-            "description": "Java files generated successfully",
+            "description": "Code generated successfully",
             "content": {
               "application/json": {
                 "schema": {
                   "type": "object",
-                  "required": ["generated"],
-                  "properties": { "generated": { "const": true } }
+                  "required": ["generated", "language"],
+                  "properties": {
+                    "generated": { "const": true },
+                    "language": {
+                      "$ref": "../document/project.schema.json#/$defs/CodeGenConfig/properties/language"
+                    }
+                  }
                 }
               }
             }
+          },
+          "422": {
+            "description": "Code generation is disabled or the configuration is invalid",
+            "$ref": "#/components/responses/ApiError"
           },
           "default": { "$ref": "#/components/responses/ApiError" }
         }
@@ -611,7 +666,7 @@
         "requestBody": {
           "required": true,
           "content": {
-            "application/merge-patch+json": {
+            "application/json-patch+json": {
               "schema": {
                 "$ref": "#/components/schemas/TrajectoryPatch"
               }
@@ -629,10 +684,6 @@
             "$ref": "#/components/responses/RevisionConflict"
           },
           "422": {
-            "$ref": "#/components/responses/ApiError"
-          },
-          "500": {
-            "description": "The candidate could not be persisted and edits are paused until save succeeds",
             "$ref": "#/components/responses/ApiError"
           },
           "default": {
@@ -800,7 +851,7 @@
         "requestBody": {
           "required": true,
           "content": {
-            "application/merge-patch+json": {
+            "application/json-patch+json": {
               "schema": {
                 "$ref": "#/components/schemas/WaypointPatch"
               }
@@ -979,7 +1030,7 @@
         "requestBody": {
           "required": true,
           "content": {
-            "application/merge-patch+json": {
+            "application/json-patch+json": {
               "schema": {
                 "$ref": "#/components/schemas/ConstraintPatch"
               }
@@ -1158,7 +1209,7 @@
         "requestBody": {
           "required": true,
           "content": {
-            "application/merge-patch+json": {
+            "application/json-patch+json": {
               "schema": {
                 "$ref": "#/components/schemas/EventMarkerPatch"
               }
@@ -1223,10 +1274,6 @@
           "409": {
             "$ref": "#/components/responses/RevisionConflict"
           },
-          "500": {
-            "description": "The history change could not be persisted and further edits are paused until save succeeds",
-            "$ref": "#/components/responses/ApiError"
-          },
           "default": {
             "$ref": "#/components/responses/ApiError"
           }
@@ -1255,10 +1302,6 @@
           "409": {
             "$ref": "#/components/responses/RevisionConflict"
           },
-          "500": {
-            "description": "The history change could not be persisted and further edits are paused until save succeeds",
-            "$ref": "#/components/responses/ApiError"
-          },
           "default": {
             "$ref": "#/components/responses/ApiError"
           }
@@ -1277,6 +1320,7 @@
       "post": {
         "operationId": "startGeneration",
         "summary": "Start generation for a trajectory",
+        "description": "Generation is blocked if the variables file is missing or the current variables or configuration are invalid.",
         "parameters": [
           {
             "$ref": "#/components/parameters/IfMatch"
@@ -1308,6 +1352,10 @@
           },
           "409": {
             "$ref": "#/components/responses/RevisionConflict"
+          },
+          "422": {
+            "description": "Generation inputs, variables, or configuration are invalid, or the variables file is missing",
+            "$ref": "#/components/responses/ApiError"
           },
           "default": {
             "$ref": "#/components/responses/ApiError"
@@ -1452,7 +1500,7 @@
         }
       },
       "MutationAck": {
-        "description": "Mutation committed and persisted",
+        "description": "Mutation committed in memory; the response reports its persistence state. Edits remain available if saving fails and autosave retries.",
         "headers": {
           "ETag": {
             "$ref": "#/components/headers/RevisionTag"
@@ -1499,9 +1547,12 @@
           },
           "project": {
             "$ref": "#/components/schemas/ProjectDocument"
+          },
+          "variables": {
+            "$ref": "#/components/schemas/VariablesDocument"
           }
         },
-        "required": ["project"],
+        "required": ["project", "variables"],
         "additionalProperties": false
       },
       "SaveSessionRequest": {
@@ -1569,15 +1620,23 @@
             "description": "Absolute project directory, or null when no save path is assigned."
           },
           "persistenceBlocked": {
-            "type": "boolean"
+            "type": "boolean",
+            "description": "Whether a save set is blocked; this does not prevent editing."
+          },
+          "persistenceError": {
+            "description": "Most recent unresolved persistence failure, or null when none exists.",
+            "oneOf": [
+              { "$ref": "#/components/schemas/ApiError" },
+              { "type": "null" }
+            ]
           },
           "generations": {
             "type": "array",
             "items": {
               "type": "object",
               "properties": {
-                "operationId": { "type": "string" },
-                "trajectoryId": { "type": "string" },
+                "operationId": { "$ref": "#/components/schemas/UUID" },
+                "trajectoryId": { "$ref": "#/components/schemas/UUID" },
                 "status": { "enum": ["queued", "running", "cancelling"] },
                 "revision": { "type": "integer", "minimum": 0 },
                 "progress": {
@@ -1627,6 +1686,7 @@
           "hasProjectPath",
           "projectDirectory",
           "persistenceBlocked",
+          "persistenceError",
           "generations"
         ],
         "additionalProperties": false
@@ -1670,7 +1730,11 @@
             "$ref": "#/components/schemas/ProjectDocument"
           },
           "variables": {
-            "$ref": "#/components/schemas/VariablesDocument"
+            "description": "The standalone variables document, or null if its referenced file is missing. Unsaved new projects retain their supplied source in memory.",
+            "oneOf": [
+              { "$ref": "#/components/schemas/VariablesDocument" },
+              { "type": "null" }
+            ]
           },
           "trajectories": {
             "type": "array",
@@ -1750,27 +1814,56 @@
         "required": ["revision", "items"],
         "additionalProperties": false
       },
-      "ProjectPatch": {
+      "JsonPatch": {
+        "type": "array",
+        "description": "RFC 6902 operations applied atomically in order. Paths are JSON Pointers relative to the addressed resource. The server validates the resulting document and preserves existing entity UUIDs; invalid operations or results are rejected without committing any change.",
+        "minItems": 1,
+        "items": { "$ref": "#/components/schemas/JsonPatchOperation" }
+      },
+      "JsonPatchOperation": {
         "type": "object",
         "properties": {
-          "name": {
-            "type": "string"
+          "op": {
+            "enum": ["add", "remove", "replace", "move", "copy", "test"]
           },
-          "fieldId": {
+          "path": {
             "type": "string",
-            "minLength": 1
+            "pattern": "^(?:/(?:[^~/]|~[01])*)+$"
           },
-          "codegen": {
-            "oneOf": [
-              {
-                "$ref": "../document/project.schema.json#/$defs/CodeGenConfig"
-              },
-              { "type": "null" }
-            ]
-          }
+          "from": {
+            "type": "string",
+            "pattern": "^(?:/(?:[^~/]|~[01])*)+$"
+          },
+          "value": {}
         },
-        "minProperties": 1,
-        "additionalProperties": false
+        "required": ["op", "path"],
+        "oneOf": [
+          {
+            "properties": { "op": { "enum": ["add", "replace", "test"] } },
+            "required": ["value"]
+          },
+          {
+            "properties": { "op": { "const": "remove" } }
+          },
+          {
+            "properties": { "op": { "enum": ["move", "copy"] } },
+            "required": ["from"]
+          }
+        ]
+      },
+      "ProjectPatch": {
+        "description": "Only name, fieldId, and codegen may be edited. Replace /codegen with null to disable code generation.",
+        "allOf": [
+          { "$ref": "#/components/schemas/JsonPatch" },
+          {
+            "items": {
+              "properties": {
+                "path": { "pattern": "^/(name|fieldId|codegen)(/|$)" },
+                "from": { "pattern": "^/(name|fieldId|codegen)(/|$)" }
+              }
+            }
+          }
+        ]
       },
       "VariablesDocument": {
         "type": "object",
@@ -1782,85 +1875,102 @@
         "required": ["source"],
         "additionalProperties": false
       },
-      "TrajectoryPatch": {
+      "VariablesDiagnostics": {
+        "type": "object",
+        "description": "Diagnostics for the variables document at a session revision. An empty array means no diagnostics.",
+        "properties": {
+          "revision": { "type": "integer", "minimum": 0 },
+          "configValidation": {
+            "enum": ["valid", "invalid", "not_evaluated"],
+            "description": "Configuration validation result; not_evaluated means expression errors prevented validation."
+          },
+          "diagnostics": {
+            "type": "array",
+            "items": { "$ref": "#/components/schemas/VariablesDiagnostic" }
+          }
+        },
+        "required": ["revision", "configValidation", "diagnostics"],
+        "additionalProperties": false
+      },
+      "VariablesDiagnostic": {
         "type": "object",
         "properties": {
-          "name": {
-            "type": "string"
+          "stage": {
+            "enum": ["expression", "config"],
+            "description": "Whether the diagnostic comes from expression analysis or Choreo configuration validation."
           },
-          "params": {
-            "$ref": "#/components/schemas/Parameters"
-          },
-          "events": {
-            "type": "array",
+          "severity": { "enum": ["error", "warning"] },
+          "message": { "type": "string" },
+          "range": {
+            "type": "object",
+            "description": "Optional source range in UTF-8 bytes; start is inclusive and end is exclusive and no earlier than start. Omitted when no source location is available.",
+            "properties": {
+              "start": { "type": "integer", "minimum": 0 },
+              "end": { "type": "integer", "minimum": 0 }
+            },
+            "required": ["start", "end"],
+            "additionalProperties": false
+          }
+        },
+        "required": ["stage", "severity", "message"],
+        "additionalProperties": false
+      },
+      "TrajectoryPatch": {
+        "allOf": [
+          { "$ref": "#/components/schemas/JsonPatch" },
+          {
             "items": {
-              "$ref": "#/components/schemas/EventMarker"
+              "properties": {
+                "path": { "pattern": "^/(name|params|events)(/|$)" },
+                "from": { "pattern": "^/(name|params|events)(/|$)" }
+              }
             }
           }
-        },
-        "minProperties": 1,
-        "additionalProperties": false
+        ]
       },
       "WaypointPatch": {
-        "type": "object",
-        "properties": {
-          "pose": {
-            "$ref": "../document/shared.schema.json#/$defs/PoseExpr"
-          },
-          "intervals": {
-            "type": "integer",
-            "minimum": 0
-          },
-          "split": {
-            "type": "boolean"
-          },
-          "fixTranslation": {
-            "type": "boolean"
-          },
-          "fixHeading": {
-            "type": "boolean"
-          },
-          "overrideIntervals": {
-            "type": "boolean"
+        "allOf": [
+          { "$ref": "#/components/schemas/JsonPatch" },
+          {
+            "items": {
+              "properties": {
+                "path": {
+                  "pattern": "^/(pose|intervals|split|fixTranslation|fixHeading|overrideIntervals)(/|$)"
+                },
+                "from": {
+                  "pattern": "^/(pose|intervals|split|fixTranslation|fixHeading|overrideIntervals)(/|$)"
+                }
+              }
+            }
           }
-        },
-        "minProperties": 1,
-        "additionalProperties": false
+        ]
       },
       "ConstraintPatch": {
-        "type": "object",
-        "properties": {
-          "from": {
-            "$ref": "../document/shared.schema.json#/$defs/WaypointID"
-          },
-          "to": {
-            "$ref": "../document/shared.schema.json#/$defs/WaypointID"
-          },
-          "data": {
-            "$ref": "../document/constraints.schema.json#/$defs/ConstraintVariant"
-          },
-          "enabled": {
-            "type": "boolean"
+        "description": "Remove /to to convert a range constraint to a point constraint.",
+        "allOf": [
+          { "$ref": "#/components/schemas/JsonPatch" },
+          {
+            "items": {
+              "properties": {
+                "path": { "pattern": "^/(from|to|data|enabled)(/|$)" },
+                "from": { "pattern": "^/(from|to|data|enabled)(/|$)" }
+              }
+            }
           }
-        },
-        "minProperties": 1,
-        "additionalProperties": false
+        ]
       },
       "EventMarkerPatch": {
-        "type": "object",
-        "properties": {
-          "name": {
-            "type": "string"
-          },
-          "enabled": {
-            "type": "boolean"
-          },
-          "from": {
-            "$ref": "../document/trajectory.schema.json#/$defs/EventMarkerData"
+        "allOf": [
+          { "$ref": "#/components/schemas/JsonPatch" },
+          {
+            "items": {
+              "properties": {
+                "path": { "pattern": "^/(name|enabled|from)(/|$)" },
+                "from": { "pattern": "^/(name|enabled|from)(/|$)" }
+              }
+            }
           }
-        },
-        "minProperties": 1,
-        "additionalProperties": false
+        ]
       },
       "GenerationRequest": {
         "type": "object",
@@ -1899,6 +2009,19 @@
         "required": ["operationId", "status"],
         "additionalProperties": false
       },
+      "PersistenceStatus": {
+        "type": "object",
+        "description": "Persistence state of the committed revision. Pending includes an unsaved project awaiting a save path. A failed save does not discard the edit or prevent further editing; autosave retries.",
+        "properties": {
+          "status": { "enum": ["pending", "persisted", "failed"] },
+          "error": { "$ref": "#/components/schemas/ApiError" }
+        },
+        "required": ["status"],
+        "if": { "properties": { "status": { "const": "failed" } } },
+        "then": { "required": ["error"] },
+        "else": { "not": { "required": ["error"] } },
+        "additionalProperties": false
+      },
       "MutationResult": {
         "type": "object",
         "properties": {
@@ -1908,6 +2031,9 @@
           "revision": {
             "type": "integer",
             "minimum": 0
+          },
+          "persistence": {
+            "$ref": "#/components/schemas/PersistenceStatus"
           },
           "resource": {
             "type": "object",
@@ -1929,7 +2055,7 @@
             "additionalProperties": false
           }
         },
-        "required": ["requestId", "revision"],
+        "required": ["requestId", "revision", "persistence"],
         "additionalProperties": false
       },
       "ApiError": {
@@ -1939,6 +2065,7 @@
             "type": "string",
             "enum": [
               "SESSION_NOT_OPEN",
+              "SESSION_CHANGED",
               "RESOURCE_NOT_FOUND",
               "METHOD_NOT_ALLOWED",
               "ORIGIN_NOT_ALLOWED",
@@ -1994,6 +2121,9 @@
             "$ref": "#/components/schemas/SessionClosedEvent"
           },
           {
+            "$ref": "#/components/schemas/SessionPersistenceEvent"
+          },
+          {
             "$ref": "#/components/schemas/SessionOperationEvent"
           },
           {
@@ -2012,6 +2142,7 @@
       },
       "DocumentChangedEvent": {
         "type": "object",
+        "description": "Invalidates the snapshot for a committed revision, including variables changes and externally reloaded changes. The event is not a patch. Refetch the snapshot and applicable diagnostics; the revision may have advanced again by the time the fetch completes.",
         "properties": {
           "type": {
             "const": "document.changed"
@@ -2052,6 +2183,22 @@
         "required": ["type", "projectId", "revision"],
         "additionalProperties": false
       },
+      "SessionPersistenceEvent": {
+        "type": "object",
+        "description": "Reports an autosave result for a revision. A failed save leaves the edit available, reports the error, and is retried.",
+        "properties": {
+          "type": { "const": "session.persistence" },
+          "projectId": { "$ref": "#/components/schemas/UUID" },
+          "revision": { "type": "integer", "minimum": 0 },
+          "success": { "type": "boolean" },
+          "error": { "$ref": "#/components/schemas/ApiError" }
+        },
+        "required": ["type", "projectId", "revision", "success"],
+        "if": { "properties": { "success": { "const": false } } },
+        "then": { "required": ["error"] },
+        "else": { "not": { "required": ["error"] } },
+        "additionalProperties": false
+      },
       "SessionOperationEvent": {
         "type": "object",
         "properties": {
@@ -2066,6 +2213,7 @@
           },
           "status": {
             "enum": [
+              "queued",
               "running",
               "succeeded",
               "failed",
@@ -2085,6 +2233,8 @@
           }
         },
         "required": ["type", "operationId", "operation", "status"],
+        "if": { "properties": { "status": { "const": "failed" } } },
+        "then": { "required": ["error"] },
         "additionalProperties": false
       },
       "GenerationProgressEvent": {
