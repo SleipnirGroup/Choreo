@@ -54,7 +54,17 @@ class ApiSchemaTests(unittest.TestCase):
                 if method in ("parameters", "summary", "description", "servers"):
                     continue
                 self.assertIn(
-                    method, ("get", "put", "post", "delete", "options", "head", "patch", "trace")
+                    method,
+                    (
+                        "get",
+                        "put",
+                        "post",
+                        "delete",
+                        "options",
+                        "head",
+                        "patch",
+                        "trace",
+                    ),
                 )
                 operation_ids.append(operation["operationId"])
                 for status in operation["responses"]:
@@ -81,7 +91,9 @@ class ApiSchemaTests(unittest.TestCase):
                 self.assertTrue(check.is_valid(patch))
                 self.assertFalse(check.is_valid([{"op": "replace", "path": "/uuid"}]))
                 self.assertFalse(
-                    check.is_valid([{"op": "copy", "from": "/uuid", "path": patch[0]["path"]}])
+                    check.is_valid(
+                        [{"op": "copy", "from": "/uuid", "path": patch[0]["path"]}]
+                    )
                 )
                 self.assertFalse(check.is_valid([]))
 
