@@ -1,7 +1,5 @@
 // Copyright (c) Choreo contributors
 
-#include "choreo/document/java_codegen.hpp"
-
 #include <chrono>
 #include <filesystem>
 #include <fstream>
@@ -10,6 +8,8 @@
 #include <string>
 #include <string_view>
 
+#include "choreo/document/codegen/java.hpp"
+
 #ifdef _WIN32
 #define NOMINMAX
 #include <windows.h>
@@ -17,7 +17,7 @@
 
 using wpi::util::json;
 namespace fs = std::filesystem;
-namespace codegen = choreo::document::java_codegen;
+namespace codegen = choreo::document::codegen::java;
 
 void Require(bool condition, std::string_view message) {
   if (!condition) {
@@ -102,10 +102,22 @@ void TestVariables() {
       text.find("public static final Distance length = Units.Meters.of(2.5)") !=
           std::string::npos,
       "Distance variable did not preserve the evaluated value");
-  Require(text.find("class Poses") != std::string::npos &&
-              text.find("new Pose2d(1.0, 2.0, Rotation2d.fromRadians(0.0))") !=
-                  std::string::npos,
-          "Pose variable was not placed in the generated namespace");
+  Require(text.find("\n        public static final Pose2d start = new "
+                    "Pose2d(1.0, 2.0, Rotation2d.fromRadians(0.0))") !=
+                  std::string::npos &&
+              text.find("class Poses") == std::string::npos,
+          "Pose variable was not placed directly in its declared namespace");
+  auto project = Project();
+  project["variables"]["variables"]["p"]["namespacePath"] = "";
+  Require(codegen::RenderVariables(project, "frc.robot")
+                  .find("\n    public static final Pose2d start =") !=
+              std::string::npos,
+          "Root pose was not placed directly in ChoreoVars");
+  project["variables"]["variables"]["p"]["namespacePath"] = "Poses";
+  Require(codegen::RenderVariables(project, "frc.robot")
+                  .find("class Poses {\n        public static final Pose2d "
+                        "start =") != std::string::npos,
+          "An explicit Poses namespace was not preserved");
 }
 
 void TestTrajectorySplits() {
@@ -170,8 +182,13 @@ void TestQuantityDimensions() {
 void TestScopeCollisions() {
   auto project = Project();
   project["variables"]["variables"]["v"]["name"] = "Poses";
+  Require(
+      codegen::RenderVariables(project, "frc.robot").find("Distance Poses =") !=
+          std::string::npos,
+      "A non-pose variable named Poses should be allowed");
+  project["variables"]["variables"]["p"]["name"] = "Poses";
   Reject([&] { codegen::RenderVariables(project, "frc.robot"); },
-         "A variable must not shadow the generated Poses class");
+         "A pose and another variable cannot share a generated name");
   project = Project();
   project["variables"]["variables"]["v"]["namespacePath"] = "Field.Field";
   Reject([&] { codegen::RenderVariables(project, "frc.robot"); },

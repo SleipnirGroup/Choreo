@@ -39,11 +39,24 @@ FetchContent_Declare(
 )
 FetchContent_MakeAvailable(immer)
 
+if(NOT TARGET choreo::utils)
+    add_subdirectory("${CMAKE_CURRENT_SOURCE_DIR}/../choreo_utils" choreo-utils)
+endif()
+if(NOT TARGET choreo::codegen)
+    add_subdirectory("${CMAKE_CURRENT_SOURCE_DIR}/../choreo_codegen" choreo-codegen)
+endif()
+
 add_library(choreo_document_app STATIC
+    src/codegen.cpp
+    src/codegen/document_adapter.cpp
+    src/codegen/java/document_adapter.cpp
+    src/config_evaluation.cpp
     src/document_files.cpp
     src/document_store.cpp
-    src/evaluate_variables.cpp
-    src/java_codegen.cpp
+    src/document_evaluation.cpp
+    src/generated_trajectory_validation.cpp
+    src/generation_eligibility.cpp
+    src/robot_metrics.cpp
 )
 add_library(choreo::document_app ALIAS choreo_document_app)
 target_compile_features(choreo_document_app PUBLIC cxx_std_23)
@@ -52,7 +65,9 @@ target_include_directories(choreo_document_app PUBLIC
     $<BUILD_INTERFACE:${immer_SOURCE_DIR}>
     $<INSTALL_INTERFACE:${CMAKE_INSTALL_INCLUDEDIR}>
 )
-target_link_libraries(choreo_document_app PUBLIC choreo::document_core choreo::expression_evaluation)
+target_link_libraries(choreo_document_app
+    PUBLIC choreo::document_core choreo::expression_evaluation choreo::codegen
+    PRIVATE choreo::utils)
 set_target_properties(choreo_document_app PROPERTIES EXPORT_NAME document_app)
 
 if((TARGET wpinet OR TARGET wpinet::wpinet) AND EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/src/application_api.cpp")
@@ -107,14 +122,20 @@ install(FILES ${CMAKE_CURRENT_BINARY_DIR}/choreo-document-app-config.cmake
 )
 
 if(BUILD_TESTING)
-    add_executable(choreo_java_codegen_test tests/java_codegen_test.cpp)
-    target_link_libraries(choreo_java_codegen_test PRIVATE choreo::document_app)
-    add_test(NAME choreo_java_codegen COMMAND choreo_java_codegen_test)
-    choreo_copy_runtime_dlls(choreo_java_codegen_test)
+    add_executable(choreo_multilanguage_codegen_test
+        tests/multilanguage_codegen_test.cpp
+    )
+    target_link_libraries(choreo_multilanguage_codegen_test PRIVATE choreo::document_app)
+    add_test(NAME choreo_multilanguage_codegen COMMAND choreo_multilanguage_codegen_test)
+    choreo_copy_runtime_dlls(choreo_multilanguage_codegen_test)
     add_executable(choreo_document_app_test tests/document_test.cpp)
     target_link_libraries(choreo_document_app_test PRIVATE choreo::document_app)
     choreo_copy_runtime_dlls(choreo_document_app_test)
     add_test(NAME choreo_document_app.snapshots COMMAND choreo_document_app_test "${CMAKE_CURRENT_BINARY_DIR}")
+    add_executable(choreo_generated_trajectory_validation_test tests/generated_trajectory_validation_test.cpp)
+    target_link_libraries(choreo_generated_trajectory_validation_test PRIVATE choreo::document_app)
+    choreo_copy_runtime_dlls(choreo_generated_trajectory_validation_test)
+    add_test(NAME choreo_generated_trajectory_validation COMMAND choreo_generated_trajectory_validation_test)
     if(TARGET choreo_document_api)
         add_test(NAME choreo_server.help COMMAND choreo_server --help)
         add_test(NAME choreo_server.no_browser_help COMMAND choreo_server --no-browser --help)

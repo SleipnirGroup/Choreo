@@ -9,7 +9,6 @@
 #include <string>
 #include <string_view>
 #include <utility>
-#include <vector>
 
 #include <units/units.hpp>
 
@@ -18,15 +17,6 @@
 #include "choreo/document/store.hpp"
 
 namespace choreo::document::evaluation {
-
-struct RobotMetrics {
-  double tractionAcceleration;
-  double motorAcceleration;
-  double floorSpeed;
-  double floorAcceleration;
-  double angularSpeed;
-  double angularAcceleration;
-};
 
 class EvaluationError : public std::invalid_argument {
  public:
@@ -43,9 +33,6 @@ class EvaluationError : public std::invalid_argument {
 };
 
 Document EvaluateDocument(const Document& document);
-RobotConfig MaterializeConfig(
-    const wpilib::expression::VariableDocumentResult& variables);
-RobotMetrics EvaluateRobotMetrics(const Project& project);
 
 template <typename Dimension>
 struct RuntimeDimension;

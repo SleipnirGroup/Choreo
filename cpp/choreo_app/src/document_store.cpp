@@ -6,6 +6,7 @@
 #include <wpi/util/json.hpp>
 
 #include "choreo/document/evaluation.hpp"
+#include "generated_trajectory_validation.hpp"
 
 namespace choreo::document {
 namespace {
@@ -137,45 +138,8 @@ void DocumentStore::CommitGeneratedTrajectory(Trajectory trajectory,
     throw std::invalid_argument("document revision is stale");
   }
   const auto snapshot = Snapshot();
-  const auto* original = snapshot->trajectories.find(trajectory.uuid);
-  if (!original || !trajectory.config || !trajectory.snapshot ||
-      !trajectory.output ||
-      std::visit([](const auto& samples) { return !samples; },
-                 trajectory.output->trajectory)) {
-    throw std::invalid_argument("invalid generated trajectory");
-  }
-  if (!snapshot->CanGenerate(trajectory.uuid) || !snapshot->project.config) {
-    throw std::invalid_argument("current inputs do not permit generation");
-  }
-  if ((snapshot->project.config->driveType != DriveType::Differential &&
-       !std::holds_alternative<std::optional<wpi::math::HolonomicTrajectory>>(
-           trajectory.output->trajectory)) ||
-      (snapshot->project.config->driveType == DriveType::Differential &&
-       !std::holds_alternative<
-           std::optional<wpi::math::DifferentialTrajectory>>(
-           trajectory.output->trajectory))) {
-    throw std::invalid_argument(
-        "generated trajectory drive type does not match");
-  }
-  trajectory = wpi::util::json{trajectory}.get<Trajectory>();
-  if (wpi::util::json{*trajectory.config} !=
-          wpi::util::json{*snapshot->project.config} ||
-      wpi::util::json{*trajectory.snapshot} !=
-          wpi::util::json{original->params} ||
-      trajectory.events.size() != original->events.size()) {
-    throw std::invalid_argument("generated trajectory does not match inputs");
-  }
-  auto editable = trajectory;
-  editable.config = original->config;
-  editable.snapshot = original->snapshot;
-  editable.output = original->output;
-  for (std::size_t index = 0; index < editable.events.size(); ++index) {
-    editable.events[index].from.targetTime =
-        original->events[index].from.targetTime;
-  }
-  if (wpi::util::json{editable} != wpi::util::json{*original}) {
-    throw std::invalid_argument("generated trajectory changed editable inputs");
-  }
+  trajectory =
+      detail::ValidateGeneratedTrajectory(*snapshot, std::move(trajectory));
   auto candidate = *snapshot;
   const auto trajectoryId = trajectory.uuid;
   candidate.trajectories =

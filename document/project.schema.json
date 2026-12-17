@@ -225,7 +225,7 @@
         "namespace": {
           "type": "string",
           "minLength": 1,
-          "description": "Optional explicit Java package or C++ namespace when it cannot be inferred from the output path."
+          "description": "Optional explicit Java package or C++ namespace when it cannot be inferred from the output path; in Python, wraps generated classes in nested namespace classes."
         },
         "genVars": {
           "type": "boolean",

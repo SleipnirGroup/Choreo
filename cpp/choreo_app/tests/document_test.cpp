@@ -1,14 +1,21 @@
 // Copyright (c) Choreo contributors
 
+#include <algorithm>
 #include <cmath>
 #include <filesystem>
 #include <iostream>
 #include <numbers>
 #include <stdexcept>
+#include <string>
+#include <utility>
+#include <vector>
 
+#include "choreo/document/codegen.hpp"
+#include "choreo/document/codegen/java.hpp"
+#include "choreo/document/codegen/ordering.hpp"
 #include "choreo/document/document_store.hpp"
 #include "choreo/document/evaluation.hpp"
-#include "choreo/document/java_codegen.hpp"
+#include "choreo/document/robot_metrics.hpp"
 #include "document_test_fixture.hpp"
 
 namespace {
@@ -86,7 +93,7 @@ void TestPublicationAndDraftHistory() {
           store.Snapshot()->project.config->mass.value() == 5,
       "invalid config blocked valid variable publication or lost its cache");
   Reject(
-      [&] { java_codegen::RenderVariables(*store.Snapshot(), "frc.robot"); });
+      [&] { codegen::java::RenderVariables(*store.Snapshot(), "frc.robot"); });
   DocumentStore restarted{MakeTestDocument()};
   restarted.Reload(store.Serialize());
   Require(!restarted.Snapshot()->configValid,
@@ -193,12 +200,57 @@ void TestFiles(const std::filesystem::path& buildDirectory) {
 void TestCodegen() {
   DocumentStore store{MakeTestDocument()};
   const auto source =
-      java_codegen::RenderVariables(*store.Snapshot(), "frc.robot");
+      codegen::java::RenderVariables(*store.Snapshot(), "frc.robot");
   Require(source.find("Units.Meters.of(2.0)") != std::string::npos &&
               source.find("class config") != std::string::npos &&
               source.find("Units.NewtonMeters.per(Units.Amps)") !=
                   std::string::npos,
           "codegen did not use evaluated standalone declarations");
+
+  auto document = *store.Snapshot();
+  document.project.codegen = CodeGenConfig{};
+  document.project.codegen->language = CodeGenLanguage::Java;
+  document.project.codegen->root.clear();
+  codegen::WriteFiles({}, document, {});
+
+  document.project.codegen->language = CodeGenLanguage::Python;
+  Reject([&] { codegen::WriteFiles({}, document, {}); });
+}
+
+void TestStableCodegenOrdering() {
+  auto document = MakeTestDocument();
+  const std::pair<std::string, std::string> trajectories[] = {
+      {"id-b", "Alpha"}, {"id-a", "Alpha"}, {"id-z", "Zulu"}};
+  for (const auto& ordered : trajectories) {
+    Trajectory trajectory;
+    trajectory.uuid = ordered.first;
+    trajectory.name = ordered.second;
+    const auto id = trajectory.uuid;
+    document.trajectories =
+        document.trajectories.set(id, std::move(trajectory));
+  }
+  const auto trajectories = codegen::detail::OrderedTrajectories(document);
+  Require(trajectories.size() == 4 && trajectories[0]->uuid == "id-a" &&
+              trajectories[1]->uuid == "id-b" &&
+              trajectories[2]->name == "Route" &&
+              trajectories[3]->name == "Zulu",
+          "trajectory codegen ordering was not stable by name and UUID");
+
+  const auto evaluated = DocumentStore{MakeTestDocument()}.Snapshot();
+  auto reversed = *evaluated;
+  const auto expected = codegen::detail::OrderedVariables(reversed);
+  std::vector<std::string> expectedIds;
+  for (const auto* variable : expected) {
+    expectedIds.push_back(variable->definition.id);
+  }
+  std::reverse(reversed.variables.begin(), reversed.variables.end());
+  const auto actual = codegen::detail::OrderedVariables(reversed);
+  Require(actual.size() == expectedIds.size(),
+          "variable codegen ordering changed the variable count");
+  for (std::size_t index = 0; index < actual.size(); ++index) {
+    Require(actual[index]->definition.id == expectedIds[index],
+            "variable codegen ordering depended on declaration order");
+  }
 }
 
 }  // namespace
@@ -210,6 +262,7 @@ int main(int argc, char** argv) {
     TestActiveInputsAndIdentity();
     TestFiles(std::filesystem::absolute(argv[1]));
     TestCodegen();
+    TestStableCodegenOrdering();
   } catch (const std::exception& error) {
     std::cerr << error.what() << '\n';
     return 1;
