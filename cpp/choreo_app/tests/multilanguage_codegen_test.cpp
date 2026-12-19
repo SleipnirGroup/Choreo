@@ -2,6 +2,7 @@
 
 #include <chrono>
 #include <filesystem>
+#include <fstream>
 #include <iostream>
 #include <stdexcept>
 #include <string>
@@ -81,6 +82,19 @@ void TestGenericDispatch() {
               fs::exists(workspace.output / "ChoreoTraj.hpp"),
           "Generic dispatch did not write the C++ backend outputs");
 
+  {
+    std::ofstream file(workspace.output / "choreo_vars.py");
+    file << "user content";
+  }
+  Reject(
+      [&] {
+        choreo::document::codegen::WriteFiles(workspace.project, document, {});
+      },
+      "Dispatch must reject a user-owned file from another language");
+  Require(fs::exists(workspace.output / "ChoreoVars.hpp"),
+          "A rejected dispatch removed the current language output");
+  fs::remove(workspace.output / "choreo_vars.py");
+
   config.language = choreo::document::CodeGenLanguage::Python;
   config.namespaceOverride = "frc.robot";
   config.useChoreoLib = true;
@@ -89,6 +103,28 @@ void TestGenericDispatch() {
   Require(fs::exists(workspace.output / "choreo_vars.py") &&
               !fs::exists(workspace.output / "ChoreoVars.hpp"),
           "Generic dispatch did not switch safely to Python outputs");
+
+  config.language = choreo::document::CodeGenLanguage::Java;
+  document.project.codegen = config;
+  choreo::document::codegen::WriteFiles(workspace.project, document, {});
+  Require(fs::exists(workspace.output / "ChoreoVars.java") &&
+              !fs::exists(workspace.output / "choreo_vars.py"),
+          "Generic dispatch did not switch safely to Java outputs");
+
+  config.genVars = false;
+  document.project.codegen = config;
+  choreo::document::codegen::WriteFiles(workspace.project, document, {});
+  Require(!fs::exists(workspace.output / "ChoreoVars.java") &&
+              fs::exists(workspace.output / "ChoreoTraj.java"),
+          "Typed codegen settings did not disable Java variables");
+
+  config.language = choreo::document::CodeGenLanguage::Python;
+  config.genVars = true;
+  document.project.codegen = config;
+  choreo::document::codegen::WriteFiles(workspace.project, document, {});
+  Require(fs::exists(workspace.output / "choreo_vars.py") &&
+              !fs::exists(workspace.output / "ChoreoVars.java"),
+          "Generic dispatch did not recognize and remove Java outputs");
 }
 
 void TestUnspecifiedLanguageRejected() {

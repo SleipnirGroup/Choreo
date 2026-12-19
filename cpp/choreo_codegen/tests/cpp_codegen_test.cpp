@@ -10,6 +10,7 @@
 
 #include <wpi/util/json.hpp>
 
+#include "choreo/document/codegen/code_generator.hpp"
 #include "choreo/document/codegen/cpp.hpp"
 #include "choreo/document/codegen/java.hpp"
 #include "choreo/document/codegen/python.hpp"
@@ -156,7 +157,9 @@ void TestTrajectoryMetadata() {
 void TestFileWritingAndSafety() {
   Workspace workspace;
   auto project = Project();
-  codegen::WriteFiles(workspace.project, project, Trajectories(), {});
+  choreo::document::codegen::GetCodeGenerator(
+      choreo::document::CodeGenLanguage::Cpp)
+      .WriteFiles(workspace.project, project, Trajectories(), {});
   const auto varsPath = workspace.output / "ChoreoVars.hpp";
   const auto trajectoriesPath = workspace.output / "ChoreoTraj.hpp";
   const auto original = Read(varsPath);
@@ -164,6 +167,16 @@ void TestFileWritingAndSafety() {
       original.find("namespace frc::robot") != std::string::npos &&
           Read(trajectoriesPath).find("ALL_TRAJECTORIES") != std::string::npos,
       "C++ namespace inference or trajectory output failed");
+
+  Reject(
+      [&] {
+        choreo::document::codegen::GetCodeGenerator(
+            choreo::document::CodeGenLanguage::Python)
+            .WriteFiles(workspace.project, project, Trajectories(), {});
+      },
+      "A generator accepted another language's configuration");
+  Require(Read(varsPath) == original,
+          "A rejected generator changed an existing output");
 
   project["codegen"]["genVars"] = false;
   codegen::WriteFiles(workspace.project, project, Trajectories(), {});
@@ -194,17 +207,35 @@ void TestTypedCodegenInput() {
   project.codegen->root = "output";
   std::vector<VariableInfo> variables{
       {{"pose-id", "Field", "start", "", std::nullopt, std::nullopt},
-       VariableType::pose, std::nullopt, wpi::math::Pose2d{}}};
+       VariableType::pose,
+       std::nullopt,
+       wpi::math::Pose2d{}}};
   std::vector<const choreo::document::Trajectory*> trajectories;
   const choreo::document::codegen::EvaluatedDocument input{project, variables,
                                                            trajectories};
-  Require(codegen::RenderVariables(input, "frc::robot")
+  using choreo::document::CodeGenLanguage;
+  using choreo::document::codegen::GetCodeGenerator;
+  Require(GetCodeGenerator(CodeGenLanguage::Cpp)
+                      .RenderVariables(input, "frc::robot") ==
+                  codegen::RenderVariables(input, "frc::robot") &&
+              GetCodeGenerator(CodeGenLanguage::Java)
+                      .RenderVariables(input, "frc.robot") ==
+                  choreo::document::codegen::java::RenderVariables(
+                      input, "frc.robot") &&
+              GetCodeGenerator(CodeGenLanguage::Python)
+                      .RenderVariables(input, "") ==
+                  choreo::document::codegen::python::RenderVariables(input),
+          "Generator interface did not select the correct renderer");
+  Reject([&] { GetCodeGenerator(CodeGenLanguage::Unspecified); },
+         "An unspecified generator language must be rejected");
+  Require(
+      codegen::RenderVariables(input, "frc::robot")
                   .find("wpi::math::Pose2d start") != std::string::npos &&
-              choreo::document::codegen::java::RenderVariables(input, "frc.robot")
-                      .find("Pose2d start") != std::string::npos &&
-              choreo::document::codegen::python::RenderVariables(input)
-                      .find("start = _geometry.Pose2d") != std::string::npos,
-          "Typed variables did not reach all language renderers");
+          choreo::document::codegen::java::RenderVariables(input, "frc.robot")
+                  .find("Pose2d start") != std::string::npos &&
+          choreo::document::codegen::python::RenderVariables(input).find(
+              "start = _geometry.Pose2d") != std::string::npos,
+      "Typed variables did not reach all language renderers");
 
   wpi::math::HolonomicSample start, middle, end;
   middle.time = wpi::units::second_t{2};
@@ -213,8 +244,8 @@ void TestTypedCodegenInput() {
   output.waypoints = {wpi::units::second_t{0}, wpi::units::second_t{5}};
   output.intervals = {2};
   output.splits = {0, 1};
-  output.trajectory = std::optional{wpi::math::HolonomicTrajectory{
-      std::vector{start, middle, end}}};
+  output.trajectory = std::optional{
+      wpi::math::HolonomicTrajectory{std::vector{start, middle, end}}};
   choreo::document::Trajectory zulu, alpha;
   zulu.uuid = "00000000-0000-4000-8000-000000000002";
   zulu.name = "Zulu";
@@ -227,6 +258,10 @@ void TestTypedCodegenInput() {
       project, variables, trajectories};
   const auto text =
       codegen::RenderTrajectories(trajectoryInput, "frc::robot", false, "");
+  Require(GetCodeGenerator(CodeGenLanguage::Cpp)
+                  .RenderTrajectories(trajectoryInput, "frc::robot", false,
+                                      "") == text,
+          "Generator interface did not render trajectory metadata");
   Require(text.find("Metadata Alpha{") < text.find("Metadata Zulu{") &&
               text.find("Alpha_1") != std::string::npos &&
               text.find("3.0") != std::string::npos,

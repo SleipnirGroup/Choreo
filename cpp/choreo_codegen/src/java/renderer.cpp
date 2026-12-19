@@ -13,9 +13,7 @@
 #include <wpi/util/json.hpp>
 
 #include "../common.hpp"
-#include "../document_adapter.hpp"
 #include "choreo/document/codegen/java.hpp"
-#include "identifiers.hpp"
 
 namespace choreo::document::codegen::java {
 namespace {
@@ -174,13 +172,6 @@ void RenderNamespace(const Namespace& scope, std::size_t indent,
 }
 
 }  // namespace
-
-std::string RenderVariables(const EvaluatedDocument& document,
-                            std::string_view package) {
-  return RenderVariables(
-      ::choreo::document::codegen::detail::SerializeDocument(document).project,
-      package);
-}
 
 std::string RenderVariables(const Json& project, std::string_view package) {
   auto root =

@@ -1,6 +1,6 @@
 // Copyright (c) Choreo contributors
 
-#include "choreo/document/codegen/detail/files.hpp"
+#include "files.hpp"
 
 #include <algorithm>
 #include <fstream>

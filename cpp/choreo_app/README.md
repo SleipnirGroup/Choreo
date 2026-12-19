@@ -34,26 +34,28 @@ Partial save failures are returned per file and remain dirty.
 
 Code generation uses evaluated standalone declarations, not embedded project
 variables. Invalid variables/config and unsupported codegen language selections
-produce explicit errors. Existing generated-file ownership checks and atomic
-writes are retained.
+produce explicit errors.
 
 The application-facing `codegen::WriteFiles` entry point checks the snapshot
 and supplies typed project, evaluated variables, and trajectories to the
 separate `choreo::codegen` library in `cpp/choreo_codegen`. That library
 provides language-specific renderers, dispatch, and file policies.
 `choreo::utils` in `cpp/choreo_utils` provides atomic file writing for both.
+`CodeGenerator` provides the shared typed rendering and file-writing interface;
+`GetCodeGenerator` selects the Java, C++, or Python implementation.
+For language switching and cross-language cleanup, use `codegen::WriteFiles`.
 The installed `choreo-document-app` package requires the separately installed
 `choreo-codegen` and `choreo-utils` packages. Codegen also depends on the
 document-core and expression-evaluation libraries for its typed inputs, but not
 on the application document library. Its renderers currently convert those
 inputs to JSON internally; the JSON renderer overloads are also still available.
+File generation uses the project's typed `CodeGenConfig`; JSON file-writing
+overloads adapt their settings once and retain their existing defaults.
 `EvaluatedDocument` is a non-owning view: the project, variable storage, and
 pointed-to trajectories must remain alive throughout each codegen call.
 
 All variable types, including poses, are generated directly in their declared
-namespace. A `Poses` namespace is emitted only when explicitly declared.
-Existing code using the previously generated implicit `Poses` scope must be
-updated.
+namespace.
 
 Codegen inputs have a stable ordering: variables by namespace, name, and ID;
 trajectories by name and UUID. The codegen library orders the supplied snapshot

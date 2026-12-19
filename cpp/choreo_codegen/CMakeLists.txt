@@ -20,6 +20,7 @@ if(NOT TARGET choreo::expression_evaluation)
 endif()
 
 add_library(choreo_codegen STATIC
+    src/code_generator.cpp
     src/common.cpp
     src/document_adapter.cpp
     src/dispatch.cpp

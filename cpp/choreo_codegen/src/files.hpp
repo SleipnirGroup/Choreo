@@ -8,14 +8,11 @@
 #include <string_view>
 #include <vector>
 
+#include "choreo/document/codegen/code_generator.hpp"
+
 namespace choreo::document::codegen::detail {
 
-struct GeneratedFile {
-  std::string name;
-  std::string marker;
-  std::optional<std::string> content;
-  std::string prefix;
-};
+using GeneratedFile = CodeGenerator::GeneratedFile;
 
 std::filesystem::path ResolveCodegenDirectory(
     const std::filesystem::path& projectDirectory, std::string root);
