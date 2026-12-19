@@ -151,7 +151,8 @@ DifferentialTrajectoryGenerator::DifferentialTrajectoryGenerator(
     Fl.emplace_back(problem.real_decision_variable());
     Fr.emplace_back(problem.real_decision_variable());
 
-    dts.emplace_back(problem.real_decision_variable());
+    auto& dt = dts.emplace_back(problem.real_decision_variable());
+    problem.subject_to(slp::bounds(0, dt, 3));
   }
 
   constexpr int num_wheels = 2;
@@ -169,11 +170,7 @@ DifferentialTrajectoryGenerator::DifferentialTrajectoryGenerator(
     size_t sgmt_start = get_index(Ns, sgmt_index);
     size_t sgmt_end = get_index(Ns, sgmt_index + 1);
 
-    if (N_sgmt == 0) {
-      for (size_t index = sgmt_start; index < sgmt_end + 1; ++index) {
-        dts.at(index).set_value(0.0);
-      }
-    } else {
+    if (N_sgmt != 0) {
       // Use initialGuess and Ns to find the dx, dy, dθ between wpts
       const double dx =
           initial_guess.x.at(sgmt_end) - initial_guess.x.at(sgmt_start);
@@ -190,10 +187,8 @@ DifferentialTrajectoryGenerator::DifferentialTrajectoryGenerator(
           dist, std::min(chassis_max_v, dist / angular_time), chassis_max_a);
       const double sgmt_time = angular_time + linear_time;
 
-      for (size_t index = sgmt_start; index < sgmt_end + 1; ++index) {
-        auto& dt = dts.at(index);
-        problem.subject_to(slp::bounds(0, dt, 3));
-        dt.set_value(sgmt_time / N_sgmt);
+      for (size_t index = sgmt_start; index < sgmt_end; ++index) {
+        dts.at(index).set_value(sgmt_time / N_sgmt);
       }
     }
   }
