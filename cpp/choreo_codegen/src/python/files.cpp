@@ -1,6 +1,8 @@
 // Copyright (c) Choreo contributors
 
+#include <string>
 #include <utility>
+#include <vector>
 
 #include "../generators.hpp"
 #include "choreo/document/codegen/python.hpp"

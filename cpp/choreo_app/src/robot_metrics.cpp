@@ -1,11 +1,11 @@
 // Copyright (c) Choreo contributors
 
+#include "choreo/document/robot_metrics.hpp"
+
 #include <algorithm>
 #include <cmath>
 #include <cstddef>
 #include <stdexcept>
-
-#include "choreo/document/robot_metrics.hpp"
 
 namespace choreo::document::evaluation {
 

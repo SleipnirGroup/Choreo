@@ -2,6 +2,9 @@
 
 #include "../document_adapter.hpp"
 
+#include <string>
+#include <vector>
+
 #include "choreo/document/codegen/java.hpp"
 
 namespace choreo::document::codegen::java {

@@ -8,8 +8,10 @@
 #include <cstdint>
 #include <set>
 #include <stdexcept>
+#include <string>
 #include <string_view>
 #include <system_error>
+#include <vector>
 
 namespace choreo::document::codegen::detail {
 

@@ -3,6 +3,7 @@
 #include "document_adapter.hpp"
 
 #include <stdexcept>
+#include <vector>
 
 namespace choreo::document::codegen::detail {
 

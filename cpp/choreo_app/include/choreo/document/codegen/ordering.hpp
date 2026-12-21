@@ -17,13 +17,13 @@ inline std::vector<const wpilib::expression::VariableInfo*> OrderedVariables(
   for (const auto& variable : document.variables) {
     result.push_back(&variable);
   }
-  std::sort(result.begin(), result.end(), [](const auto* left,
-                                             const auto* right) {
-    return std::tie(left->definition.namespace_path, left->definition.name,
-                    left->definition.id) <
-           std::tie(right->definition.namespace_path, right->definition.name,
-                    right->definition.id);
-  });
+  std::sort(result.begin(), result.end(),
+            [](const auto* left, const auto* right) {
+              return std::tie(left->definition.namespace_path,
+                              left->definition.name, left->definition.id) <
+                     std::tie(right->definition.namespace_path,
+                              right->definition.name, right->definition.id);
+            });
   return result;
 }
 
@@ -34,10 +34,11 @@ inline std::vector<const Trajectory*> OrderedTrajectories(
   for (const auto& entry : document.trajectories) {
     result.push_back(&entry.second);
   }
-  std::sort(result.begin(), result.end(), [](const auto* left,
-                                             const auto* right) {
-    return std::tie(left->name, left->uuid) < std::tie(right->name, right->uuid);
-  });
+  std::sort(result.begin(), result.end(),
+            [](const auto* left, const auto* right) {
+              return std::tie(left->name, left->uuid) <
+                     std::tie(right->name, right->uuid);
+            });
   return result;
 }
 

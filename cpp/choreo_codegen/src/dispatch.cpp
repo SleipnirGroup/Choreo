@@ -3,6 +3,8 @@
 #include <algorithm>
 #include <optional>
 #include <stdexcept>
+#include <string>
+#include <vector>
 
 #include "choreo/document/codegen/code_generator.hpp"
 #include "choreo/document/codegen/write.hpp"

@@ -1,7 +1,12 @@
+// Copyright (c) Choreo contributors
+
 #include "choreo/document/document_store.hpp"
 
+#include <memory>
 #include <stdexcept>
+#include <string>
 #include <utility>
+#include <vector>
 
 #include <wpi/util/json.hpp>
 

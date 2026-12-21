@@ -1,12 +1,13 @@
 // Copyright (c) Choreo contributors
 
+#include "choreo/document/config_evaluation.hpp"
+
 #include <algorithm>
 #include <set>
 #include <stdexcept>
 #include <string>
 #include <variant>
 
-#include "choreo/document/config_evaluation.hpp"
 #include "choreo/document/evaluation.hpp"
 
 namespace choreo::document::evaluation {
