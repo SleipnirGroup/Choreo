@@ -1,14 +1,18 @@
 // Copyright (c) Choreo contributors
 
 #include <algorithm>
+#include <chrono>
 #include <cmath>
 #include <filesystem>
+#include <format>
 #include <iostream>
 #include <numbers>
 #include <stdexcept>
 #include <string>
 #include <utility>
 #include <vector>
+
+#include <wpi/math/geometry/Pose2d.hpp>
 
 #include "choreo/document/codegen.hpp"
 #include "choreo/document/codegen/java.hpp"
@@ -152,6 +156,245 @@ void TestActiveInputsAndIdentity() {
           "failed identity validation changed the current snapshot");
 }
 
+void TestIncrementalEvaluation() {
+  constexpr auto secondId = "00000000-0000-4000-8000-000000003001";
+  auto document = MakeTestDocument();
+  auto second = document.trajectories.at(kTestTrajectoryUuid);
+  second.uuid = secondId;
+  second.params.waypoints[0].uuid = "00000000-0000-4000-8000-000000003002";
+  second.params.waypoints[1].uuid = "00000000-0000-4000-8000-000000003003";
+  second.params.waypoints[0].pose.source = "missing";
+  document.trajectories = document.trajectories.set(secondId, second);
+  for (int index = 0; index < 40; ++index) {
+    auto additional = second;
+    additional.uuid = std::format("00000000-0000-4000-8002-{:012x}", index * 3);
+    additional.params.waypoints[0].uuid =
+        std::format("00000000-0000-4000-8002-{:012x}", index * 3 + 1);
+    additional.params.waypoints[1].uuid =
+        std::format("00000000-0000-4000-8002-{:012x}", index * 3 + 2);
+    const auto id = additional.uuid;
+    document.trajectories =
+        document.trajectories.set(id, std::move(additional));
+  }
+  DocumentStore store{document};
+
+  auto compareFull = [&](Document candidate) {
+    candidate.context = store.Snapshot()->context;
+    const auto expected = evaluation::EvaluateDocument(candidate);
+    const auto serialized = SerializeDocument(expected);
+    store.Commit(std::move(candidate));
+    const auto actual = store.Snapshot();
+    const auto actualSerialized = store.Serialize();
+    Require(actualSerialized.project == serialized.project &&
+                actualSerialized.trajectories == serialized.trajectories &&
+                actualSerialized.variables == serialized.variables &&
+                actual->variablesValid == expected.variablesValid &&
+                actual->configValid == expected.configValid &&
+                actual->diagnostics.size() == expected.diagnostics.size(),
+            "incremental evaluation differs from full evaluation");
+    for (std::size_t i = 0; i < expected.diagnostics.size(); ++i) {
+      Require(
+          actual->diagnostics[i].objectId == expected.diagnostics[i].objectId &&
+              actual->diagnostics[i].field == expected.diagnostics[i].field &&
+              actual->diagnostics[i].message == expected.diagnostics[i].message,
+          "incremental diagnostics differ from full evaluation");
+    }
+  };
+
+  const auto original = store.Snapshot();
+  auto candidate = *original;
+  auto trajectory = candidate.trajectories.at(kTestTrajectoryUuid);
+  trajectory.name = "Changed";
+  candidate.trajectories =
+      candidate.trajectories.set(kTestTrajectoryUuid, trajectory);
+  compareFull(candidate);
+  bool shared = false;
+  for (const auto& [id, oldTrajectory] : original->trajectories) {
+    if (id != kTestTrajectoryUuid &&
+        store.Snapshot()->trajectories.find(id) == &oldTrajectory) {
+      shared = true;
+      break;
+    }
+  }
+  Require(shared, "unchanged trajectory was not structurally shared");
+  Require(!store.Snapshot()->CanGenerate(secondId),
+          "reused trajectory lost its diagnostics");
+
+  candidate = *store.Snapshot();
+  candidate.project.name = "Updated project";
+  compareFull(candidate);
+
+  candidate = *store.Snapshot();
+  candidate.variablesSource.replace(candidate.variablesSource.find("2 m"), 3,
+                                    "4 m");
+  compareFull(candidate);
+  Require(store.Snapshot()
+                  ->trajectories.at(kTestTrajectoryUuid)
+                  .params.waypoints.front()
+                  .pose.value->X()
+                  .value() == 4,
+          "variable edit did not update a dependent waypoint");
+
+  candidate = *store.Snapshot();
+  candidate.variablesSource += "\nextra: Length = 1 m;\n";
+  compareFull(candidate);
+  candidate = *store.Snapshot();
+  candidate.variablesSource += "\nbroken: Length = missing;\n";
+  compareFull(candidate);
+  candidate = *store.Snapshot();
+  trajectory = candidate.trajectories.at(kTestTrajectoryUuid);
+  trajectory.name = "Invalid variables";
+  candidate.trajectories =
+      candidate.trajectories.set(kTestTrajectoryUuid, trajectory);
+  compareFull(candidate);
+  candidate = *store.Snapshot();
+  candidate.variablesSource = kConfigSource;
+  compareFull(candidate);
+
+  candidate = *store.Snapshot();
+  candidate.variablesSource.replace(candidate.variablesSource.find("5 kg"), 4,
+                                    "-5 kg");
+  compareFull(candidate);
+  candidate = *store.Snapshot();
+  candidate.project.name = "Invalid config";
+  compareFull(candidate);
+  candidate = *store.Snapshot();
+  candidate.variablesSource = kConfigSource;
+  compareFull(candidate);
+
+  candidate = *store.Snapshot();
+  candidate.trajectories = candidate.trajectories.erase(secondId);
+  compareFull(candidate);
+  Require(store.Undo(), "incremental commit could not be undone");
+  Require(store.Snapshot()->trajectories.find(secondId),
+          "undo did not restore the removed trajectory");
+  Require(store.Redo(), "incremental commit could not be redone");
+  Require(!store.Snapshot()->trajectories.find(secondId),
+          "redo did not remove the trajectory");
+  candidate = *store.Snapshot();
+  candidate.trajectories = candidate.trajectories.set(secondId, second);
+  compareFull(candidate);
+
+  candidate = *store.Snapshot();
+  trajectory = candidate.trajectories.at(kTestTrajectoryUuid);
+  trajectory.params.waypoints[0].uuid = second.params.waypoints[0].uuid;
+  candidate.trajectories =
+      candidate.trajectories.set(kTestTrajectoryUuid, trajectory);
+  Reject([&] { store.Commit(candidate); });
+}
+
+void TestVariableDependencyInvalidation() {
+  auto document = MakeTestDocument();
+  document.variablesSource =
+      "other: Length = 1 m;\nbase: Length = 2 m;\n"
+      "derived: Length = other * 2;\ndelay: Time = 0.02 s;\n" +
+      document.variablesSource;
+  auto dependent = document.trajectories.at(kTestTrajectoryUuid);
+  dependent.params.waypoints[0].pose.source = "Pose(derived, 0 m, 0 rad)";
+  dependent.params.targetDt.source = "delay";
+  document.trajectories =
+      document.trajectories.set(kTestTrajectoryUuid, dependent);
+  for (int index = 0; index < 40; ++index) {
+    auto independent = dependent;
+    independent.uuid =
+        std::format("00000000-0000-4000-8003-{:012x}", index * 3);
+    independent.params.waypoints[0].uuid =
+        std::format("00000000-0000-4000-8003-{:012x}", index * 3 + 1);
+    independent.params.waypoints[1].uuid =
+        std::format("00000000-0000-4000-8003-{:012x}", index * 3 + 2);
+    independent.params.waypoints[0].pose.source = "Pose(length, 0 m, 0 rad)";
+    independent.params.targetDt.source = "0.02 s";
+    const auto id = independent.uuid;
+    document.trajectories =
+        document.trajectories.set(id, std::move(independent));
+  }
+  DocumentStore store{document};
+  auto compareFull = [&](Document candidate, double expectedX) {
+    const auto before = store.Snapshot();
+    candidate.context = before->context;
+    const auto expected = evaluation::EvaluateDocument(candidate);
+    const auto expectedSerialized = SerializeDocument(expected);
+    store.Commit(std::move(candidate));
+    const auto actual = store.Snapshot();
+    const auto actualSerialized = store.Serialize();
+    Require(
+        actualSerialized.project == expectedSerialized.project &&
+            actualSerialized.trajectories == expectedSerialized.trajectories &&
+            actualSerialized.variables == expectedSerialized.variables &&
+            actual->diagnostics.size() == expected.diagnostics.size(),
+        "dependency invalidation differs from full evaluation");
+    for (std::size_t i = 0; i < expected.diagnostics.size(); ++i) {
+      Require(
+          actual->diagnostics[i].objectId == expected.diagnostics[i].objectId &&
+              actual->diagnostics[i].field == expected.diagnostics[i].field &&
+              actual->diagnostics[i].message == expected.diagnostics[i].message,
+          "dependency invalidation produced incorrect diagnostics");
+    }
+    const auto actualX = actual->trajectories.at(kTestTrajectoryUuid)
+                             .params.waypoints[0]
+                             .pose.value->X()
+                             .value();
+    if (actualX != expectedX) {
+      throw std::runtime_error(std::format(
+          "dependent waypoint was not reevaluated: expected {}, got {}",
+          expectedX, actualX));
+    }
+    bool shared = false;
+    for (const auto& [id, trajectory] : before->trajectories) {
+      if (id != kTestTrajectoryUuid &&
+          actual->trajectories.find(id) == &trajectory) {
+        shared = true;
+        break;
+      }
+    }
+    Require(shared, "unaffected trajectories were not reused");
+  };
+
+  auto candidate = *store.Snapshot();
+  candidate.variablesSource.replace(candidate.variablesSource.find("1 m"), 3,
+                                    "3 m");
+  compareFull(candidate, 6);
+  candidate = *store.Snapshot();
+  candidate.variablesSource.replace(candidate.variablesSource.find("other * 2"),
+                                    9, "base * 2");
+  compareFull(candidate, 4);
+  candidate = *store.Snapshot();
+  candidate.variablesSource.replace(candidate.variablesSource.find("0.02 s"), 6,
+                                    "-1 s");
+  compareFull(candidate, 4);
+  Require(!store.Snapshot()->CanGenerate(kTestTrajectoryUuid),
+          "invalid dependent interval did not block generation");
+  candidate = *store.Snapshot();
+  candidate.variablesSource.replace(candidate.variablesSource.find("-1 s"), 4,
+                                    "0.02 s");
+  compareFull(candidate, 4);
+  Require(store.Snapshot()->CanGenerate(kTestTrajectoryUuid),
+          "corrected dependent interval remained invalid");
+
+  auto globalDocument = MakeTestDocument();
+  globalDocument.context.set_variable("customPose", wpi::math::Pose2d{});
+  auto globalTrajectory = globalDocument.trajectories.at(kTestTrajectoryUuid);
+  globalTrajectory.params.waypoints[0].pose.source = "customPose";
+  globalDocument.trajectories =
+      globalDocument.trajectories.set(kTestTrajectoryUuid, globalTrajectory);
+  DocumentStore globalStore{globalDocument};
+  Require(globalStore.Snapshot()->CanGenerate(kTestTrajectoryUuid),
+          "direct context variable was not evaluated");
+  auto renamed = *globalStore.Snapshot();
+  renamed.variablesSource +=
+      "\nnamespace customPose { distance: Length = 1 m; }\n";
+  renamed.context = globalStore.Snapshot()->context;
+  const auto full = evaluation::EvaluateDocument(renamed);
+  globalStore.Commit(std::move(renamed));
+  Require(!globalStore.Snapshot()->CanGenerate(kTestTrajectoryUuid) &&
+              globalStore.Snapshot()->diagnostics.size() ==
+                  full.diagnostics.size() &&
+              !full.diagnostics.empty() &&
+              globalStore.Snapshot()->diagnostics.front().message ==
+                  full.diagnostics.front().message,
+          "namespace changes did not invalidate name resolution");
+}
+
 void TestFiles(const std::filesystem::path& buildDirectory) {
   const auto root = buildDirectory / "v4-persistence";
   std::filesystem::create_directories(root);
@@ -197,7 +440,7 @@ void TestFiles(const std::filesystem::path& buildDirectory) {
   std::filesystem::remove(outside);
 }
 
-void TestCodegen() {
+void TestCodegen(const std::filesystem::path& buildDirectory) {
   DocumentStore store{MakeTestDocument()};
   const auto source =
       codegen::java::RenderVariables(*store.Snapshot(), "frc.robot");
@@ -210,18 +453,27 @@ void TestCodegen() {
   auto document = *store.Snapshot();
   document.project.codegen = CodeGenConfig{};
   document.project.codegen->language = CodeGenLanguage::Java;
-  document.project.codegen->root.clear();
-  codegen::WriteFiles({}, document, {});
+  const auto directory =
+      "v4-codegen-" +
+      std::to_string(
+          std::chrono::steady_clock::now().time_since_epoch().count());
+  Require(std::filesystem::create_directory(buildDirectory / directory),
+          "could not create isolated codegen directory");
+  document.project.codegen->root = directory;
+  document.project.codegen->namespaceOverride = "frc.robot";
+  codegen::WriteFiles(buildDirectory, document, {});
 
-  document.project.codegen->language = CodeGenLanguage::Python;
-  Reject([&] { codegen::WriteFiles({}, document, {}); });
+  document.project.codegen->language = CodeGenLanguage::Unspecified;
+  Reject([&] { codegen::WriteFiles(buildDirectory, document, {}); });
+  Require(std::filesystem::remove(buildDirectory / directory),
+          "could not remove isolated codegen directory");
 }
 
 void TestStableCodegenOrdering() {
   auto document = MakeTestDocument();
-  const std::pair<std::string, std::string> trajectories[] = {
+  const std::pair<std::string, std::string> trajectoryInputs[] = {
       {"id-b", "Alpha"}, {"id-a", "Alpha"}, {"id-z", "Zulu"}};
-  for (const auto& ordered : trajectories) {
+  for (const auto& ordered : trajectoryInputs) {
     Trajectory trajectory;
     trajectory.uuid = ordered.first;
     trajectory.name = ordered.second;
@@ -253,15 +505,71 @@ void TestStableCodegenOrdering() {
   }
 }
 
+void BenchmarkEvaluation() {
+  auto document = MakeTestDocument();
+  document.variablesSource += "\nextra: Length = 1 m;\n";
+  const auto original = document.trajectories.at(kTestTrajectoryUuid);
+  for (int index = 0; index < 100; ++index) {
+    auto trajectory = original;
+    trajectory.uuid = std::format("00000000-0000-4000-8001-{:012x}", index * 3);
+    trajectory.params.waypoints[0].uuid =
+        std::format("00000000-0000-4000-8001-{:012x}", index * 3 + 1);
+    trajectory.params.waypoints[1].uuid =
+        std::format("00000000-0000-4000-8001-{:012x}", index * 3 + 2);
+    const auto id = trajectory.uuid;
+    document.trajectories =
+        document.trajectories.set(id, std::move(trajectory));
+  }
+  DocumentStore store{document};
+  constexpr int iterations = 10;
+  auto measure = [&](auto operation) {
+    const auto start = std::chrono::steady_clock::now();
+    for (int i = 0; i < iterations; ++i) {
+      operation(i);
+    }
+    return std::chrono::duration<double, std::milli>(
+               std::chrono::steady_clock::now() - start)
+               .count() /
+           iterations;
+  };
+  const auto trajectoryMs = measure([&](int iteration) {
+    auto candidate = *store.Snapshot();
+    auto trajectory = candidate.trajectories.at(kTestTrajectoryUuid);
+    trajectory.name = std::to_string(iteration);
+    const auto id = trajectory.uuid;
+    candidate.trajectories =
+        candidate.trajectories.set(id, std::move(trajectory));
+    store.Commit(std::move(candidate));
+  });
+  const auto variablesMs = measure([&](int iteration) {
+    store.UpdateVariables(std::string{kConfigSource} + "\nextra: Length = " +
+                          std::to_string(iteration + 2) + " m;\n");
+  });
+  std::cout << "101 trajectories, mean over " << iterations
+            << " commits: trajectory=" << trajectoryMs
+            << " ms, variables=" << variablesMs << " ms\n";
+}
+
 }  // namespace
 
 int main(int argc, char** argv) {
   try {
+    if (argc == 2 && std::string{argv[1]} == "--benchmark") {
+      BenchmarkEvaluation();
+      return 0;
+    }
+    if (argc == 2 && std::string{argv[1]} == "--incremental") {
+      TestIncrementalEvaluation();
+      TestVariableDependencyInvalidation();
+      return 0;
+    }
     Require(argc == 2, "expected build directory");
     TestPublicationAndDraftHistory();
     TestActiveInputsAndIdentity();
+    TestIncrementalEvaluation();
+    TestVariableDependencyInvalidation();
     TestFiles(std::filesystem::absolute(argv[1]));
-    TestCodegen();
+    TestCodegen(std::filesystem::absolute(argv[1]));
     TestStableCodegenOrdering();
   } catch (const std::exception& error) {
     std::cerr << error.what() << '\n';

@@ -25,6 +25,8 @@ class Document {
   std::string variablesSource;
   wpilib::expression::EvaluationContext context;
   std::vector<wpilib::expression::VariableInfo> variables;
+  std::vector<wpilib::expression::VariableDocumentDeclaration>
+      variableDeclarations;
   std::vector<EvaluationDiagnostic> diagnostics;
   bool variablesValid = false;
   bool configValid = false;

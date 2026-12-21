@@ -10,7 +10,13 @@ It links the current `choreo::expression_evaluation` library.
 Snapshots, history, serialization, save results, and dirty tracking include this
 text separately from the project and trajectory JSON.
 
-Every commit re-evaluates declarations and active trajectory expressions.
+Commits reuse valid declarations, config, and unchanged trajectory evaluations
+when the variables source is unchanged. For edits confined to existing
+variable initializers, unchanged trajectories are reused when their expressions
+do not depend on the edited variables, including transitive dependencies.
+Declaration or namespace changes and invalid variables/config fall back to
+full evaluation. All commits validate document identities, including those in
+reused trajectories.
 Malformed drafts remain editable and savable, with explicit diagnostics.
 Independent valid declarations remain available for analysis, but the published
 expression context changes only when the entire variables document is valid.
@@ -68,6 +74,10 @@ cmake -S cpp/choreo_app -B build/app
 cmake --build build/app --config Release
 ctest --test-dir build/app -C Release --output-on-failure
 ```
+
+For a local 101-trajectory commit benchmark, run
+`build/app/Release/choreo_document_app_test --benchmark` (adjust the executable
+path for the build generator).
 
 Native server composition additionally requires source-built WPILib networking;
 select `CHOREO_WPILIB_SOURCE_BUILD=ON` before configuring expression dependencies.

@@ -11,6 +11,7 @@
 #include <wpi/util/json.hpp>
 
 #include "choreo/document/evaluation.hpp"
+#include "document_evaluation.hpp"
 #include "generated_trajectory_validation.hpp"
 
 namespace choreo::document {
@@ -121,7 +122,8 @@ bool DocumentStore::IsTrajectoryDirty(const std::string& id) const {
 
 void DocumentStore::Commit(Document document) {
   document.context = Snapshot()->context;
-  auto evaluated = evaluation::EvaluateDocument(document);
+  auto evaluated =
+      evaluation::EvaluateDocumentIncremental(document, *Snapshot());
   if (SameDocument(*Snapshot(), evaluated)) {
     return;
   }

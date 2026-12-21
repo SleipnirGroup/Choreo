@@ -76,6 +76,7 @@ add_library(
     src/generated_trajectory_validation.cpp
     src/generation_eligibility.cpp
     src/robot_metrics.cpp
+    src/variable_dependencies.cpp
 )
 add_library(choreo::document_app ALIAS choreo_document_app)
 target_compile_features(choreo_document_app PUBLIC cxx_std_23)
@@ -190,6 +191,10 @@ if(BUILD_TESTING)
     add_test(
         NAME choreo_document_app.snapshots
         COMMAND choreo_document_app_test "${CMAKE_CURRENT_BINARY_DIR}"
+    )
+    add_test(
+        NAME choreo_document_app.incremental
+        COMMAND choreo_document_app_test --incremental
     )
     add_executable(
         choreo_generated_trajectory_validation_test

@@ -1,7 +1,10 @@
 // Copyright (c) Choreo contributors
 
+#include "document_evaluation.hpp"
+
 #include <algorithm>
 #include <numbers>
+#include <optional>
 #include <set>
 #include <string>
 #include <type_traits>
@@ -10,6 +13,7 @@
 #include "choreo/document/config_evaluation.hpp"
 #include "choreo/document/evaluation.hpp"
 #include "choreo/document/json_validation.hpp"
+#include "variable_dependencies.hpp"
 
 namespace choreo::document {
 
@@ -133,58 +137,116 @@ void EvaluateParameters(Document& document, Trajectory& trajectory) {
 
 }  // namespace
 
-Document EvaluateDocument(const Document& document) {
+namespace {
+
+Document EvaluateDocumentImpl(const Document& document,
+                              const Document* previous) {
   Document result = document;
   result.diagnostics.clear();
   result.variablesValid = false;
   result.configValid = false;
   std::set<std::string> ids;
   auto identity = [&](const std::string& id) {
-    detail::CheckUuid(id);
+    ::choreo::document::detail::CheckUuid(id);
     if (!ids.insert(id).second) {
       throw std::invalid_argument("UUID is duplicated throughout project: " +
                                   id);
     }
   };
   identity(result.project.uuid);
-  auto variables = wpilib::expression::evaluate_variable_document(
-      result.variablesSource, result.context);
-  result.variables = variables.definitions;
-  for (const auto& declaration : variables.declarations) {
-    if (declaration.diagnostic) {
-      result.diagnostics.push_back(
-          {result.project.uuid, "variables", declaration.diagnostic->message});
+  const bool reuseVariables =
+      previous && previous->variablesValid && previous->configValid &&
+      result.variablesSource == previous->variablesSource;
+  std::optional<detail::VariableDependencies> dependencies;
+  if (reuseVariables) {
+    result.variables = previous->variables;
+    result.variableDeclarations = previous->variableDeclarations;
+    result.context = previous->context;
+    result.variablesValid = true;
+    result.configValid = true;
+    result.project.config = previous->project.config;
+  } else {
+    auto variables = wpilib::expression::evaluate_variable_document(
+        result.variablesSource, result.context);
+    result.variables = variables.definitions;
+    result.variableDeclarations = variables.declarations;
+    for (const auto& declaration : variables.declarations) {
+      if (declaration.diagnostic) {
+        result.diagnostics.push_back({result.project.uuid, "variables",
+                                      declaration.diagnostic->message});
+      }
     }
-  }
-  result.variablesValid = result.diagnostics.empty();
-  if (result.variablesValid) {
-    result.context = variables.context;
-    Diagnose(result, result.project.uuid, "config", [&] {
-      result.project.config = MaterializeConfig(variables);
-      result.configValid = true;
-    });
+    result.variablesValid = result.diagnostics.empty();
+    if (result.variablesValid) {
+      result.context = variables.context;
+      Diagnose(result, result.project.uuid, "config", [&] {
+        result.project.config = MaterializeConfig(variables);
+        result.configValid = true;
+      });
+      if (previous && previous->variablesValid && previous->configValid &&
+          result.configValid) {
+        auto tracked = detail::VariableDependencies::Create(
+            *previous, result.variablesSource, variables);
+        if (tracked) {
+          dependencies.emplace(std::move(*tracked));
+        }
+      }
+    }
   }
   for (const auto& [id, original] : document.trajectories) {
     identity(id);
     if (id != original.uuid) {
       throw std::invalid_argument("trajectory key does not match UUID");
     }
-    auto trajectory = original;
-    for (const auto& waypoint : trajectory.params.waypoints) {
+    for (const auto& waypoint : original.params.waypoints) {
       identity(waypoint.uuid);
     }
-    for (const auto& constraint : trajectory.params.constraints) {
+    for (const auto& constraint : original.params.constraints) {
       identity(constraint.uuid);
     }
-    for (const auto& event : trajectory.events) {
+    for (const auto& event : original.events) {
       identity(event.uuid);
     }
+    if (previous && previous->trajectories.find(id) == &original &&
+        (reuseVariables ||
+         (dependencies && dependencies->CanReuse(original)))) {
+      if (!previous->diagnostics.empty()) {
+        std::set<std::string> trajectoryIds{id};
+        for (const auto& waypoint : original.params.waypoints) {
+          trajectoryIds.insert(waypoint.uuid);
+        }
+        for (const auto& constraint : original.params.constraints) {
+          trajectoryIds.insert(constraint.uuid);
+        }
+        for (const auto& event : original.events) {
+          trajectoryIds.insert(event.uuid);
+        }
+        for (const auto& diagnostic : previous->diagnostics) {
+          if (trajectoryIds.contains(diagnostic.objectId)) {
+            result.diagnostics.push_back(diagnostic);
+          }
+        }
+      }
+      continue;
+    }
+    auto trajectory = original;
     if (result.variablesValid) {
       EvaluateParameters(result, trajectory);
     }
     result.trajectories = result.trajectories.set(id, std::move(trajectory));
   }
   return result;
+}
+
+}  // namespace
+
+Document EvaluateDocument(const Document& document) {
+  return EvaluateDocumentImpl(document, nullptr);
+}
+
+Document EvaluateDocumentIncremental(const Document& document,
+                                     const Document& previous) {
+  return EvaluateDocumentImpl(document, &previous);
 }
 
 }  // namespace evaluation
