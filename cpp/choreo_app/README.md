@@ -35,7 +35,17 @@ The declaration `config.motor.k_V` populates the cache's `motor.kV` field;
 resolution. Missing variables files are reported, never silently recreated by
 save or reload. Creating a new project must explicitly create its variables file.
 Partial save failures are returned per file and remain dirty.
-Dirty checks cache results and successfully parsed saved JSON. They still
+`IsTrajectoryDirty` compares the trajectory's evaluated parameters directly
+with its generation snapshot. It ignores expression spelling, disabled
+constraints, and inactive split and interval settings. A missing snapshot,
+unavailable active value, or unresolved active constraint is dirty; an unknown
+trajectory ID is an error. This parameter comparison does not establish full
+output freshness: callers must also account for config changes and generation
+validity, including diagnostics on expressions with stale cached values.
+
+Saved-file tracking is separate: use `IsTrajectoryFileDirty` for trajectory
+files and `IsProjectDirty` and `IsVariablesDirty` for their respective files.
+File dirty checks cache results and successfully parsed saved JSON. They still
 compare the complete saved JSON, including unknown properties, and report
 malformed saved data.
 

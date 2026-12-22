@@ -400,9 +400,9 @@ void TestVariableDependencyInvalidation() {
 
 void TestDirtyTracking() {
   DocumentStore store{MakeTestDocument()};
-  Require(
-      store.IsProjectDirty() && store.IsTrajectoryDirty(kTestTrajectoryUuid),
-      "unsaved document was not dirty");
+  Require(store.IsProjectDirty() &&
+              store.IsTrajectoryFileDirty(kTestTrajectoryUuid),
+          "unsaved document was not dirty");
   auto saved = store.Serialize();
   auto formatted = saved;
   formatted.project = "\n " + formatted.project + "\n";
@@ -410,8 +410,8 @@ void TestDirtyTracking() {
       "\t" + formatted.trajectories.at(kTestTrajectoryUuid) + "\n";
   store.MarkSaved(formatted, {});
   Require(!store.IsProjectDirty() && !store.IsProjectDirty() &&
-              !store.IsTrajectoryDirty(kTestTrajectoryUuid) &&
-              !store.IsTrajectoryDirty(kTestTrajectoryUuid),
+              !store.IsTrajectoryFileDirty(kTestTrajectoryUuid) &&
+              !store.IsTrajectoryFileDirty(kTestTrajectoryUuid),
           "equivalent saved JSON was marked dirty");
   auto extra = formatted;
   auto projectJson = wpi::util::json::parse_or_throw(extra.project);
@@ -435,37 +435,37 @@ void TestDirtyTracking() {
   candidate.trajectories =
       candidate.trajectories.set(kTestTrajectoryUuid, trajectory);
   store.Commit(std::move(candidate));
-  Require(
-      store.IsProjectDirty() && store.IsTrajectoryDirty(kTestTrajectoryUuid),
-      "changed document retained clean dirty-check results");
+  Require(store.IsProjectDirty() &&
+              store.IsTrajectoryFileDirty(kTestTrajectoryUuid),
+          "changed document retained clean dirty-check results");
   Require(store.Undo() && !store.IsProjectDirty() &&
-              !store.IsTrajectoryDirty(kTestTrajectoryUuid),
+              !store.IsTrajectoryFileDirty(kTestTrajectoryUuid),
           "undo did not restore clean dirty-check results");
   Require(store.Redo() && store.IsProjectDirty() &&
-              store.IsTrajectoryDirty(kTestTrajectoryUuid),
+              store.IsTrajectoryFileDirty(kTestTrajectoryUuid),
           "redo did not restore dirty results");
   store.MarkSaved(saved, {});
-  Require(
-      store.IsProjectDirty() && store.IsTrajectoryDirty(kTestTrajectoryUuid),
-      "saving an older snapshot marked newer edits clean");
+  Require(store.IsProjectDirty() &&
+              store.IsTrajectoryFileDirty(kTestTrajectoryUuid),
+          "saving an older snapshot marked newer edits clean");
   saved = store.Serialize();
   store.MarkSaved(saved, {});
-  Require(
-      !store.IsProjectDirty() && !store.IsTrajectoryDirty(kTestTrajectoryUuid),
-      "saving the current snapshot did not clear dirty results");
+  Require(!store.IsProjectDirty() &&
+              !store.IsTrajectoryFileDirty(kTestTrajectoryUuid),
+          "saving the current snapshot did not clear dirty results");
 
   SaveResult failed;
   failed.projectError = "project write failed";
   failed.trajectoryErrors.emplace(kTestTrajectoryUuid,
                                   "trajectory write failed");
   store.MarkSaved(saved, failed);
-  Require(
-      store.IsProjectDirty() && store.IsTrajectoryDirty(kTestTrajectoryUuid),
-      "failed saves retained clean results");
+  Require(store.IsProjectDirty() &&
+              store.IsTrajectoryFileDirty(kTestTrajectoryUuid),
+          "failed saves retained clean results");
   store.MarkSaved(saved, {});
-  Require(
-      !store.IsProjectDirty() && !store.IsTrajectoryDirty(kTestTrajectoryUuid),
-      "successful retry did not clear dirty results");
+  Require(!store.IsProjectDirty() &&
+              !store.IsTrajectoryFileDirty(kTestTrajectoryUuid),
+          "successful retry did not clear dirty results");
 
   store.MarkSaved(saved, {});
   std::atomic<bool> clean{true};
@@ -474,7 +474,7 @@ void TestDirtyTracking() {
     readers.emplace_back([&] {
       for (int j = 0; j < 50; ++j) {
         if (store.IsProjectDirty() ||
-            store.IsTrajectoryDirty(kTestTrajectoryUuid)) {
+            store.IsTrajectoryFileDirty(kTestTrajectoryUuid)) {
           clean.store(false, std::memory_order_relaxed);
         }
       }
@@ -494,23 +494,23 @@ void TestDirtyTracking() {
   invalid = saved;
   invalid.trajectories.at(kTestTrajectoryUuid) = "not json";
   store.MarkSaved(invalid, {});
-  Reject([&] { store.IsTrajectoryDirty(kTestTrajectoryUuid); });
-  Reject([&] { store.IsTrajectoryDirty(kTestTrajectoryUuid); });
+  Reject([&] { store.IsTrajectoryFileDirty(kTestTrajectoryUuid); });
+  Reject([&] { store.IsTrajectoryFileDirty(kTestTrajectoryUuid); });
   store.MarkSaved(saved, {});
 
   constexpr auto missingId = "00000000-0000-4000-8000-000000009001";
-  Require(!store.IsTrajectoryDirty(missingId),
+  Require(!store.IsTrajectoryFileDirty(missingId),
           "unknown trajectory was marked dirty");
   auto additional = saved;
   additional.trajectories.emplace(
       missingId, additional.trajectories.at(kTestTrajectoryUuid));
   store.MarkSaved(additional, {});
-  Require(store.IsTrajectoryDirty(missingId),
+  Require(store.IsTrajectoryFileDirty(missingId),
           "saved trajectory absent from the snapshot was not dirty");
   failed = {};
   failed.trajectoryErrors.emplace(missingId, "write failed");
   store.MarkSaved(additional, failed);
-  Require(!store.IsTrajectoryDirty(missingId),
+  Require(!store.IsTrajectoryFileDirty(missingId),
           "failed trajectory save retained an outdated dirty result");
 
   candidate = *store.Snapshot();
@@ -520,13 +520,13 @@ void TestDirtyTracking() {
   candidate.trajectories =
       candidate.trajectories.set(kTestTrajectoryUuid, trajectory);
   store.Commit(std::move(candidate));
-  Require(
-      store.IsProjectDirty() && store.IsTrajectoryDirty(kTestTrajectoryUuid),
-      "reload fixture was not dirty");
+  Require(store.IsProjectDirty() &&
+              store.IsTrajectoryFileDirty(kTestTrajectoryUuid),
+          "reload fixture was not dirty");
   store.Reload(saved);
-  Require(
-      !store.IsProjectDirty() && !store.IsTrajectoryDirty(kTestTrajectoryUuid),
-      "reload retained outdated dirty results");
+  Require(!store.IsProjectDirty() &&
+              !store.IsTrajectoryFileDirty(kTestTrajectoryUuid),
+          "reload retained outdated dirty results");
 
   const auto revision = store.Revision();
   store.Commit(*store.Snapshot());
@@ -549,6 +549,145 @@ void TestDirtyTracking() {
   DocumentStore invalidStore{invalidDocument};
   Reject([&] { invalidStore.Commit(*invalidStore.Snapshot()); });
   Reject([&] { invalidStore.Commit(*invalidStore.Snapshot()); });
+}
+
+void TestTrajectoryParameterDirtyTracking() {
+  DocumentStore initial{MakeTestDocument()};
+  auto document = *initial.Snapshot();
+  auto trajectory = document.trajectories.at(kTestTrajectoryUuid);
+  auto check = [&](bool dirty, const char* message) {
+    document.trajectories =
+        document.trajectories.set(kTestTrajectoryUuid, trajectory);
+    Require(document.AreTrajectoryParametersDirty(kTestTrajectoryUuid) == dirty,
+            message);
+  };
+  check(true, "missing generation snapshot was not dirty");
+  trajectory.snapshot = trajectory.params;
+  const auto baseline = trajectory;
+  check(false, "identical generation parameters were dirty");
+  trajectory.name = "Renamed";
+  trajectory.params.waypoints.front().pose.source = "equivalent spelling";
+  trajectory.params.waypoints.front().intervals = 42;
+  trajectory.params.waypoints.front().split = true;
+  trajectory.params.waypoints.back().overrideIntervals = true;
+  trajectory.params.waypoints.back().split = true;
+  check(false, "non-effective parameter edits were dirty");
+  trajectory = baseline;
+  trajectory.params.waypoints.front().pose.value =
+      wpi::math::Pose2d{wpi::units::meter_t{2.0000000001},
+                        wpi::units::meter_t{0}, wpi::math::Rotation2d{}};
+  check(true, "small pose change was ignored");
+  trajectory = baseline;
+  trajectory.params.waypoints.front().pose.value.reset();
+  check(true, "missing evaluated pose was treated as clean");
+  trajectory = baseline;
+  trajectory.params.targetDt.value = dimension::Time::Value{0.03};
+  check(true, "automatic interval target change was ignored");
+  trajectory.params.waypoints.front().overrideIntervals = true;
+  trajectory.snapshot->waypoints.front().overrideIntervals = true;
+  check(false, "target time affected a fully manual trajectory");
+  ++trajectory.params.waypoints.front().intervals;
+  check(true, "manual interval change was ignored");
+
+  trajectory = baseline;
+  constraints::Constraint constraint;
+  constraint.uuid = kTestConstraintUuid;
+  constraint.from = WaypointBoundary::First;
+  constraint.to = WaypointBoundary::Last;
+  constraint.data = constraints::MaxLinearVelocity{
+      {"2 m/s", dimension::LinearVelocity::Value{2}}};
+  trajectory.params.constraints.push_back(constraint);
+  trajectory.snapshot->constraints.push_back(constraint);
+  trajectory.params.constraints.front().from = kTestEndWaypointUuid;
+  trajectory.params.constraints.front().to = kTestWaypointUuid;
+  check(false, "equivalent reversed constraint scope was dirty");
+  std::get<constraints::MaxLinearVelocity>(
+      trajectory.params.constraints.front().data)
+      .max.value = dimension::LinearVelocity::Value{2.0000000001};
+  check(true, "small constraint value change was ignored");
+  trajectory.params.constraints.front().enabled = false;
+  trajectory.snapshot->constraints.front().enabled = false;
+  check(false, "disabled constraint affected parameter comparison");
+  trajectory.params.constraints.front().enabled = true;
+  check(true, "enabled constraint change was ignored");
+
+  trajectory = baseline;
+  constraint.from = WaypointBoundary::First;
+  constraint.to.reset();
+  constraint.data =
+      constraints::PointAt{{"Translation(1 m, 2 m)",
+                            wpi::math::Translation2d{wpi::units::meter_t{1},
+                                                     wpi::units::meter_t{2}}},
+                           {"0.1 rad", dimension::Angle::Value{0.1}},
+                           {"0 rad", wpi::math::Rotation2d{}}};
+  trajectory.params.constraints = {constraint};
+  trajectory.snapshot->constraints = {constraint};
+  check(false, "identical point-at constraint was dirty");
+  std::get<constraints::PointAt>(trajectory.params.constraints.front().data)
+      .target.value = wpi::math::Translation2d{
+      wpi::units::meter_t{1.0000000001}, wpi::units::meter_t{2}};
+  check(true, "small point-at target change was ignored");
+  trajectory.params.constraints = trajectory.snapshot->constraints;
+  trajectory.params.constraints.front().from = "missing";
+  check(true, "unresolved constraint scope was treated as clean");
+  trajectory.params.constraints = trajectory.snapshot->constraints;
+  std::get<constraints::PointAt>(trajectory.params.constraints.front().data)
+      .heading.value = wpi::math::Rotation2d{wpi::units::radian_t{0.1}};
+  check(true, "point-at heading change was ignored");
+
+  const std::vector<constraints::ConstraintData> constraintTypes{
+      constraints::MaxAngularVelocity{
+          {"1 rad/s", dimension::AngularVelocity::Value{1}}},
+      constraints::MaxLinearAcceleration{
+          {"1 m/s^2", dimension::LinearAcceleration::Value{1}}},
+      constraints::HeadingConstraint{{"0 rad", wpi::math::Rotation2d{}},
+                                     {"0.1 rad", dimension::Angle::Value{0.1}}},
+      constraints::StopPoint{}};
+  for (const auto& data : constraintTypes) {
+    trajectory.params.constraints.front().data = data;
+    trajectory.snapshot->constraints.front().data = data;
+    check(false, "identical active constraint was dirty");
+  }
+  trajectory.params.constraints.front().data = constraintTypes.front();
+  check(true, "constraint type change was ignored");
+
+  trajectory = baseline;
+  document.trajectories =
+      document.trajectories.set(kTestTrajectoryUuid, trajectory);
+  DocumentStore store{document};
+  Require(!store.IsTrajectoryDirty(kTestTrajectoryUuid) &&
+              store.IsTrajectoryFileDirty(kTestTrajectoryUuid),
+          "generation and saved-file dirty states were not independent");
+  store.MarkSaved(store.Serialize(), {});
+  Require(!store.IsTrajectoryDirty(kTestTrajectoryUuid) &&
+              !store.IsTrajectoryFileDirty(kTestTrajectoryUuid),
+          "saving changed generation parameter state");
+  auto edited = *store.Snapshot();
+  auto equivalent = edited.trajectories.at(kTestTrajectoryUuid);
+  equivalent.params.waypoints.front().pose.source = "Pose(200 cm, 0 m, 0 rad)";
+  edited.trajectories =
+      edited.trajectories.set(kTestTrajectoryUuid, equivalent);
+  store.Commit(std::move(edited));
+  Require(store.Snapshot()->CanGenerate(kTestTrajectoryUuid) &&
+              !store.IsTrajectoryDirty(kTestTrajectoryUuid) &&
+              store.IsTrajectoryFileDirty(kTestTrajectoryUuid),
+          "equivalent expression changed generation parameter state");
+  edited = *store.Snapshot();
+  equivalent = edited.trajectories.at(kTestTrajectoryUuid);
+  equivalent.params.waypoints.front().pose.source = "invalid";
+  edited.trajectories =
+      edited.trajectories.set(kTestTrajectoryUuid, equivalent);
+  store.Commit(std::move(edited));
+  Require(!store.Snapshot()->CanGenerate(kTestTrajectoryUuid) &&
+              !store.IsTrajectoryDirty(kTestTrajectoryUuid),
+          "parameter comparison unexpectedly validated an expression draft");
+  auto saved = store.Serialize();
+  saved.trajectories.at(kTestTrajectoryUuid) = "not json";
+  store.MarkSaved(saved, {});
+  Require(!store.IsTrajectoryDirty(kTestTrajectoryUuid),
+          "generation parameter check parsed saved JSON");
+  Reject([&] { store.IsTrajectoryFileDirty(kTestTrajectoryUuid); });
+  Reject([&] { store.IsTrajectoryDirty("missing"); });
 }
 
 void TestFiles(const std::filesystem::path& buildDirectory) {
@@ -709,14 +848,28 @@ void BenchmarkEvaluation() {
   const auto dirtyMs = measure([&](int) {
     dirtyCount += store.IsProjectDirty();
     for (const auto& [id, trajectory] : store.Snapshot()->trajectories) {
-      dirtyCount += store.IsTrajectoryDirty(id);
+      dirtyCount += store.IsTrajectoryFileDirty(id);
     }
   });
   Require(dirtyCount == 0, "freshly saved benchmark document is dirty");
+  auto generated = *store.Snapshot();
+  for (const auto& [id, trajectory] : store.Snapshot()->trajectories) {
+    auto withSnapshot = trajectory;
+    withSnapshot.snapshot = withSnapshot.params;
+    generated.trajectories =
+        generated.trajectories.set(id, std::move(withSnapshot));
+  }
+  const auto parametersMs = measure([&](int) {
+    for (const auto& [id, trajectory] : generated.trajectories) {
+      dirtyCount += generated.AreTrajectoryParametersDirty(id);
+    }
+  });
+  Require(dirtyCount == 0, "matching benchmark parameters are dirty");
   std::cout << "101 trajectories, mean over " << iterations
             << " commits: trajectory=" << trajectoryMs
             << " ms, variables=" << variablesMs << " ms, no-op=" << noOpMs
-            << " ms, dirty-check sweep=" << dirtyMs << " ms\n";
+            << " ms, file-dirty sweep=" << dirtyMs
+            << " ms, parameter-dirty sweep=" << parametersMs << " ms\n";
 }
 
 }  // namespace
@@ -731,6 +884,7 @@ int main(int argc, char** argv) {
       TestIncrementalEvaluation();
       TestVariableDependencyInvalidation();
       TestDirtyTracking();
+      TestTrajectoryParameterDirtyTracking();
       return 0;
     }
     Require(argc == 2, "expected build directory");

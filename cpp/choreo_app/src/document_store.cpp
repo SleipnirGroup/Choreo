@@ -156,6 +156,10 @@ bool DocumentStore::IsVariablesDirty() const {
 }
 
 bool DocumentStore::IsTrajectoryDirty(const std::string& id) const {
+  return Snapshot()->AreTrajectoryParametersDirty(id);
+}
+
+bool DocumentStore::IsTrajectoryFileDirty(const std::string& id) const {
   const std::lock_guard lock{*dirtyMutex_};
   if (const auto cached = trajectoryDirty_.find(id);
       cached != trajectoryDirty_.end()) {

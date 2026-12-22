@@ -75,7 +75,9 @@ class DocumentStore {
   std::shared_ptr<const Document> RedoSnapshot() const;
   bool IsProjectDirty() const;
   bool IsVariablesDirty() const;
+  // Compares evaluated parameters with the generation snapshot, not the file.
   bool IsTrajectoryDirty(const std::string& id) const;
+  bool IsTrajectoryFileDirty(const std::string& id) const;
   ListenerId Subscribe(Listener listener);
   void Unsubscribe(ListenerId id);
   std::vector<std::exception_ptr> TakeNotificationErrors();

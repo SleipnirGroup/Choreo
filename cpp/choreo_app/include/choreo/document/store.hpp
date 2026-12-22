@@ -32,6 +32,7 @@ class Document {
   bool configValid = false;
 
   bool CanGenerate(const std::string& trajectoryId) const;
+  bool AreTrajectoryParametersDirty(const std::string& trajectoryId) const;
 };
 
 }  // namespace choreo::document
