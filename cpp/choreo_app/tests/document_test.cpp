@@ -2,8 +2,10 @@
 
 #include <algorithm>
 #include <atomic>
+#include <bit>
 #include <chrono>
 #include <cmath>
+#include <cstdint>
 #include <filesystem>
 #include <format>
 #include <iostream>
@@ -22,6 +24,7 @@
 #include "choreo/document/codegen/ordering.hpp"
 #include "choreo/document/document_store.hpp"
 #include "choreo/document/evaluation.hpp"
+#include "choreo/document/history.hpp"
 #include "choreo/document/robot_metrics.hpp"
 #include "document_test_fixture.hpp"
 
@@ -44,6 +47,165 @@ void Reject(Function&& function) {
     rejected = true;
   }
   Require(rejected, "invalid operation was accepted");
+}
+
+void TestCompactHistory() {
+  auto document = MakeTestDocument();
+  auto trajectory = document.trajectories.at(kTestTrajectoryUuid);
+  wpi::math::HolonomicSample sample;
+  sample.velocity.vx = wpi::units::meters_per_second_t{0.0};
+  TrajectoryOutput output;
+  output.trajectory = wpi::math::HolonomicTrajectory{{sample}};
+  trajectory.output = output;
+  document.trajectories =
+      document.trajectories.set(trajectory.uuid, trajectory);
+  SnapshotHistory history{document, 2};
+  const auto original = history.Snapshot();
+
+  trajectory.name = "renamed";
+  document.trajectories =
+      document.trajectories.set(trajectory.uuid, trajectory);
+  history.Commit(document);
+  const auto renamed = history.Snapshot();
+  const auto undoPeek = history.UndoSnapshot();
+  Require(undoPeek && undoPeek == history.UndoSnapshot() && history.Undo() &&
+              history.Snapshot() == undoPeek &&
+              history.Snapshot()->trajectories.at(kTestTrajectoryUuid).name ==
+                  "Route" &&
+              original->trajectories.at(kTestTrajectoryUuid).name == "Route",
+          "local history did not restore an immutable snapshot");
+  const auto redoPeek = history.RedoSnapshot();
+  Require(redoPeek && history.Redo() && history.Snapshot() == redoPeek &&
+              history.Snapshot()->trajectories.at(kTestTrajectoryUuid).name ==
+                  "renamed",
+          "redo did not use its peeked snapshot");
+
+  sample.velocity.vx = wpi::units::meters_per_second_t{-0.0};
+  trajectory.output->trajectory = wpi::math::HolonomicTrajectory{{sample}};
+  document.trajectories =
+      document.trajectories.set(trajectory.uuid, trajectory);
+  history.Commit(document);
+  auto sampleBits = [](const Document& snapshot) {
+    const auto& samples =
+        std::get<std::optional<wpi::math::HolonomicTrajectory>>(
+            snapshot.trajectories.at(kTestTrajectoryUuid).output->trajectory)
+            ->Samples();
+    return std::bit_cast<std::uint64_t>(samples.front().velocity.vx.value());
+  };
+  Require(
+      history.Undo() &&
+          sampleBits(*history.Snapshot()) ==
+              std::bit_cast<std::uint64_t>(0.0) &&
+          history.Redo() &&
+          sampleBits(*history.Snapshot()) == std::bit_cast<std::uint64_t>(-0.0),
+      "history lost an exact generated output change");
+
+  auto removed = document;
+  removed.trajectories = removed.trajectories.erase(kTestTrajectoryUuid);
+  history.Commit(removed);
+  Require(history.Undo() &&
+              history.Snapshot()->trajectories.find(kTestTrajectoryUuid) &&
+              history.Redo() && history.Snapshot()->trajectories.empty(),
+          "history did not restore an added or removed trajectory");
+  Require(history.Undo(), "history could not undo removal");
+  auto branch = *history.Snapshot();
+  branch.project.name = "branch";
+  history.Commit(branch);
+  Require(!history.CanRedo() && history.Undo() && history.Undo() &&
+              !history.CanUndo() && renamed->project.name == "Test",
+          "history limit, branching, or snapshot isolation failed");
+
+  SnapshotHistory waypointHistory{MakeTestDocument()};
+  auto edited = *waypointHistory.Snapshot();
+  auto route = edited.trajectories.at(kTestTrajectoryUuid);
+  route.params.waypoints.front().pose.source = "invalid draft";
+  route.params.waypoints.front().pose.value =
+      wpi::math::Pose2d{wpi::units::meter_t{-0.0}, wpi::units::meter_t{2},
+                        wpi::math::Rotation2d{}};
+  route.params.waypoints.front().split = true;
+  edited.trajectories = edited.trajectories.set(route.uuid, route);
+  waypointHistory.Commit(edited);
+  Require(waypointHistory.Undo() && waypointHistory.Redo(),
+          "waypoint history could not be traversed");
+  const auto& restored = waypointHistory.Snapshot()
+                             ->trajectories.at(kTestTrajectoryUuid)
+                             .params.waypoints.front();
+  Require(restored.pose.source == "invalid draft" && restored.split &&
+              std::bit_cast<std::uint64_t>(restored.pose.value->X().value()) ==
+                  std::bit_cast<std::uint64_t>(-0.0),
+          "waypoint history did not restore exact edited fields");
+  route.params.waypoints.pop_back();
+  edited.trajectories = edited.trajectories.set(route.uuid, route);
+  waypointHistory.Commit(edited);
+  Require(waypointHistory.Undo() &&
+              waypointHistory.Snapshot()
+                      ->trajectories.at(kTestTrajectoryUuid)
+                      .params.waypoints.size() == 2 &&
+              waypointHistory.Redo() &&
+              waypointHistory.Snapshot()
+                      ->trajectories.at(kTestTrajectoryUuid)
+                      .params.waypoints.size() == 1,
+          "waypoint history did not restore a size change");
+  auto independent = waypointHistory;
+  Require(independent.Undo() && waypointHistory.Snapshot()
+                                        ->trajectories.at(kTestTrajectoryUuid)
+                                        .params.waypoints.size() == 1,
+          "copied history did not remain independent");
+}
+
+void TestEvaluationHistory() {
+  auto document = MakeTestDocument();
+  document.variablesSource += "\ndelay: Time = 1 s;\nspeed: LinVel = 2 m/s;\n";
+  auto trajectory = document.trajectories.at(kTestTrajectoryUuid);
+  trajectory.params.targetDt.source = "delay";
+  constraints::Constraint constraint;
+  constraint.uuid = kTestConstraintUuid;
+  constraint.from = kTestWaypointUuid;
+  constraint.data = constraints::MaxLinearVelocity{{"speed", std::nullopt}};
+  trajectory.params.constraints.push_back(constraint);
+  EventMarker marker;
+  marker.uuid = kTestStartEventUuid;
+  marker.name = "Marker";
+  marker.from.target = kTestWaypointUuid;
+  marker.from.offset.source = "delay";
+  trajectory.events.push_back(marker);
+  document.trajectories =
+      document.trajectories.set(trajectory.uuid, trajectory);
+  DocumentStore store{document};
+  const auto original = store.Snapshot();
+  Require(original->CanGenerate(kTestTrajectoryUuid),
+          "history evaluation fixture is invalid");
+  const auto originalSerialized = store.Serialize();
+  auto changed = document.variablesSource;
+  changed.replace(changed.find("2 m;"), 4, "4 m;");
+  changed.replace(changed.find("1 s;"), 4, "3 s;");
+  changed.replace(changed.find("2 m/s;"), 6, "5 m/s;");
+  store.UpdateVariables(changed);
+  const auto updated = store.Snapshot();
+  const auto updatedSerialized = store.Serialize();
+  Require(updatedSerialized.trajectories != originalSerialized.trajectories,
+          "variable edits did not reevaluate trajectory values");
+  const auto undoPeek = store.UndoSnapshot();
+  Require(
+      undoPeek && store.Undo() && store.Snapshot() == undoPeek &&
+          store.Serialize().trajectories == originalSerialized.trajectories &&
+          store.Snapshot()->context.evaluate("length").value() == 2 &&
+          store.Redo() &&
+          store.Serialize().trajectories == updatedSerialized.trajectories &&
+          updated->context.evaluate("length").value() == 4,
+      "evaluation history lost cached values or published context");
+
+  store.UpdateVariables(changed + "\nbroken: Length = missing;\n");
+  const auto invalid = store.Snapshot();
+  const auto invalidSerialized = store.Serialize();
+  Require(
+      !invalid->variablesValid && store.Undo() &&
+          store.Snapshot()->variablesValid && store.Redo() &&
+          !store.Snapshot()->variablesValid &&
+          store.Serialize().trajectories == invalidSerialized.trajectories &&
+          store.Snapshot()->diagnostics.size() == invalid->diagnostics.size() &&
+          store.Snapshot()->context.evaluate("length").value() == 4,
+      "history lost an invalid draft or stale evaluated values");
 }
 
 void TestPublicationAndDraftHistory() {
@@ -1231,6 +1393,8 @@ int main(int argc, char** argv) {
       return 0;
     }
     Require(argc == 2, "expected build directory");
+    TestCompactHistory();
+    TestEvaluationHistory();
     TestPublicationAndDraftHistory();
     TestActiveInputsAndIdentity();
     TestIncrementalEvaluation();

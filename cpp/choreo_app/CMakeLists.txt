@@ -75,6 +75,7 @@ add_library(
     src/document_evaluation.cpp
     src/generated_trajectory_validation.cpp
     src/generation_eligibility.cpp
+    src/history.cpp
     src/robot_metrics.cpp
     src/variable_dependencies.cpp
 )

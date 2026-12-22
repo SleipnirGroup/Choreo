@@ -2,6 +2,7 @@
 
 #include "choreo/document/document_store.hpp"
 
+#include <algorithm>
 #include <cstddef>
 #include <memory>
 #include <mutex>
@@ -244,12 +245,18 @@ bool DocumentStore::IsTrajectoryFileDirty(const std::string& id) const {
 
 void DocumentStore::Commit(Document document) {
   const auto previous = Snapshot();
+  const bool evaluationOnly =
+      document.variablesSource != previous->variablesSource &&
+      document.trajectories.size() == previous->trajectories.size() &&
+      std::ranges::all_of(document.trajectories, [&](const auto& entry) {
+        return previous->trajectories.find(entry.first) == &entry.second;
+      });
   document.context = previous->context;
   auto evaluated = evaluation::EvaluateDocumentIncremental(document, *previous);
   if (SameDocument(*previous, evaluated)) {
     return;
   }
-  history_.Commit(std::move(evaluated));
+  history_.Commit(std::move(evaluated), evaluationOnly);
   SnapshotChanged(previous);
   ++revision_;
   Notify();

@@ -50,6 +50,17 @@ void ForEachTrajectoryIdentity(const std::string& id,
   }
 }
 
+bool SameTrajectoryIdentities(const Trajectory& a, const Trajectory& b) {
+  const auto sameIds = [](const auto& left, const auto& right) {
+    return std::ranges::equal(left, right, [](const auto& x, const auto& y) {
+      return x.uuid == y.uuid;
+    });
+  };
+  return a.uuid == b.uuid && sameIds(a.params.waypoints, b.params.waypoints) &&
+         sameIds(a.params.constraints, b.params.constraints) &&
+         sameIds(a.events, b.events);
+}
+
 std::shared_ptr<::choreo::document::detail::DocumentEvaluationCache>
 ValidateIdentities(const Document& document, const Document* previous) {
   auto index =
@@ -62,7 +73,9 @@ ValidateIdentities(const Document& document, const Document* previous) {
       index->owners = index->owners.erase(previous->project.uuid);
     }
     for (const auto& [id, trajectory] : previous->trajectories) {
-      if (document.trajectories.find(id) != &trajectory) {
+      const auto* next = document.trajectories.find(id);
+      if (!next || (next != &trajectory &&
+                    !SameTrajectoryIdentities(trajectory, *next))) {
         ForEachTrajectoryIdentity(id, trajectory, [&](const auto& objectId) {
           index->owners = index->owners.erase(objectId);
         });
@@ -81,8 +94,12 @@ ValidateIdentities(const Document& document, const Document* previous) {
     add(document.project.uuid, {});
   }
   for (const auto& [id, trajectory] : document.trajectories) {
-    if (incremental && previous->trajectories.find(id) == &trajectory) {
-      continue;
+    if (incremental) {
+      const auto* old = previous->trajectories.find(id);
+      if (old &&
+          (old == &trajectory || SameTrajectoryIdentities(*old, trajectory))) {
+        continue;
+      }
     }
     if (id != trajectory.uuid) {
       throw std::invalid_argument("trajectory key does not match UUID");

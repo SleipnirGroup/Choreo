@@ -26,6 +26,13 @@ Independent valid declarations remain available for analysis, but the published
 expression context changes only when the entire variables document is valid.
 Reload starts a new context rather than trusting persisted caches.
 
+History stores reversible trajectory changes instead of retaining every full
+snapshot. Variable-only edits retain evaluated trajectory values separately
+from their unchanged structure; other edits store changed waypoints separately
+and reuse identical generated outputs. Identity indexes are also shared when
+trajectory identities do not change. Undo and redo restore cached values and
+diagnostics without reevaluating them. This does not change saved file formats.
+
 Choreo materializes the `config` namespace into evaluated SI values and derives
 the drive type from exactly one wheel-kind namespace. Config dimensions,
 physical values, and geometry are validated outside the generic expression
