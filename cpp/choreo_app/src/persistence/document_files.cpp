@@ -6,6 +6,8 @@
 #include <fstream>
 #include <iterator>
 #include <limits>
+#include <map>
+#include <memory>
 #include <mutex>
 #include <set>
 #include <stdexcept>
@@ -80,7 +82,7 @@ std::optional<FileIdentity> Identity(const std::filesystem::path& path) {
   return FileIdentity{info.dwVolumeSerialNumber, info.nFileIndexHigh,
                       info.nFileIndexLow};
 #else
-  struct stat info {};
+  struct stat info{};
   if (stat(path.c_str(), &info) != 0) {
     return std::nullopt;
   }

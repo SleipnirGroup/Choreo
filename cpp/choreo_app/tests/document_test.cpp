@@ -9,6 +9,7 @@
 #include <filesystem>
 #include <format>
 #include <iostream>
+#include <memory>
 #include <numbers>
 #include <optional>
 #include <stdexcept>

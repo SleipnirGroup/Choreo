@@ -3,9 +3,12 @@
 #include "trajectory_values.hpp"
 
 #include <cstddef>
+#include <memory>
 #include <stdexcept>
+#include <string>
 #include <type_traits>
 #include <unordered_map>
+#include <utility>
 
 namespace choreo::document::evaluation::detail {
 
