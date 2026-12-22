@@ -5,7 +5,6 @@
 #include <algorithm>
 #include <cstddef>
 #include <memory>
-#include <mutex>
 #include <stdexcept>
 #include <string>
 #include <utility>
@@ -14,10 +13,10 @@
 #include <wpi/util/json.hpp>
 
 #include "choreo/document/evaluation.hpp"
-#include "document_evaluation.hpp"
-#include "generated_trajectory_validation.hpp"
+#include "choreo/document/generation_queries.hpp"
+#include "detail/generated_trajectory_validation.hpp"
 
-namespace choreo::document {
+namespace choreo::document::session {
 namespace {
 
 bool DefinitelyDifferent(const Trajectory& left, const Trajectory& right) {
@@ -61,16 +60,6 @@ bool DefinitelyDifferent(const Trajectory& left, const Trajectory& right) {
 }
 
 }  // namespace
-
-DocumentStore::SavedFile::SavedFile(std::string content)
-    : content{std::move(content)} {}
-
-const wpi::util::json& DocumentStore::SavedFile::Parsed() const {
-  if (!parsed) {
-    parsed = wpi::util::json::parse_or_throw(content);
-  }
-  return *parsed;
-}
 
 bool DocumentStore::SameDocument(const Document& left, const Document& right) {
   if (left.variablesSource != right.variablesSource ||
@@ -117,23 +106,26 @@ void DocumentStore::SnapshotChanged(
       ++it;
     }
   }
-  projectDirty_.reset();
-  for (auto it = trajectoryDirty_.begin(); it != trajectoryDirty_.end();) {
-    if (previous->trajectories.find(it->first) !=
-        current->trajectories.find(it->first)) {
-      it = trajectoryDirty_.erase(it);
-    } else {
-      ++it;
-    }
-  }
+}
+
+void DocumentStore::Publish(std::shared_ptr<const Document> next) {
+  const auto previous = std::exchange(snapshot_, std::move(next));
+  SnapshotChanged(previous);
+  ++revision_;
+  Notify();
 }
 
 DocumentStore::DocumentStore(Document document, std::size_t historyLimit)
-    : history_{evaluation::EvaluateDocument(document), historyLimit},
+    : snapshot_{std::make_shared<const Document>(
+          evaluation::EvaluateDocument(document))},
+      history_{snapshot_, historyLimit},
       historyLimit_{historyLimit} {}
 
+DocumentStore::DocumentStore(DocumentContent document, std::size_t historyLimit)
+    : DocumentStore{Document{std::move(document)}, historyLimit} {}
+
 std::shared_ptr<const Document> DocumentStore::Snapshot() const {
-  return history_.Snapshot();
+  return snapshot_;
 }
 std::uint64_t DocumentStore::Revision() const {
   return revision_;
@@ -192,202 +184,113 @@ void DocumentStore::Notify() {
   }
 }
 
-bool DocumentStore::IsProjectDirty() const {
-  const std::lock_guard lock{*dirtyMutex_};
-  if (!projectDirty_) {
-    projectDirty_ = !savedProject_ ||
-                    wpi::util::json::parse_or_throw(
-                        wpi::util::json{Snapshot()->project}.to_string()) !=
-                        savedProject_->Parsed();
-  }
-  return *projectDirty_;
-}
-
-bool DocumentStore::IsVariablesDirty() const {
-  return !savedVariables_ || *savedVariables_ != Snapshot()->variablesSource;
-}
-
 bool DocumentStore::IsTrajectoryDirty(const std::string& id) const {
-  return Snapshot()->AreTrajectoryParametersDirty(id);
+  return queries::AreTrajectoryParametersDirty(*Snapshot(), id);
 }
 
 bool DocumentStore::IsTrajectoryConfigDirty(const std::string& id) const {
-  return Snapshot()->IsTrajectoryConfigDirty(id);
+  return queries::IsTrajectoryConfigDirty(*Snapshot(), id);
 }
 
 bool DocumentStore::AreTrajectoryGenerationInputsDirty(
     const std::string& id) const {
-  return Snapshot()->AreTrajectoryGenerationInputsDirty(id);
+  return queries::AreTrajectoryGenerationInputsDirty(*Snapshot(), id);
 }
 
-bool DocumentStore::IsTrajectoryFileDirty(const std::string& id) const {
-  const std::lock_guard lock{*dirtyMutex_};
-  if (const auto cached = trajectoryDirty_.find(id);
-      cached != trajectoryDirty_.end()) {
-    return cached->second;
-  }
-  const auto* trajectory = Snapshot()->trajectories.find(id);
-  const auto saved = savedTrajectories_.find(id);
-  if (!trajectory && saved == savedTrajectories_.end()) {
-    return false;
-  }
-  bool dirty;
-  if (!trajectory || saved == savedTrajectories_.end()) {
-    dirty = trajectory || saved != savedTrajectories_.end();
-  } else {
-    dirty =
-        wpi::util::json::parse_or_throw(
-            wpi::util::json{*trajectory}.to_string()) != saved->second.Parsed();
-  }
-  trajectoryDirty_.emplace(id, dirty);
-  return dirty;
-}
-
-void DocumentStore::Commit(Document document) {
+void DocumentStore::Commit(DocumentContent document) {
   const auto previous = Snapshot();
-  const bool evaluationOnly =
-      document.variablesSource != previous->variablesSource &&
-      document.trajectories.size() == previous->trajectories.size() &&
-      std::ranges::all_of(document.trajectories, [&](const auto& entry) {
-        return previous->trajectories.find(entry.first) == &entry.second;
-      });
-  document.context = previous->context;
   auto evaluated = evaluation::EvaluateDocumentIncremental(document, *previous);
   if (SameDocument(*previous, evaluated)) {
     return;
   }
-  history_.Commit(std::move(evaluated), evaluationOnly);
-  SnapshotChanged(previous);
-  ++revision_;
-  Notify();
+  auto next = std::make_shared<const Document>(std::move(evaluated));
+  history_.Record(previous, next);
+  Publish(std::move(next));
 }
 
-void DocumentStore::Commit(Document document, std::uint64_t expectedRevision) {
+void DocumentStore::Commit(DocumentContent document,
+                           std::uint64_t expectedRevision) {
   if (expectedRevision != revision_) {
     throw std::invalid_argument("document revision is stale");
   }
   Commit(std::move(document));
 }
 
-void DocumentStore::CommitGeneratedTrajectory(Trajectory trajectory,
-                                              std::uint64_t expectedRevision) {
-  if (expectedRevision != revision_) {
-    throw std::invalid_argument("document revision is stale");
-  }
+void DocumentStore::CommitGeneratedTrajectory(Trajectory trajectory) {
   const auto snapshot = Snapshot();
   trajectory =
       detail::ValidateGeneratedTrajectory(*snapshot, std::move(trajectory));
-  auto candidate = *snapshot;
+  DocumentContent candidate = *snapshot;
   const auto trajectoryId = trajectory.uuid;
   candidate.trajectories =
       candidate.trajectories.set(trajectoryId, std::move(trajectory));
-  Commit(std::move(candidate), expectedRevision);
+  Commit(std::move(candidate));
 }
 
 void DocumentStore::UpdateVariables(std::string source) {
-  auto candidate = *Snapshot();
+  DocumentContent candidate = *Snapshot();
   candidate.variablesSource = std::move(source);
   Commit(std::move(candidate));
 }
 
 bool DocumentStore::Undo() {
   const auto previous = Snapshot();
-  if (!history_.Undo()) {
+  auto restored = history_.Undo(previous);
+  if (!restored) {
     return false;
   }
-  SnapshotChanged(previous);
-  ++revision_;
-  Notify();
+  Publish(std::move(restored));
   return true;
 }
 
 std::shared_ptr<const Document> DocumentStore::UndoSnapshot() const {
-  return history_.UndoSnapshot();
+  return history_.UndoSnapshot(snapshot_);
 }
 
 std::shared_ptr<const Document> DocumentStore::RedoSnapshot() const {
-  return history_.RedoSnapshot();
+  return history_.RedoSnapshot(snapshot_);
 }
 
 bool DocumentStore::Redo() {
   const auto previous = Snapshot();
-  if (!history_.Redo()) {
+  auto restored = history_.Redo(previous);
+  if (!restored) {
     return false;
   }
-  SnapshotChanged(previous);
-  ++revision_;
-  Notify();
+  Publish(std::move(restored));
   return true;
 }
 
-SerializedDocument DocumentStore::Serialize() const {
-  return SerializeDocument(*Snapshot());
+DocumentStore::PreparedReload::PreparedReload(
+    const DocumentStore* owner, std::uint64_t revision,
+    const std::shared_ptr<const Document>& source,
+    std::shared_ptr<const Document> snapshot, std::size_t historyLimit)
+    : owner_{owner},
+      revision_{revision},
+      source_{source},
+      snapshot_{std::move(snapshot)},
+      history_{snapshot_, historyLimit} {}
+
+DocumentStore::PreparedReload DocumentStore::PrepareReload(
+    const DocumentContent& document) const {
+  return PreparedReload{
+      this, revision_, snapshot_,
+      std::make_shared<const Document>(evaluation::EvaluateDocument(document)),
+      historyLimit_};
 }
 
-SerializedDocument SerializeDocument(const Document& document) {
-  SerializedDocument result{wpi::util::json{document.project}.to_string(),
-                            {},
-                            document.variablesSource};
-  for (const auto& [id, trajectory] : document.trajectories) {
-    if (id != trajectory.uuid) {
-      throw std::invalid_argument("trajectory key does not match UUID");
-    }
-    result.trajectories.emplace(id, wpi::util::json{trajectory}.to_string());
+void DocumentStore::Reload(PreparedReload&& prepared) {
+  if (prepared.owner_ != this || prepared.revision_ != revision_ ||
+      prepared.source_.lock() != snapshot_ || !prepared.snapshot_) {
+    throw std::invalid_argument(
+        "prepared reload is stale or belongs to another session");
   }
-  return result;
+  history_ = std::move(prepared.history_);
+  Publish(std::move(prepared.snapshot_));
 }
 
-void DocumentStore::MarkSaved(SerializedDocument serialized,
-                              const SaveResult& result) {
-  projectDirty_.reset();
-  if (result.projectError) {
-    savedProject_.reset();
-  } else {
-    savedProject_.emplace(std::move(serialized.project));
-  }
-  if (result.variablesError) {
-    savedVariables_.reset();
-  } else {
-    savedVariables_ = std::move(serialized.variables);
-  }
-  for (auto& [id, content] : serialized.trajectories) {
-    trajectoryDirty_.erase(id);
-    if (result.trajectoryErrors.contains(id)) {
-      savedTrajectories_.erase(id);
-    } else {
-      savedTrajectories_.insert_or_assign(id, SavedFile{std::move(content)});
-    }
-  }
+void DocumentStore::Reload(const DocumentContent& document) {
+  Reload(PrepareReload(document));
 }
 
-void DocumentStore::Reload(const SerializedDocument& serialized) {
-  const auto previous = Snapshot();
-  Document candidate;
-  candidate.project =
-      wpi::util::json::parse_or_throw(serialized.project).get<Project>();
-  candidate.variablesSource = serialized.variables;
-  for (const auto& [id, content] : serialized.trajectories) {
-    auto trajectory =
-        wpi::util::json::parse_or_throw(content).get<Trajectory>();
-    if (id != trajectory.uuid) {
-      throw std::invalid_argument("trajectory key does not match UUID");
-    }
-    candidate.trajectories =
-        candidate.trajectories.set(id, std::move(trajectory));
-  }
-  SnapshotHistory replacement{evaluation::EvaluateDocument(candidate),
-                              historyLimit_};
-  history_ = std::move(replacement);
-  savedProject_.emplace(serialized.project);
-  savedVariables_ = serialized.variables;
-  savedTrajectories_.clear();
-  for (const auto& [id, content] : serialized.trajectories) {
-    savedTrajectories_.emplace(id, SavedFile{content});
-  }
-  SnapshotChanged(previous);
-  trajectoryDirty_.clear();
-  ++revision_;
-  Notify();
-}
-
-}  // namespace choreo::document
+}  // namespace choreo::document::session

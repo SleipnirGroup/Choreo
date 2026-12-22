@@ -6,6 +6,7 @@
 #include <fstream>
 #include <iterator>
 #include <limits>
+#include <mutex>
 #include <set>
 #include <stdexcept>
 #include <string>
@@ -14,7 +15,9 @@
 #include <utility>
 #include <vector>
 
-#include "choreo/document/document_store.hpp"
+#include "choreo/document/document_persistence.hpp"
+#include "choreo/document/evaluation.hpp"
+#include "choreo/document/store.hpp"
 #include "choreo/util/atomic_file.hpp"
 
 #if defined(_WIN32)
@@ -24,7 +27,7 @@
 #include <sys/stat.h>
 #endif
 
-namespace choreo::document {
+namespace choreo::document::persistence {
 namespace {
 
 bool SameAbsolutePath(const std::filesystem::path& left,
@@ -52,6 +55,13 @@ struct PathLess {
 };
 
 using FileIdentity = std::tuple<std::uint64_t, std::uint64_t, std::uint64_t>;
+
+bool SameTrajectoryValues(const Document& left, const Document& right,
+                          const std::string& id) {
+  const auto* a = left.evaluation.trajectoryValues.find(id);
+  const auto* b = right.evaluation.trajectoryValues.find(id);
+  return a && b ? *a == *b : a == b;
+}
 
 std::optional<FileIdentity> Identity(const std::filesystem::path& path) {
 #if defined(_WIN32)
@@ -192,6 +202,169 @@ void WriteDocumentFileAtomically(const std::filesystem::path& path,
   choreo::util::WriteFileAtomically(path, content);
 }
 
+SerializedDocument SerializeDocument(const DocumentContent& document) {
+  SerializedDocument result{wpi::util::json{document.project}.to_string(),
+                            {},
+                            document.variablesSource};
+  for (const auto& [id, trajectory] : document.trajectories) {
+    if (id != trajectory.uuid) {
+      throw std::invalid_argument("trajectory key does not match UUID");
+    }
+    result.trajectories.emplace(id, wpi::util::json{trajectory}.to_string());
+  }
+  return result;
+}
+
+SerializedDocument SerializeDocument(const Document& document) {
+  SerializedDocument result{
+      wpi::util::json{evaluation::MaterializeProject(document)}.to_string(),
+      {},
+      document.variablesSource};
+  for (const auto& [id, trajectory] : document.trajectories) {
+    if (id != trajectory.uuid) {
+      throw std::invalid_argument("trajectory key does not match UUID");
+    }
+    result.trajectories.emplace(
+        id, wpi::util::json{evaluation::MaterializeTrajectory(document, id)}
+                .to_string());
+  }
+  return result;
+}
+
+DocumentContent DeserializeDocument(const SerializedDocument& serialized) {
+  DocumentContent result;
+  result.project =
+      wpi::util::json::parse_or_throw(serialized.project).get<Project>();
+  result.variablesSource = serialized.variables;
+  for (const auto& [id, content] : serialized.trajectories) {
+    auto trajectory =
+        wpi::util::json::parse_or_throw(content).get<Trajectory>();
+    if (id != trajectory.uuid) {
+      throw std::invalid_argument("trajectory key does not match UUID");
+    }
+    result.trajectories = result.trajectories.set(id, std::move(trajectory));
+  }
+  return result;
+}
+
+DocumentPersistence::SavedFile::SavedFile(std::string content)
+    : content{std::move(content)} {}
+
+const wpi::util::json& DocumentPersistence::SavedFile::Parsed() const {
+  if (!parsed) {
+    parsed = wpi::util::json::parse_or_throw(content);
+  }
+  return *parsed;
+}
+
+void DocumentPersistence::ObserveSnapshot(
+    const std::shared_ptr<const Document>& snapshot) const {
+  if (!snapshot) {
+    throw std::invalid_argument("document snapshot cannot be empty");
+  }
+  if (snapshot == dirtySnapshot_) {
+    return;
+  }
+  projectDirty_.reset();
+  for (auto it = trajectoryDirty_.begin(); it != trajectoryDirty_.end();) {
+    if (!dirtySnapshot_ ||
+        dirtySnapshot_->trajectories.find(it->first) !=
+            snapshot->trajectories.find(it->first) ||
+        !SameTrajectoryValues(*dirtySnapshot_, *snapshot, it->first)) {
+      it = trajectoryDirty_.erase(it);
+    } else {
+      ++it;
+    }
+  }
+  dirtySnapshot_ = snapshot;
+}
+
+bool DocumentPersistence::IsProjectDirty(
+    const std::shared_ptr<const Document>& snapshot) const {
+  const std::lock_guard lock{*dirtyMutex_};
+  ObserveSnapshot(snapshot);
+  if (!projectDirty_) {
+    projectDirty_ =
+        !savedProject_ ||
+        wpi::util::json::parse_or_throw(
+            wpi::util::json{evaluation::MaterializeProject(*snapshot)}
+                .to_string()) != savedProject_->Parsed();
+  }
+  return *projectDirty_;
+}
+
+bool DocumentPersistence::IsVariablesDirty(
+    const std::shared_ptr<const Document>& snapshot) const {
+  if (!snapshot) {
+    throw std::invalid_argument("document snapshot cannot be empty");
+  }
+  return !savedVariables_ || *savedVariables_ != snapshot->variablesSource;
+}
+
+bool DocumentPersistence::IsTrajectoryFileDirty(
+    const std::shared_ptr<const Document>& snapshot,
+    const std::string& id) const {
+  const std::lock_guard lock{*dirtyMutex_};
+  ObserveSnapshot(snapshot);
+  if (const auto cached = trajectoryDirty_.find(id);
+      cached != trajectoryDirty_.end()) {
+    return cached->second;
+  }
+  const auto* trajectory = snapshot->trajectories.find(id);
+  const auto saved = savedTrajectories_.find(id);
+  if (!trajectory && saved == savedTrajectories_.end()) {
+    return false;
+  }
+  bool dirty;
+  if (!trajectory || saved == savedTrajectories_.end()) {
+    dirty = trajectory || saved != savedTrajectories_.end();
+  } else {
+    dirty =
+        wpi::util::json::parse_or_throw(
+            wpi::util::json{evaluation::MaterializeTrajectory(*snapshot, id)}
+                .to_string()) != saved->second.Parsed();
+  }
+  trajectoryDirty_.emplace(id, dirty);
+  return dirty;
+}
+
+void DocumentPersistence::MarkSaved(SerializedDocument serialized,
+                                    const SaveResult& result) {
+  projectDirty_.reset();
+  if (result.projectError) {
+    savedProject_.reset();
+  } else {
+    savedProject_.emplace(std::move(serialized.project));
+  }
+  if (result.variablesError) {
+    savedVariables_.reset();
+  } else {
+    savedVariables_ = std::move(serialized.variables);
+  }
+  for (auto& [id, content] : serialized.trajectories) {
+    trajectoryDirty_.erase(id);
+    if (result.trajectoryErrors.contains(id)) {
+      savedTrajectories_.erase(id);
+    } else {
+      savedTrajectories_.insert_or_assign(id, SavedFile{std::move(content)});
+    }
+  }
+}
+
+void DocumentPersistence::ResetSaved(const SerializedDocument& serialized) {
+  std::optional<SavedFile> project{std::in_place, serialized.project};
+  std::optional<std::string> variables{serialized.variables};
+  std::map<std::string, SavedFile> trajectories;
+  for (const auto& [id, content] : serialized.trajectories) {
+    trajectories.emplace(id, SavedFile{content});
+  }
+  savedProject_.swap(project);
+  savedVariables_.swap(variables);
+  savedTrajectories_.swap(trajectories);
+  projectDirty_.reset();
+  trajectoryDirty_.clear();
+}
+
 SaveResult SaveSerializedFiles(const DocumentFiles& files,
                                const SerializedDocument& serialized,
                                const std::set<std::string>& newTrajectories) {
@@ -245,26 +418,33 @@ SaveResult SaveSerializedFiles(const DocumentFiles& files,
   return result;
 }
 
-SaveResult DocumentStore::SaveFiles(
-    const DocumentFiles& files, const std::set<std::string>& newTrajectories) {
-  const auto snapshot = Snapshot();
+SaveResult DocumentPersistence::SaveFiles(
+    const std::shared_ptr<const Document>& snapshot, const DocumentFiles& files,
+    const std::set<std::string>& newTrajectories) {
+  if (!snapshot) {
+    throw std::invalid_argument("document snapshot cannot be empty");
+  }
   SerializedDocument serialized;
   if (snapshot == serializedSnapshot_ && serializedSnapshotFiles_) {
     serialized = *serializedSnapshotFiles_;
   } else {
-    serialized.project = wpi::util::json{snapshot->project}.to_string();
+    serialized.project =
+        wpi::util::json{evaluation::MaterializeProject(*snapshot)}.to_string();
     serialized.variables = snapshot->variablesSource;
     for (const auto& [id, trajectory] : snapshot->trajectories) {
       if (id != trajectory.uuid) {
         throw std::invalid_argument("trajectory key does not match UUID");
       }
       if (serializedSnapshot_ && serializedSnapshotFiles_ &&
-          serializedSnapshot_->trajectories.find(id) == &trajectory) {
+          serializedSnapshot_->trajectories.find(id) == &trajectory &&
+          SameTrajectoryValues(*serializedSnapshot_, *snapshot, id)) {
         serialized.trajectories.emplace(
             id, serializedSnapshotFiles_->trajectories.at(id));
       } else {
         serialized.trajectories.emplace(
-            id, wpi::util::json{trajectory}.to_string());
+            id,
+            wpi::util::json{evaluation::MaterializeTrajectory(*snapshot, id)}
+                .to_string());
       }
     }
   }
@@ -275,7 +455,7 @@ SaveResult DocumentStore::SaveFiles(
   return result;
 }
 
-void DocumentStore::ReloadFiles(const DocumentFiles& files) {
+SerializedDocument ReadDocumentFiles(const DocumentFiles& files) {
   ValidatePaths(files);
   SerializedDocument serialized{ReadFile(files.project), {}};
   const auto project =
@@ -290,7 +470,7 @@ void DocumentStore::ReloadFiles(const DocumentFiles& files) {
   for (const auto& [id, path] : files.trajectories) {
     serialized.trajectories.emplace(id, ReadFile(path));
   }
-  Reload(serialized);
+  return serialized;
 }
 
-}  // namespace choreo::document
+}  // namespace choreo::document::persistence

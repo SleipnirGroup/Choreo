@@ -13,7 +13,7 @@
 #include <utility>
 #include <vector>
 
-namespace choreo::document {
+namespace choreo::document::history {
 namespace {
 
 bool SameBits(double a, double b) {
@@ -93,47 +93,6 @@ bool SameOutput(const std::optional<TrajectoryOutput>& a,
       a->trajectory);
 }
 
-struct EvaluationValues {
-  std::optional<dimension::Time::Value> targetDt;
-  std::vector<std::optional<wpi::math::Pose2d>> waypoints;
-  std::vector<constraints::ConstraintData> constraints;
-  std::vector<std::optional<dimension::Time::Value>> eventOffsets;
-
-  explicit EvaluationValues(const Trajectory& trajectory)
-      : targetDt{trajectory.params.targetDt.value} {
-    waypoints.reserve(trajectory.params.waypoints.size());
-    for (const auto& waypoint : trajectory.params.waypoints) {
-      waypoints.push_back(waypoint.pose.value);
-    }
-    constraints.reserve(trajectory.params.constraints.size());
-    for (const auto& constraint : trajectory.params.constraints) {
-      constraints.push_back(constraint.data);
-    }
-    eventOffsets.reserve(trajectory.events.size());
-    for (const auto& event : trajectory.events) {
-      eventOffsets.push_back(event.from.offset.value);
-    }
-  }
-
-  void Restore(Trajectory& trajectory) const {
-    if (waypoints.size() != trajectory.params.waypoints.size() ||
-        constraints.size() != trajectory.params.constraints.size() ||
-        eventOffsets.size() != trajectory.events.size()) {
-      throw std::logic_error("history evaluation structure changed");
-    }
-    trajectory.params.targetDt.value = targetDt;
-    for (std::size_t i = 0; i < waypoints.size(); ++i) {
-      trajectory.params.waypoints[i].pose.value = waypoints[i];
-    }
-    for (std::size_t i = 0; i < constraints.size(); ++i) {
-      trajectory.params.constraints[i].data = constraints[i];
-    }
-    for (std::size_t i = 0; i < eventOffsets.size(); ++i) {
-      trajectory.events[i].from.offset.value = eventOffsets[i];
-    }
-  }
-};
-
 struct TrajectoryChange {
   struct WaypointChange {
     std::size_t index;
@@ -142,7 +101,6 @@ struct TrajectoryChange {
 
   std::string id;
   std::optional<Trajectory> trajectory;
-  std::optional<EvaluationValues> values;
   bool reuseOutput = false;
   bool reuseWaypoints = false;
   std::vector<WaypointChange> waypoints;
@@ -153,61 +111,61 @@ struct TrajectoryChange {
 struct SnapshotHistory::Entry {
   Document metadata;
   std::vector<TrajectoryChange> changes;
-  bool evaluationOnly = false;
 };
 
-SnapshotHistory::SnapshotHistory(Document document, std::size_t limit)
-    : current_{std::make_shared<const Document>(std::move(document))},
-      limit_{limit} {}
+SnapshotHistory::SnapshotHistory(const std::shared_ptr<const Document>& initial,
+                                 std::size_t limit)
+    : expected_{initial}, limit_{limit} {
+  if (!initial) {
+    throw std::invalid_argument("history initial snapshot cannot be empty");
+  }
+}
+
+void SnapshotHistory::CheckCurrent(
+    const std::shared_ptr<const Document>& current) const {
+  if (!current || expected_.lock() != current) {
+    throw std::invalid_argument("history snapshot is not current");
+  }
+}
+
+void SnapshotHistory::ClearPreviews() {
+  undoSnapshot_.reset();
+  redoSnapshot_.reset();
+}
 
 std::shared_ptr<const SnapshotHistory::Entry> SnapshotHistory::MakeEntry(
-    const Document& target, const Document& source, bool evaluationOnly) {
+    const Document& target, const Document& source) {
   auto entry = std::make_shared<Entry>();
   entry->metadata = target;
   entry->metadata.trajectories = {};
-  entry->evaluationOnly = evaluationOnly;
   for (const auto& [id, trajectory] : target.trajectories) {
     const auto* other = source.trajectories.find(id);
     if (other == &trajectory) {
       continue;
     }
-    if (evaluationOnly) {
-      if (!other) {
-        throw std::logic_error("history evaluation trajectory missing");
-      }
-      TrajectoryChange change;
-      change.id = id;
-      change.values.emplace(trajectory);
-      entry->changes.push_back(std::move(change));
-    } else {
-      TrajectoryChange change;
-      change.id = id;
-      change.reuseOutput =
-          other && SameOutput(trajectory.output, other->output);
-      auto saved = trajectory;
-      if (change.reuseOutput) {
-        saved.output.reset();
-      }
-      if (other && trajectory.params.waypoints.size() ==
-                       other->params.waypoints.size()) {
-        change.reuseWaypoints = true;
-        for (std::size_t i = 0; i < trajectory.params.waypoints.size(); ++i) {
-          if (!SameWaypoint(trajectory.params.waypoints[i],
-                            other->params.waypoints[i])) {
-            change.waypoints.push_back({i, trajectory.params.waypoints[i]});
-          }
-        }
-        std::vector<Waypoint>{}.swap(saved.params.waypoints);
-      }
-      change.trajectory = std::move(saved);
-      entry->changes.push_back(std::move(change));
+    TrajectoryChange change;
+    change.id = id;
+    change.reuseOutput = other && SameOutput(trajectory.output, other->output);
+    auto saved = trajectory;
+    if (change.reuseOutput) {
+      saved.output.reset();
     }
+    if (other &&
+        trajectory.params.waypoints.size() == other->params.waypoints.size()) {
+      change.reuseWaypoints = true;
+      for (std::size_t i = 0; i < trajectory.params.waypoints.size(); ++i) {
+        if (!SameWaypoint(trajectory.params.waypoints[i],
+                          other->params.waypoints[i])) {
+          change.waypoints.push_back({i, trajectory.params.waypoints[i]});
+        }
+      }
+      std::vector<Waypoint>{}.swap(saved.params.waypoints);
+    }
+    change.trajectory = std::move(saved);
+    entry->changes.push_back(std::move(change));
   }
   for (const auto& [id, trajectory] : source.trajectories) {
     if (!target.trajectories.find(id)) {
-      if (evaluationOnly) {
-        throw std::logic_error("history evaluation trajectory added");
-      }
       TrajectoryChange change;
       change.id = id;
       entry->changes.push_back(std::move(change));
@@ -222,15 +180,7 @@ std::shared_ptr<const Document> SnapshotHistory::Apply(const Entry& entry,
   result.trajectories = source.trajectories;
   for (const auto& change : entry.changes) {
     const auto* existing = source.trajectories.find(change.id);
-    if (change.values) {
-      if (!existing) {
-        throw std::logic_error("history evaluation trajectory missing");
-      }
-      auto restored = *existing;
-      change.values->Restore(restored);
-      result.trajectories =
-          result.trajectories.set(change.id, std::move(restored));
-    } else if (change.trajectory) {
+    if (change.trajectory) {
       auto restored = *change.trajectory;
       if (change.reuseWaypoints) {
         if (!existing) {
@@ -256,74 +206,76 @@ std::shared_ptr<const Document> SnapshotHistory::Apply(const Entry& entry,
   return std::make_shared<const Document>(std::move(result));
 }
 
-std::shared_ptr<const Document> SnapshotHistory::UndoSnapshot() const {
+std::shared_ptr<const Document> SnapshotHistory::UndoSnapshot(
+    const std::shared_ptr<const Document>& current) const {
+  CheckCurrent(current);
   if (undo_.empty()) {
     return nullptr;
   }
   if (!undoSnapshot_) {
-    undoSnapshot_ = Apply(*undo_.back(), *current_);
+    undoSnapshot_ = Apply(*undo_.back(), *current);
   }
   return undoSnapshot_;
 }
 
-std::shared_ptr<const Document> SnapshotHistory::RedoSnapshot() const {
+std::shared_ptr<const Document> SnapshotHistory::RedoSnapshot(
+    const std::shared_ptr<const Document>& current) const {
+  CheckCurrent(current);
   if (redo_.empty()) {
     return nullptr;
   }
   if (!redoSnapshot_) {
-    redoSnapshot_ = Apply(*redo_.back(), *current_);
+    redoSnapshot_ = Apply(*redo_.back(), *current);
   }
   return redoSnapshot_;
 }
 
-void SnapshotHistory::Commit(Document document) {
-  Commit(std::move(document), false);
-}
-
-void SnapshotHistory::Commit(Document document, bool evaluationOnly) {
-  auto next = std::make_shared<const Document>(std::move(document));
+void SnapshotHistory::Record(const std::shared_ptr<const Document>& current,
+                             const std::shared_ptr<const Document>& next) {
+  CheckCurrent(current);
+  if (!next) {
+    throw std::invalid_argument("history next snapshot cannot be empty");
+  }
   if (limit_ != 0) {
-    auto entry = MakeEntry(*current_, *next, evaluationOnly);
+    auto entry = MakeEntry(*current, *next);
     undo_.push_back(std::move(entry));
     if (undo_.size() > limit_) {
       undo_.pop_front();
     }
   }
   redo_.clear();
-  undoSnapshot_.reset();
-  redoSnapshot_.reset();
-  current_ = std::move(next);
-  ++revision_;
+  ClearPreviews();
+  expected_ = next;
 }
 
-bool SnapshotHistory::Undo() {
+std::shared_ptr<const Document> SnapshotHistory::Undo(
+    const std::shared_ptr<const Document>& current) {
+  CheckCurrent(current);
   if (undo_.empty()) {
-    return false;
+    return nullptr;
   }
-  auto previous = UndoSnapshot();
-  auto inverse = MakeEntry(*current_, *previous, undo_.back()->evaluationOnly);
+  auto previous = UndoSnapshot(current);
+  auto inverse = MakeEntry(*current, *previous);
   redo_.push_back(std::move(inverse));
-  current_ = std::move(previous);
   undo_.pop_back();
-  undoSnapshot_.reset();
-  redoSnapshot_.reset();
-  ++revision_;
-  return true;
+  ClearPreviews();
+  expected_ = previous;
+  return previous;
 }
 
-bool SnapshotHistory::Redo() {
+std::shared_ptr<const Document> SnapshotHistory::Redo(
+    const std::shared_ptr<const Document>& current) {
+  CheckCurrent(current);
   if (redo_.empty()) {
-    return false;
+    return nullptr;
   }
-  auto next = RedoSnapshot();
-  auto inverse = MakeEntry(*current_, *next, redo_.back()->evaluationOnly);
+  auto next = RedoSnapshot(current);
+  auto inverse = MakeEntry(*current, *next);
   undo_.push_back(std::move(inverse));
-  current_ = std::move(next);
   redo_.pop_back();
-  undoSnapshot_.reset();
-  redoSnapshot_.reset();
-  ++revision_;
-  return true;
+  ClearPreviews();
+  expected_ = next;
+  return next;
 }
 
-}  // namespace choreo::document
+}  // namespace choreo::document::history

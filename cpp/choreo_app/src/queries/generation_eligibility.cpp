@@ -11,9 +11,11 @@
 #include <variant>
 #include <vector>
 
-#include "choreo/document/store.hpp"
+#include "choreo/document/evaluation.hpp"
+#include "choreo/document/generation_queries.hpp"
+#include "generation_parameters.hpp"
 
-namespace choreo::document {
+namespace choreo::document::queries {
 namespace {
 
 bool SameValue(const wpi::math::Rotation2d& a, const wpi::math::Rotation2d& b) {
@@ -110,7 +112,10 @@ bool SameConstraint(const constraints::Constraint& a,
       a.data);
 }
 
-bool SameParameters(const Parameters& a, const Parameters& b) {
+}  // namespace
+
+bool detail::SameGenerationParameters(const Parameters& a,
+                                      const Parameters& b) {
   if (a.waypoints.size() != b.waypoints.size()) {
     return false;
   }
@@ -154,41 +159,49 @@ bool SameParameters(const Parameters& a, const Parameters& b) {
   }
 }
 
-}  // namespace
-
-bool Document::AreTrajectoryParametersDirty(
-    const std::string& trajectoryId) const {
-  const auto* trajectory = trajectories.find(trajectoryId);
+bool AreTrajectoryParametersDirty(const Document& document,
+                                  const std::string& trajectoryId) {
+  const auto* trajectory = document.trajectories.find(trajectoryId);
   if (!trajectory) {
     throw std::invalid_argument("trajectory not found: " + trajectoryId);
   }
-  return !trajectory->snapshot ||
-         !SameParameters(trajectory->params, *trajectory->snapshot);
+  if (!trajectory->snapshot) {
+    return true;
+  }
+  const auto parameters =
+      evaluation::MaterializeParameters(document, trajectoryId);
+  return !detail::SameGenerationParameters(parameters, *trajectory->snapshot);
 }
 
-bool Document::IsTrajectoryConfigDirty(const std::string& trajectoryId) const {
-  const auto* trajectory = trajectories.find(trajectoryId);
+bool IsTrajectoryConfigDirty(const Document& document,
+                             const std::string& trajectoryId) {
+  const auto* trajectory = document.trajectories.find(trajectoryId);
   if (!trajectory) {
     throw std::invalid_argument("trajectory not found: " + trajectoryId);
   }
-  return !variablesValid || !configValid || !project.config ||
-         !trajectory->config || *project.config != *trajectory->config;
+  const auto config = evaluation::MaterializeProject(document).config;
+  return !document.evaluation.variablesValid ||
+         !document.evaluation.configValid || !config || !trajectory->config ||
+         *config != *trajectory->config;
 }
 
-bool Document::AreTrajectoryGenerationInputsDirty(
-    const std::string& trajectoryId) const {
-  return IsTrajectoryConfigDirty(trajectoryId) ||
-         AreTrajectoryParametersDirty(trajectoryId) ||
-         !CanGenerate(trajectoryId);
+bool AreTrajectoryGenerationInputsDirty(const Document& document,
+                                        const std::string& trajectoryId) {
+  return IsTrajectoryConfigDirty(document, trajectoryId) ||
+         AreTrajectoryParametersDirty(document, trajectoryId) ||
+         !CanGenerate(document, trajectoryId);
 }
 
-bool Document::CanGenerate(const std::string& trajectoryId) const {
-  const auto* trajectory = trajectories.find(trajectoryId);
-  if (!variablesValid || !configValid || !trajectory ||
-      trajectory->params.waypoints.size() < 2) {
+namespace {
+
+bool InputsAllowGeneration(const Document& document,
+                           const std::string& trajectoryId, bool checkEvents) {
+  const auto* trajectory = document.trajectories.find(trajectoryId);
+  if (!document.evaluation.variablesValid || !document.evaluation.configValid ||
+      !trajectory || trajectory->params.waypoints.size() < 2) {
     return false;
   }
-  std::set<std::string> objects{project.uuid, trajectoryId};
+  std::set<std::string> objects{document.project.uuid, trajectoryId};
   for (const auto& waypoint : trajectory->params.waypoints) {
     objects.insert(waypoint.uuid);
   }
@@ -197,15 +210,29 @@ bool Document::CanGenerate(const std::string& trajectoryId) const {
       objects.insert(constraint.uuid);
     }
   }
-  for (const auto& event : trajectory->events) {
-    if (event.enabled) {
-      objects.insert(event.uuid);
+  if (checkEvents) {
+    for (const auto& event : trajectory->events) {
+      if (event.enabled) {
+        objects.insert(event.uuid);
+      }
     }
   }
-  return std::none_of(diagnostics.begin(), diagnostics.end(),
+  return std::none_of(document.evaluation.diagnostics.begin(),
+                      document.evaluation.diagnostics.end(),
                       [&](const auto& diagnostic) {
                         return objects.contains(diagnostic.objectId);
                       });
 }
 
-}  // namespace choreo::document
+}  // namespace
+
+bool detail::CanAcceptGeneratedMotion(const Document& document,
+                                      const std::string& trajectoryId) {
+  return InputsAllowGeneration(document, trajectoryId, false);
+}
+
+bool CanGenerate(const Document& document, const std::string& trajectoryId) {
+  return InputsAllowGeneration(document, trajectoryId, true);
+}
+
+}  // namespace choreo::document::queries

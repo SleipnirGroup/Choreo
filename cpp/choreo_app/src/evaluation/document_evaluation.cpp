@@ -1,11 +1,10 @@
 // Copyright (c) Choreo contributors
 
-#include "document_evaluation.hpp"
-
 #include <algorithm>
 #include <memory>
 #include <numbers>
 #include <optional>
+#include <set>
 #include <string>
 #include <type_traits>
 #include <unordered_map>
@@ -15,9 +14,10 @@
 #include "choreo/document/config_evaluation.hpp"
 #include "choreo/document/evaluation.hpp"
 #include "choreo/document/json_validation.hpp"
+#include "trajectory_values.hpp"
 #include "variable_dependencies.hpp"
 
-namespace choreo::document {
+namespace choreo::document::evaluation {
 
 namespace detail {
 
@@ -29,7 +29,6 @@ struct DocumentEvaluationCache {
 
 }  // namespace detail
 
-namespace evaluation {
 namespace {
 
 using Context = wpilib::expression::EvaluationContext;
@@ -61,14 +60,13 @@ bool SameTrajectoryIdentities(const Trajectory& a, const Trajectory& b) {
          sameIds(a.events, b.events);
 }
 
-std::shared_ptr<::choreo::document::detail::DocumentEvaluationCache>
-ValidateIdentities(const Document& document, const Document* previous) {
-  auto index =
-      std::make_shared<::choreo::document::detail::DocumentEvaluationCache>();
-  const bool incremental = previous && previous->evaluationCache;
+std::shared_ptr<detail::DocumentEvaluationCache> ValidateIdentities(
+    const DocumentContent& document, const Document* previous) {
+  auto index = std::make_shared<detail::DocumentEvaluationCache>();
+  const bool incremental = previous && previous->evaluation.cache;
   if (incremental) {
-    index->owners = previous->evaluationCache->owners;
-    index->variableEvaluator = previous->evaluationCache->variableEvaluator;
+    index->owners = previous->evaluation.cache->owners;
+    index->variableEvaluator = previous->evaluation.cache->variableEvaluator;
     if (previous->project.uuid != document.project.uuid) {
       index->owners = index->owners.erase(previous->project.uuid);
     }
@@ -116,7 +114,7 @@ void Diagnose(Document& document, const std::string& id,
   try {
     function();
   } catch (const std::exception& error) {
-    document.diagnostics.push_back({id, field, error.what()});
+    document.evaluation.diagnostics.push_back({id, field, error.what()});
   }
 }
 
@@ -164,7 +162,7 @@ void EvaluateParameters(
     const std::unordered_map<
         std::string, std::vector<const EvaluationDiagnostic*>>& diagnostics) {
   auto& parameters = trajectory.params;
-  const auto& context = document.context;
+  const auto& context = document.evaluation.context;
   const auto reusable = [&](const std::string& id, const char* field) {
     const auto found = diagnostics.find(id);
     return found == diagnostics.end() ||
@@ -209,7 +207,7 @@ void EvaluateParameters(
     });
     if (&waypoint != &parameters.waypoints.back() &&
         waypoint.overrideIntervals && waypoint.intervals < 1) {
-      document.diagnostics.push_back(
+      document.evaluation.diagnostics.push_back(
           {waypoint.uuid, "intervals",
            "manual interval count must be positive"});
     }
@@ -300,60 +298,76 @@ void EvaluateParameters(
 
 namespace {
 
-Document EvaluateDocumentImpl(const Document& document,
-                              const Document* previous) {
-  Document result = document;
-  result.diagnostics.clear();
-  result.variablesValid = false;
-  result.configValid = false;
+Document EvaluateDocumentImpl(const DocumentContent& document,
+                              const State& initial, const Document* previous) {
+  Document result{document};
+  result.evaluation = initial;
+  if (!previous && !result.evaluation.config) {
+    result.evaluation.config = document.project.config;
+  }
+  result.project.config.reset();
+  for (const auto& [id, values] : initial.trajectoryValues) {
+    if (!document.trajectories.find(id)) {
+      result.evaluation.trajectoryValues =
+          result.evaluation.trajectoryValues.erase(id);
+    }
+  }
+  result.evaluation.diagnostics.clear();
+  result.evaluation.variablesValid = false;
+  result.evaluation.configValid = false;
   const auto evaluationCache = ValidateIdentities(document, previous);
-  result.evaluationCache = evaluationCache;
+  result.evaluation.cache = evaluationCache;
   std::unordered_map<std::string, std::vector<const EvaluationDiagnostic*>>
       previousDiagnostics;
   std::unordered_map<std::string, std::vector<const EvaluationDiagnostic*>>
       previousDiagnosticsByObject;
-  if (previous && previous->evaluationCache) {
-    for (const auto& diagnostic : previous->diagnostics) {
+  if (previous && previous->evaluation.cache) {
+    for (const auto& diagnostic : previous->evaluation.diagnostics) {
       previousDiagnosticsByObject[diagnostic.objectId].push_back(&diagnostic);
       const auto* owner =
-          previous->evaluationCache->owners.find(diagnostic.objectId);
+          previous->evaluation.cache->owners.find(diagnostic.objectId);
       if (owner && !owner->empty()) {
         previousDiagnostics[*owner].push_back(&diagnostic);
       }
     }
   }
   const bool reuseVariables =
-      previous && previous->variablesValid && previous->configValid &&
+      previous && previous->evaluation.variablesValid &&
+      previous->evaluation.configValid &&
       result.variablesSource == previous->variablesSource;
   std::optional<detail::VariableDependencies> dependencies;
   if (reuseVariables) {
-    result.variables = previous->variables;
-    result.variableDeclarations = previous->variableDeclarations;
-    result.context = previous->context;
-    result.variablesValid = true;
-    result.configValid = true;
-    result.project.config = previous->project.config;
+    result.evaluation.variables = previous->evaluation.variables;
+    result.evaluation.variableDeclarations =
+        previous->evaluation.variableDeclarations;
+    result.evaluation.context = previous->evaluation.context;
+    result.evaluation.variablesValid = true;
+    result.evaluation.configValid = true;
+    result.evaluation.config = previous->evaluation.config;
   } else {
-    auto evaluator =
-        evaluationCache->variableEvaluator
-            ? *evaluationCache->variableEvaluator
-            : wpilib::expression::VariableDocumentEvaluator{result.context};
-    auto variables = evaluator.evaluate(result.variablesSource, result.context);
+    auto evaluator = evaluationCache->variableEvaluator
+                         ? *evaluationCache->variableEvaluator
+                         : wpilib::expression::VariableDocumentEvaluator{
+                               result.evaluation.context};
+    auto variables =
+        evaluator.evaluate(result.variablesSource, result.evaluation.context);
     evaluationCache->variableEvaluator =
         std::make_shared<const wpilib::expression::VariableDocumentEvaluator>(
             std::move(evaluator));
-    result.variables = variables.definitions;
-    result.variableDeclarations = variables.declarations;
+    result.evaluation.variables = variables.definitions;
+    result.evaluation.variableDeclarations = variables.declarations;
     for (const auto& declaration : variables.declarations) {
       if (declaration.diagnostic) {
-        result.diagnostics.push_back({result.project.uuid, "variables",
-                                      declaration.diagnostic->message});
+        result.evaluation.diagnostics.push_back(
+            {result.project.uuid, "variables",
+             declaration.diagnostic->message});
       }
     }
-    result.variablesValid = result.diagnostics.empty();
-    if (result.variablesValid) {
-      result.context = variables.context;
-      if (previous && previous->variablesValid && previous->configValid) {
+    result.evaluation.variablesValid = result.evaluation.diagnostics.empty();
+    if (result.evaluation.variablesValid) {
+      result.evaluation.context = variables.context;
+      if (previous && previous->evaluation.variablesValid &&
+          previous->evaluation.configValid) {
         auto tracked = detail::VariableDependencies::Create(
             *previous, result.variablesSource, variables);
         if (tracked) {
@@ -361,44 +375,79 @@ Document EvaluateDocumentImpl(const Document& document,
         }
       }
       if (dependencies && dependencies->CanReuseConfig(*previous)) {
-        result.project.config = previous->project.config;
-        result.configValid = true;
+        result.evaluation.config = previous->evaluation.config;
+        result.evaluation.configValid = true;
       } else {
         Diagnose(result, result.project.uuid, "config", [&] {
-          result.project.config = MaterializeConfig(variables);
-          result.configValid = true;
+          result.evaluation.config = MaterializeConfig(variables);
+          result.evaluation.configValid = true;
         });
       }
-      if (!result.configValid) {
+      if (!result.evaluation.configValid) {
         dependencies.reset();
       }
     }
   }
   for (const auto& [id, original] : document.trajectories) {
     if (previous &&
-        (previous->diagnostics.empty() || previous->evaluationCache) &&
+        (previous->evaluation.diagnostics.empty() ||
+         previous->evaluation.cache) &&
         previous->trajectories.find(id) == &original &&
         (reuseVariables ||
          (dependencies && dependencies->CanReuse(original)))) {
       if (const auto found = previousDiagnostics.find(id);
           found != previousDiagnostics.end()) {
         for (const auto* diagnostic : found->second) {
-          result.diagnostics.push_back(*diagnostic);
+          result.evaluation.diagnostics.push_back(*diagnostic);
         }
       }
       continue;
     }
     auto trajectory = original;
-    if (result.variablesValid) {
-      const auto* previousTrajectory =
-          reuseVariables &&
-                  (previous->diagnostics.empty() || previous->evaluationCache)
-              ? previous->trajectories.find(id)
-              : nullptr;
-      EvaluateParameters(result, trajectory, previousTrajectory,
+    const bool containedValues = detail::TrajectoryValues::Clear(trajectory);
+    const auto* oldValues = initial.trajectoryValues.find(id);
+    if (oldValues && *oldValues) {
+      (*oldValues)->RestoreMatching(trajectory);
+    } else if (!previous) {
+      trajectory = original;
+    }
+    if (initial.cache) {
+      std::set<std::string> owners;
+      ForEachTrajectoryIdentity(id, trajectory, [&](const auto& objectId) {
+        const auto* owner = initial.cache->owners.find(objectId);
+        if (owner && !owner->empty() && *owner != id) {
+          owners.insert(*owner);
+        }
+      });
+      for (const auto& owner : owners) {
+        const auto* values = initial.trajectoryValues.find(owner);
+        if (values && *values) {
+          (*values)->RestoreMatching(trajectory, false);
+        }
+      }
+    }
+    std::optional<Trajectory> previousTrajectory;
+    if (reuseVariables && previous && oldValues && *oldValues) {
+      if (const auto* old = previous->trajectories.find(id)) {
+        previousTrajectory.emplace();
+        previousTrajectory->params = old->params;
+        previousTrajectory->events = old->events;
+        (*oldValues)->RestoreMatching(*previousTrajectory);
+      }
+    }
+    if (result.evaluation.variablesValid) {
+      EvaluateParameters(result, trajectory,
+                         previousTrajectory ? &*previousTrajectory : nullptr,
                          previousDiagnosticsByObject);
     }
-    result.trajectories = result.trajectories.set(id, std::move(trajectory));
+    result.evaluation.trajectoryValues = result.evaluation.trajectoryValues.set(
+        id,
+        std::make_shared<const detail::TrajectoryValues>(
+            trajectory, oldValues && *oldValues ? oldValues->get() : nullptr));
+    if (containedValues) {
+      detail::TrajectoryValues::Clear(trajectory);
+      result.trajectories = result.trajectories.set(id, std::move(trajectory));
+    }
   }
   return result;
 }
@@ -406,13 +455,66 @@ Document EvaluateDocumentImpl(const Document& document,
 }  // namespace
 
 Document EvaluateDocument(const Document& document) {
-  return EvaluateDocumentImpl(document, nullptr);
+  return EvaluateDocumentImpl(document, document.evaluation, nullptr);
 }
 
-Document EvaluateDocumentIncremental(const Document& document,
+Document EvaluateDocument(const DocumentContent& document) {
+  return EvaluateDocumentImpl(document, State{}, nullptr);
+}
+
+Document EvaluateDocumentIncremental(const DocumentContent& document,
                                      const Document& previous) {
-  return EvaluateDocumentImpl(document, &previous);
+  return EvaluateDocumentImpl(document, previous.evaluation, &previous);
 }
 
-}  // namespace evaluation
-}  // namespace choreo::document
+Project MaterializeProject(const Document& document) {
+  auto project = document.project;
+  if (!project.config) {
+    project.config = document.evaluation.config;
+  }
+  return project;
+}
+
+Trajectory MaterializeTrajectory(const Document& document,
+                                 const std::string& trajectoryId) {
+  const auto* source = document.trajectories.find(trajectoryId);
+  if (!source) {
+    throw std::invalid_argument("trajectory not found: " + trajectoryId);
+  }
+  auto result = *source;
+  if (const auto* values =
+          document.evaluation.trajectoryValues.find(trajectoryId);
+      values && *values) {
+    (*values)->RestoreMatching(result);
+  }
+  return result;
+}
+
+Parameters MaterializeParameters(const Document& document,
+                                 const std::string& trajectoryId) {
+  const auto* source = document.trajectories.find(trajectoryId);
+  if (!source) {
+    throw std::invalid_argument("trajectory not found: " + trajectoryId);
+  }
+  Trajectory result;
+  result.params = source->params;
+  result.events = source->events;
+  if (const auto* values =
+          document.evaluation.trajectoryValues.find(trajectoryId);
+      values && *values) {
+    (*values)->RestoreMatching(result);
+  }
+  return std::move(result.params);
+}
+
+DocumentContent MaterializeContent(const Document& document) {
+  DocumentContent result = document;
+  result.project = MaterializeProject(document);
+  for (const auto& [id, trajectory] : document.trajectories) {
+    result.trajectories =
+        result.trajectories.set(id, MaterializeTrajectory(document, id));
+  }
+  return result;
+}
+
+}  // namespace choreo::document::evaluation

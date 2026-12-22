@@ -66,18 +66,20 @@ endif()
 add_library(
     choreo_document_app
     STATIC
-    src/codegen.cpp
+    src/codegen/codegen.cpp
     src/codegen/document_adapter.cpp
     src/codegen/java/document_adapter.cpp
-    src/config_evaluation.cpp
-    src/document_files.cpp
-    src/document_store.cpp
-    src/document_evaluation.cpp
-    src/generated_trajectory_validation.cpp
-    src/generation_eligibility.cpp
-    src/history.cpp
-    src/robot_metrics.cpp
-    src/variable_dependencies.cpp
+    src/evaluation/config_evaluation.cpp
+    src/evaluation/document_evaluation.cpp
+    src/evaluation/robot_metrics.cpp
+    src/evaluation/trajectory_values.cpp
+    src/evaluation/variable_dependencies.cpp
+    src/history/history.cpp
+    src/persistence/document_files.cpp
+    src/session/document_store.cpp
+    src/session/detail/generated_trajectory_validation.cpp
+    src/queries/generation_eligibility.cpp
+    src/workspace/document_workspace.cpp
 )
 add_library(choreo::document_app ALIAS choreo_document_app)
 target_compile_features(choreo_document_app PUBLIC cxx_std_23)

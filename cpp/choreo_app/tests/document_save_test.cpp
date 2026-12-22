@@ -1,5 +1,6 @@
 // Copyright (c) Choreo contributors
 
+#include <atomic>
 #include <chrono>
 #include <filesystem>
 #include <format>
@@ -9,14 +10,18 @@
 #include <stdexcept>
 #include <string>
 #include <system_error>
+#include <thread>
 #include <utility>
 
+#include "choreo/document/document_persistence.hpp"
 #include "choreo/document/document_store.hpp"
 #include "document_test_fixture.hpp"
 
 namespace {
 
 using namespace choreo::document;
+using namespace choreo::document::persistence;
+using choreo::document::session::DocumentStore;
 namespace fs = std::filesystem;
 
 void Require(bool condition, const char* message) {
@@ -32,7 +37,7 @@ void Reject(Function function) {
   } catch (const std::invalid_argument&) {
     return;
   }
-  throw std::runtime_error("invalid paths were accepted");
+  throw std::runtime_error("invalid input was accepted");
 }
 
 std::string Read(const fs::path& path) {
@@ -46,14 +51,17 @@ void TestSave(const fs::path& root) {
                       root / "variables.chex"};
   WriteDocumentFileAtomically(files.variables, kConfigSource);
   DocumentStore store{MakeTestDocument()};
-  Require(store.SaveFiles(files).Success(), "initial save failed");
-  auto serialized = store.Serialize();
+  DocumentPersistence persistence;
+  Require(persistence.SaveFiles(store.Snapshot(), files).Success(),
+          "initial save failed");
+  auto serialized = SerializeDocument(*store.Snapshot());
   const auto oldTime =
       fs::file_time_type::clock::now() - std::chrono::hours{24};
   fs::last_write_time(files.project, oldTime);
   fs::last_write_time(files.variables, oldTime);
   fs::last_write_time(files.trajectories.at(kTestTrajectoryUuid), oldTime);
-  Require(store.SaveFiles(files).Success(), "unchanged save failed");
+  Require(persistence.SaveFiles(store.Snapshot(), files).Success(),
+          "unchanged save failed");
   Require(fs::last_write_time(files.project) == oldTime &&
               fs::last_write_time(files.variables) == oldTime &&
               fs::last_write_time(files.trajectories.at(kTestTrajectoryUuid)) ==
@@ -67,7 +75,8 @@ void TestSave(const fs::path& root) {
   WriteDocumentFileAtomically(
       files.trajectories.at(kTestTrajectoryUuid),
       std::string(serialized.trajectories.at(kTestTrajectoryUuid).size(), 'x'));
-  Require(store.SaveFiles(files).Success(), "external edits not replaced");
+  Require(persistence.SaveFiles(store.Snapshot(), files).Success(),
+          "external edits not replaced");
   Require(Read(files.project) == serialized.project &&
               Read(files.variables) == serialized.variables &&
               Read(files.trajectories.at(kTestTrajectoryUuid)) ==
@@ -80,7 +89,7 @@ void TestSave(const fs::path& root) {
       {{kTestTrajectoryUuid, root / "alternate" / "route.traj"}},
       root / "alternate" / "variables.chex"};
   WriteDocumentFileAtomically(alternate.variables, "old");
-  Require(store.SaveFiles(alternate).Success() &&
+  Require(persistence.SaveFiles(store.Snapshot(), alternate).Success() &&
               Read(alternate.project) == serialized.project &&
               Read(alternate.variables) == serialized.variables &&
               Read(alternate.trajectories.at(kTestTrajectoryUuid)) ==
@@ -90,36 +99,45 @@ void TestSave(const fs::path& root) {
   auto older = serialized;
   older.project = "{}";
   older.trajectories.at(kTestTrajectoryUuid) = "{}";
-  store.MarkSaved(older, {});
-  Require(store.IsProjectDirty() &&
-              store.IsTrajectoryFileDirty(kTestTrajectoryUuid) &&
-              store.SaveFiles(files).Success() && !store.IsProjectDirty() &&
-              !store.IsTrajectoryFileDirty(kTestTrajectoryUuid),
+  persistence.MarkSaved(older, {});
+  Require(persistence.IsProjectDirty(store.Snapshot()) &&
+              persistence.IsTrajectoryFileDirty(store.Snapshot(),
+                                                kTestTrajectoryUuid) &&
+              persistence.SaveFiles(store.Snapshot(), files).Success() &&
+              !persistence.IsProjectDirty(store.Snapshot()) &&
+              !persistence.IsTrajectoryFileDirty(store.Snapshot(),
+                                                 kTestTrajectoryUuid),
           "saving did not replace an independently marked baseline");
 
-  auto failed = store.SaveFiles(files, {kTestTrajectoryUuid});
+  auto failed =
+      persistence.SaveFiles(store.Snapshot(), files, {kTestTrajectoryUuid});
   Require(failed.trajectoryErrors.contains(kTestTrajectoryUuid) &&
-              store.IsTrajectoryFileDirty(kTestTrajectoryUuid) &&
-              !store.IsProjectDirty() && !store.IsVariablesDirty(),
+              persistence.IsTrajectoryFileDirty(store.Snapshot(),
+                                                kTestTrajectoryUuid) &&
+              !persistence.IsProjectDirty(store.Snapshot()) &&
+              !persistence.IsVariablesDirty(store.Snapshot()),
           "new-file collision was not reported as a partial failure");
-  Require(store.SaveFiles(files).Success() &&
-              !store.IsTrajectoryFileDirty(kTestTrajectoryUuid),
+  Require(persistence.SaveFiles(store.Snapshot(), files).Success() &&
+              !persistence.IsTrajectoryFileDirty(store.Snapshot(),
+                                                 kTestTrajectoryUuid),
           "retry did not mark trajectory saved");
 
   fs::remove(files.variables);
   fs::remove(files.project);
   fs::remove(files.trajectories.at(kTestTrajectoryUuid));
-  failed = store.SaveFiles(files);
-  Require(failed.variablesError && store.IsVariablesDirty() &&
+  failed = persistence.SaveFiles(store.Snapshot(), files);
+  Require(failed.variablesError &&
+              persistence.IsVariablesDirty(store.Snapshot()) &&
               !fs::exists(files.variables) && fs::exists(files.project) &&
               fs::exists(files.trajectories.at(kTestTrajectoryUuid)),
           "missing files did not follow their respective policies");
   WriteDocumentFileAtomically(files.variables, "restored");
-  Require(store.SaveFiles(files, {kTestTrajectoryUuid})
+  Require(persistence.SaveFiles(store.Snapshot(), files, {kTestTrajectoryUuid})
               .trajectoryErrors.contains(kTestTrajectoryUuid),
           "existing new trajectory was overwritten");
   fs::remove(files.trajectories.at(kTestTrajectoryUuid));
-  Require(store.SaveFiles(files, {kTestTrajectoryUuid}).Success(),
+  Require(persistence.SaveFiles(store.Snapshot(), files, {kTestTrajectoryUuid})
+              .Success(),
           "new trajectory was not created");
 
   auto changed = *store.Snapshot();
@@ -128,10 +146,13 @@ void TestSave(const fs::path& root) {
   trajectory.name = "Changed route";
   changed.trajectories = changed.trajectories.set(trajectory.uuid, trajectory);
   store.Commit(changed);
-  Require(store.SaveFiles(files).Success() && !store.IsProjectDirty() &&
-              !store.IsTrajectoryFileDirty(kTestTrajectoryUuid),
+  Require(persistence.SaveFiles(store.Snapshot(), files).Success() &&
+              !persistence.IsProjectDirty(store.Snapshot()) &&
+              !persistence.IsTrajectoryFileDirty(store.Snapshot(),
+                                                 kTestTrajectoryUuid),
           "changed snapshot was not saved");
-  Require(store.Undo() && store.SaveFiles(files).Success() &&
+  Require(store.Undo() &&
+              persistence.SaveFiles(store.Snapshot(), files).Success() &&
               Read(files.project) == serialized.project &&
               Read(files.trajectories.at(kTestTrajectoryUuid)) ==
                   serialized.trajectories.at(kTestTrajectoryUuid),
@@ -144,8 +165,8 @@ void TestSave(const fs::path& root) {
   if (!error) {
     auto alias = files;
     alias.project = hardlink;
-    Reject([&] { store.SaveFiles(alias); });
-    Require(store.SaveFiles(files).Success() &&
+    Reject([&] { persistence.SaveFiles(store.Snapshot(), alias); });
+    Require(persistence.SaveFiles(store.Snapshot(), files).Success() &&
                 !fs::equivalent(files.trajectories.at(kTestTrajectoryUuid),
                                 hardlink),
             "unchanged save failed to replace a hard-linked file");
@@ -153,17 +174,18 @@ void TestSave(const fs::path& root) {
   }
   auto alias = files;
   alias.project = root / "." / "variables.chex";
-  Reject([&] { store.SaveFiles(alias); });
+  Reject([&] { persistence.SaveFiles(store.Snapshot(), alias); });
 
   const auto link = root / "linked.traj";
   fs::create_symlink(files.trajectories.at(kTestTrajectoryUuid), link, error);
   if (!error) {
     alias = files;
     alias.project = link;
-    Reject([&] { store.SaveFiles(alias); });
+    Reject([&] { persistence.SaveFiles(store.Snapshot(), alias); });
     alias = files;
     alias.trajectories.at(kTestTrajectoryUuid) = link;
-    Require(store.SaveFiles(alias).Success() && !fs::is_symlink(link),
+    Require(persistence.SaveFiles(store.Snapshot(), alias).Success() &&
+                !fs::is_symlink(link),
             "unchanged save failed to replace a symlink");
   }
 }
@@ -182,15 +204,18 @@ void TestSharedTrajectorySerialization(const fs::path& root) {
                       root / "variables.chex"};
   WriteDocumentFileAtomically(files.variables, document.variablesSource);
   DocumentStore store{document};
-  Require(store.SaveFiles(files).Success(), "two-trajectory save failed");
+  DocumentPersistence persistence;
+  Require(persistence.SaveFiles(store.Snapshot(), files).Success(),
+          "two-trajectory save failed");
   auto candidate = *store.Snapshot();
   auto first = candidate.trajectories.at(kTestTrajectoryUuid);
   first.name = "Changed first";
   candidate.trajectories =
       candidate.trajectories.set(kTestTrajectoryUuid, first);
   store.Commit(std::move(candidate));
-  Require(store.SaveFiles(files).Success(), "saving first edit failed");
-  auto expected = store.Serialize();
+  Require(persistence.SaveFiles(store.Snapshot(), files).Success(),
+          "saving first edit failed");
+  auto expected = SerializeDocument(*store.Snapshot());
   Require(Read(files.trajectories.at(kTestTrajectoryUuid)) ==
                   expected.trajectories.at(kTestTrajectoryUuid) &&
               Read(files.trajectories.at(secondId)) ==
@@ -201,13 +226,88 @@ void TestSharedTrajectorySerialization(const fs::path& root) {
   second.name = "Changed second";
   candidate.trajectories = candidate.trajectories.set(secondId, second);
   store.Commit(std::move(candidate));
-  Require(store.SaveFiles(files).Success(), "saving second edit failed");
-  expected = store.Serialize();
+  Require(persistence.SaveFiles(store.Snapshot(), files).Success(),
+          "saving second edit failed");
+  expected = SerializeDocument(*store.Snapshot());
   Require(Read(files.trajectories.at(kTestTrajectoryUuid)) ==
                   expected.trajectories.at(kTestTrajectoryUuid) &&
               Read(files.trajectories.at(secondId)) ==
                   expected.trajectories.at(secondId),
           "changed trajectory serialization was stale");
+}
+
+void TestIndependentPersistence(const fs::path& root) {
+  DocumentStore store{MakeTestDocument()};
+  const auto original = store.Snapshot();
+  auto candidate = *original;
+  candidate.project.name = "Changed";
+  auto trajectory = candidate.trajectories.at(kTestTrajectoryUuid);
+  trajectory.name = "Changed route";
+  candidate.trajectories =
+      candidate.trajectories.set(trajectory.uuid, trajectory);
+  candidate.variablesSource += "\n";
+  store.Commit(std::move(candidate));
+  const auto current = store.Snapshot();
+  const auto revision = store.Revision();
+
+  DocumentPersistence persistence;
+  persistence.ResetSaved(SerializeDocument(*original));
+  Require(
+      !persistence.IsProjectDirty(original) &&
+          !persistence.IsTrajectoryFileDirty(original, kTestTrajectoryUuid) &&
+          !persistence.IsVariablesDirty(original),
+      "independent persistence did not load saved baselines");
+  Require(persistence.IsProjectDirty(current) &&
+              persistence.IsTrajectoryFileDirty(current, kTestTrajectoryUuid) &&
+              persistence.IsVariablesDirty(current) &&
+              !persistence.IsProjectDirty(original) &&
+              !persistence.IsTrajectoryFileDirty(original, kTestTrajectoryUuid),
+          "dirty results did not follow the supplied snapshot");
+
+  std::atomic<bool> correct{true};
+  auto checkSnapshot = [&](const std::shared_ptr<const Document>& snapshot,
+                           bool expected) {
+    for (int i = 0; i < 20; ++i) {
+      if (persistence.IsProjectDirty(snapshot) != expected ||
+          persistence.IsTrajectoryFileDirty(snapshot, kTestTrajectoryUuid) !=
+              expected) {
+        correct.store(false, std::memory_order_relaxed);
+      }
+    }
+  };
+  std::thread originalReader{checkSnapshot, original, false};
+  std::thread currentReader{checkSnapshot, current, true};
+  originalReader.join();
+  currentReader.join();
+  Require(correct.load(std::memory_order_relaxed),
+          "concurrent dirty queries mixed different snapshots");
+
+  DocumentFiles files{root / "project.chor",
+                      {{kTestTrajectoryUuid, root / "route.traj"}},
+                      root / "variables.chex"};
+  Reject([&] { persistence.IsProjectDirty({}); });
+  Reject([&] { persistence.IsVariablesDirty({}); });
+  Reject([&] { persistence.IsTrajectoryFileDirty({}, kTestTrajectoryUuid); });
+  Reject([&] { persistence.SaveFiles({}, files); });
+  WriteDocumentFileAtomically(files.variables, original->variablesSource);
+  Require(persistence.SaveFiles(original, files).Success() &&
+              persistence.IsProjectDirty(current) &&
+              persistence.IsTrajectoryFileDirty(current, kTestTrajectoryUuid) &&
+              persistence.IsVariablesDirty(current) &&
+              store.Snapshot() == current && store.Revision() == revision,
+          "saving an older snapshot changed the document or marked it clean");
+
+  SaveResult failed;
+  failed.trajectoryErrors.emplace(kTestTrajectoryUuid, "write failed");
+  persistence.MarkSaved(SerializeDocument(*current), failed);
+  Require(!persistence.IsProjectDirty(current) &&
+              !persistence.IsVariablesDirty(current) &&
+              persistence.IsTrajectoryFileDirty(current, kTestTrajectoryUuid),
+          "independent persistence did not track partial save failures");
+  persistence.ResetSaved(SerializeDocument(*current));
+  Require(!persistence.IsTrajectoryFileDirty(current, kTestTrajectoryUuid) &&
+              persistence.IsTrajectoryFileDirty(original, kTestTrajectoryUuid),
+          "reset saved baselines retained a stale dirty result");
 }
 
 void BenchmarkSave(const fs::path& root) {
@@ -228,16 +328,19 @@ void BenchmarkSave(const fs::path& root) {
   }
   files.trajectories.emplace(kTestTrajectoryUuid, root / "original.traj");
   DocumentStore store{document};
+  DocumentPersistence persistence;
   WriteDocumentFileAtomically(files.variables, document.variablesSource);
-  Require(store.SaveFiles(files).Success(), "benchmark setup failed");
+  Require(persistence.SaveFiles(store.Snapshot(), files).Success(),
+          "benchmark setup failed");
   constexpr int iterations = 3;
   const auto start = std::chrono::steady_clock::now();
   for (int i = 0; i < iterations; ++i) {
-    Require(store.SaveFiles(files).Success(), "benchmark save failed");
+    Require(persistence.SaveFiles(store.Snapshot(), files).Success(),
+            "benchmark save failed");
   }
   const auto incrementalEnd = std::chrono::steady_clock::now();
   for (int i = 0; i < iterations; ++i) {
-    auto serialized = store.Serialize();
+    auto serialized = SerializeDocument(*store.Snapshot());
     WriteDocumentFileAtomically(files.variables, serialized.variables);
     WriteDocumentFileAtomically(files.project, serialized.project);
     for (const auto& [id, content] : serialized.trajectories) {
@@ -280,6 +383,9 @@ int main(int argc, char** argv) {
       Require(fs::create_directory(root / "shared"),
               "could not create shared serialization test directory");
       TestSharedTrajectorySerialization(root / "shared");
+      Require(fs::create_directory(root / "independent"),
+              "could not create independent persistence test directory");
+      TestIndependentPersistence(root / "independent");
     }
     fs::remove_all(root);
   } catch (const std::exception& error) {

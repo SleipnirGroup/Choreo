@@ -1,106 +1,405 @@
 # Application document layer
 
-`choreo::document_app` combines the v4 persisted document models with immutable
-snapshots, undo/redo, revision guards, evaluation, and atomic file persistence.
-It links the current `choreo::expression_evaluation` library.
+`choreo::document_app` combines the v4 document models with immutable
+snapshots, evaluation, undo/redo, revision guards, and persistence with atomic
+file replacement. It links `choreo::expression_evaluation`.
 
-## Variables and config
+This document layer manages the editable inputs and accepted results; it is
+not itself the trajectory generator.
 
-`Document::variablesSource` is the authoritative standalone `.chex` text.
-Snapshots, history, serialization, save results, and dirty tracking include this
-text separately from the project and trajectory JSON.
+## Concepts and terminology
 
-Commits reuse valid declarations, config, and unchanged trajectory evaluations
-when the variables source is unchanged. For edits confined to existing
-variable initializers, unaffected declaration values, config, and trajectories
-are reused, including transitive dependency tracking. Structural changes and
-invalid variables/config take conservative evaluation paths. All commits
-enforce valid, unique document identities.
-Identity indexes are shared across snapshots and updated for changed
-trajectories, and diagnostics are indexed by trajectory when reusing
-evaluations. For changed trajectories with an unchanged context, successfully
-evaluated expressions are reused individually when their source is unchanged;
-invalid expressions are reevaluated.
-Malformed drafts remain editable and savable, with explicit diagnostics.
-Independent valid declarations remain available for analysis, but the published
-expression context changes only when the entire variables document is valid.
-Reload starts a new context rather than trusting persisted caches.
+- **Document content:** The editable project, trajectories, and `.chex`
+  variables source, together with accepted generation results. Object
+  identities are UUIDs used to track the project, trajectories, waypoints,
+  constraints, and events. Duplicate identities and trajectory map keys
+  that disagree with their trajectory UUIDs are rejected.
+- **.chex file:** The text file containing project-wide variable definitions
+  and robot config, written in the Choreo expression language.
+- **Trajectory:** A planned robot motion, described by editable inputs and,
+  after generation, timed motion output.
+  - A **waypoint** specifies a position and orientation that guide the motion,
+    with settings controlling which aspects are constrained to be exactly
+    equal to the waypoint's values.
+  - A **constraint** specifies additional conditions on the motion.
+  - An **event** identifies a point for an action or other robot-side
+    behavior. It references a waypoint and has a time-offset expression;
+    the cached time at the anchor can be absent, for example before
+    generation. When available, the event time is the anchor time plus the
+    evaluated offset.
+- **Document snapshot:** An immutable, point-in-time document containing
+  both content and its evaluation state. A reader can keep an old snapshot
+  while the session publishes another.
+- **Evaluation projection:** The evaluation state associated with a
+  document snapshot, including cached values, config, context, validity, and
+  diagnostics. It is called a projection because it provides a derived view
+  for consumers of evaluated information, not a second independently edited
+  document. Previous last-valid values may be retained when current
+  expressions are invalid; check validity and diagnostics too.
+- **Generation snapshot:** The frozen trajectory parameters used for an
+  accepted generated result. It is distinct from a document snapshot and its
+  evaluation projection; the associated robot config and output are also
+  retained with the trajectory.
+- **Materialize:** Combine content with the evaluation projection to produce
+  a v4 model containing the cached values expected by a consumer or file.
+- **Session:** The in-memory owner of the current document snapshot, its
+  revision, and undo/redo history. A **commit** proposes replacement content;
+  it is neither a Git commit nor a file save. The session validates and
+  evaluates the proposal. If it has changed, it records history and
+  **publishes** the new snapshot by making it current and notifying
+  subscribers. A no-op is not published.
+- **Revision:** A session-local counter for publications, not a file version.
+  An expected-revision check rejects a stale ordinary commit; generation
+  results use the input comparison described below instead. Not every edit is
+  guarded. Callers must also serialize session mutations with other access,
+  including reads.
+- **Evaluation and diagnostics:** Evaluation resolves string expressions
+  to dimensioned or geometry values. A diagnostic describes a problem associated with a
+  document object and field. Full evaluation starts with a fresh context or a
+  context supplied in a `Document`. Incremental evaluation can reuse the
+  previous state and last-valid values; it does not guarantee that only the
+  minimum necessary expressions are recalculated.
+- **History and structural sharing:** Undo and redo restore prior document
+  and evaluation states in memory, not files on disk. Immutable states can
+  share unchanged data rather than copying it; "persistent" data structures
+  describe this in-memory behavior, not disk persistence.
+- **Saved-file baseline:** The content persistence tracks as saved for a
+  file. **File dirty** compares a snapshot to that baseline, not to a fresh
+  disk read, so it does not detect external edits by itself. A save replaces
+  individual files atomically, not the entire project as one transaction;
+  failures are reported per file and the failed files remain dirty.
+- **Workspace and reload:** The workspace coordinates the session with
+  saved-file state; it is not just a directory. Workspace reload accepts
+  serialized content, while reload-files reads it from disk. Both prepare a
+  replacement, reset saved baselines, and publish it. Session reload can also
+  operate without changing baselines. A prepared reload evaluates the
+  replacement before publication and rejects stale application. Applying a
+  reload replaces session state and resets history rather than adding an undo
+  step.
+- **Effective parameters and generation checks:** The parameter comparison
+  considers generation-relevant trajectory parameters, including evaluated
+  waypoints and enabled constraints, while ignoring expression string content,
+  disabled constraints, and inactive settings, such as the interval setting on
+  the last waypoint, which has no outgoing segment. Parameter dirty compares
+  these with the generation snapshot; it is separate from file dirty and
+  robot-config comparison. A matching last-valid cache can make parameters
+  appear clean even when the current expression is invalid. Generation
+  eligibility also checks validity. Neither check proves that all output is
+  fresh or that event timing is valid.
+- **Code generation versus trajectory generation:** Code generation writes
+  programming-language source for a robot project, including variables and
+  trajectory metadata. An application can invoke it automatically when saving,
+  but this document layer's save and code-generation calls are separate.
+  Trajectory generation produces timed motion output and is a separate action.
+- **Native server composition:** Connecting application functionality to the
+  native HTTP/WebSocket server requires WPILib networking in addition to the
+  document library. The document API integration is not currently present in
+  this source tree; the generic server is separate from the document layer.
 
-History stores reversible trajectory changes instead of retaining every full
-snapshot. Variable-only edits retain evaluated trajectory values separately
-from their unchanged structure; other edits store changed waypoints separately
-and reuse identical generated outputs. Identity indexes are also shared when
-trajectory identities do not change. Undo and redo restore cached values and
-diagnostics without reevaluating them. This does not change saved file formats.
+## Components and data flow
 
-Choreo materializes the `config` namespace into evaluated SI values and derives
-the drive type from exactly one wheel-kind namespace. Config dimensions,
-physical values, and geometry are validated outside the generic expression
-library. Valid variables are published even when config is invalid; the previous
-config cache is retained, but generation and variable codegen are blocked.
-Disabled constraints and markers do not block generation.
-The declaration `config.motor.k_V` populates the cache's `motor.kV` field;
-`kV` itself is reserved as the kilovolt unit.
+Components live under `choreo::document`, with implementation files in
+matching `src` directories:
 
-`ResolveVariablesFile` checks the relative `.chex` path after symbolic-link
-resolution. Missing variables files are reported, never silently recreated by
-save or reload. Creating a new project must explicitly create its variables file.
-Partial save failures are returned per file and remain dirty.
-`SaveFiles` reuses serialized unchanged trajectories from its previous snapshot
-and skips writing regular single-link files whose current bytes already match.
-It still replaces externally modified files, symlinks, and hard links. Skipped
-writes cannot report replacement-permission errors, and saves do not lock out
-concurrent external edits.
-`IsTrajectoryDirty` compares the trajectory's evaluated parameters directly
-with its generation snapshot. It ignores expression spelling, disabled
-constraints, and inactive split and interval settings. A missing snapshot,
-unavailable active value, or unresolved active constraint is dirty; an unknown
-trajectory ID is an error. `IsTrajectoryConfigDirty` separately compares the
-current evaluated robot config with the trajectory's generation config. It
-reports dirty if either config is missing or the current variables or config are
-invalid, even when a previous valid config remains cached.
-`AreTrajectoryGenerationInputsDirty` combines both checks with generation
-validity, including diagnostics on expressions with stale cached values. It
-can signal that regeneration is needed, while `CanGenerate` indicates whether
-current inputs permit it. These checks do not establish full output freshness
-or validate event timing.
+- **Document:** Holds authored content and its evaluation projection.
+- **Session:** Publishes snapshots and revisions; it is the only component that
+  commits or restores a snapshot.
+- **Evaluation:** Produces a new candidate from document content and prior
+  evaluation state.
+- **History:** Records transitions and restores document/evaluation pairs.
+- **Persistence:** Serializes snapshots and manages saved-file baselines.
+- **Workspace:** Coordinates operations involving session and persistence.
+- **Queries:** Computes read-only results from snapshots.
+- **Codegen:** Renders and writes files from snapshots.
 
-Saved-file tracking is separate: use `IsTrajectoryFileDirty` for trajectory
-files and `IsProjectDirty` and `IsVariablesDirty` for their respective files.
-File dirty checks cache results and successfully parsed saved JSON. They still
-compare the complete saved JSON, including unknown properties, and report
-malformed saved data.
+Persistence, queries, and codegen consume snapshots without publishing changes.
+
+## Typical workflow
+
+1. Load a project and its variables and trajectory files into a session and
+   establish saved-file baselines.
+2. Edit the content from a snapshot and commit it, using its revision to guard
+   against overwriting a newer edit. Inspect diagnostics; invalid drafts can
+   still be saved.
+3. When inputs satisfy the requirements for generation, pass the evaluated
+   inputs to an external trajectory generator. The session compares the
+   returned result's inputs with the current inputs before accepting it.
+4. Save the desired snapshot and inspect per-file errors. Saving is independent
+   of generation: an edit can be saved before generating, and an accepted
+   result must be saved separately to persist it.
+5. If the application enables robot source-code generation, invoke that
+   separately; `SaveFiles` does not call it.
+
+For example:
+
+1. A user views revision 12 of the whole workspace, edits a waypoint pose
+   expression in one trajectory and commits it against revision 12. The
+   session evaluates the edit, publishes revision 13, and reports diagnostics.
+2. With valid inputs, the application starts generation from revision 13.
+   While it runs, an edit to another trajectory publishes revision 14.
+3. The application submits the result without a revision. The session accepts
+   it if the generated trajectory's effective parameters and robot config
+   still match, preserving the other edit. If those inputs instead changed,
+   the application must generate again from the current state.
+4. If the accepted result changes the document, the session publishes a new
+   snapshot as revision 15. Saving it writes the accepted result; until then the change is
+   only in memory. A save can also happen earlier, without generating.
+
+## Document and snapshots
+
+- A `.chor` project file contains project settings and a relative path to its
+  `.chex` variables file. Each `.traj` file contains a trajectory's editable
+  parameters and may also contain its accepted generation result.
+- `DocumentContent` contains the authored project, trajectories, variables
+  source, and accepted generation config, snapshots, and output.
+- Editing current trajectory parameters does not automatically regenerate or
+  discard an accepted result.
+- `Document::variablesSource` is the authoritative standalone `.chex` text.
+  Snapshots, history, serialization, save results, and dirty tracking include
+  it separately from project and trajectory JSON.
+- Published snapshots leave the shared schema models' editable value slots and
+  project config empty. Expression strings remain in the schema-shaped content;
+  cached values and config live in `Document::evaluation`.
+- The v4 schema embeds those caches in its project and trajectory models.
+  Deserialized content can therefore contain cached values as input to a new
+  session, including for invalid drafts.
+- `evaluation::MaterializeProject`, `MaterializeParameters`,
+  `MaterializeTrajectory`, and `MaterializeContent` produce v4 models from a
+  snapshot.
+
+## Session
+
+- `session::DocumentStore` owns and publishes immutable `Document` snapshots
+  and revisions.
+- A commit accepts `DocumentContent`, including expression strings, rather
+  than a caller-supplied evaluation projection. Although the shared v4 models
+  can also hold cached values for editable expressions and project config,
+  commits ignore those supplied caches. The session evaluates the submitted
+  content using its own previous evaluation state for reuse and last-valid
+  values. This does not discard accepted generation snapshots or output.
+- An invalid expression can still be committed and saved as a draft. For
+  example, if a waypoint expression refers to an unknown variable, its text
+  is retained and a diagnostic is recorded. A previous valid pose may remain
+  cached, but it does not make the new expression valid or allow generation.
+- The revision starts at zero and advances when a changed commit, successful
+  undo or redo, or reload publishes a snapshot.
+- `Commit(content, expectedRevision)` provides optimistic concurrency
+  checking: a caller reads a snapshot and revision, prepares an edit, and
+  submits that revision. If another publication has advanced the session,
+  the commit is rejected rather than overwriting newer work. The caller must
+  fetch the current state and decide how to reapply its edit.
+- The unguarded `Commit(content)` and `UpdateVariables` overloads do not
+  perform this stale-revision check. Callers must coordinate their edits.
+- Subscribers receive each published snapshot and revision. Listener errors
+  can be retrieved with `TakeNotificationErrors`.
+- `CommitGeneratedTrajectory(trajectory)` accepts an
+  externally generated result after comparing its generated parameters and
+  robot config with the current evaluated motion inputs, including when an
+  intervening change was reverted. The result must contain consistent inputs
+  and output of the correct drive type. Current editable fields are preserved,
+  and event anchor times are updated from the new output, including for events
+  edited since generation started. Invalid current event drafts do not prevent
+  accepting otherwise valid motion, but still block starting a new generation
+  through `CanGenerate`. These checks do not prove the generated motion is
+  physically correct. If two results have matching inputs, both can be
+  accepted; the later result replaces the earlier output.
+- For a session-only reset, `DocumentStore::Reload` accepts content directly.
+  Prepared reloads are bound to their originating session and revision.
+
+## Evaluation
+
+### Variables, config, and drafts
+
+- A `.chex` file defines named, typed values with units and namespaces. It is
+  not a general executable script. For example, a file can declare:
+
+  ```text
+  length: Length = 2 m;
+  ```
+
+  An editable waypoint can then use an expression such as
+  `Pose(length, 0 m, 0 rad)`. Changing `length` can change the evaluated
+  waypoint without editing the waypoint expression itself. This snippet is
+  illustrative; a usable robot also needs the required `config` declarations.
+- The **evaluation context** is the set of names and values available for
+  resolving expressions.
+- Malformed drafts remain editable and savable, with explicit diagnostics.
+  Independent valid declarations remain available for analysis, but the
+  published expression context changes only when the entire variables
+  document is valid. Reload starts a fresh expression context and reevaluates
+  when possible. Persisted values can seed last-valid caches for an invalid
+  draft, but do not establish that its current expressions are valid.
+- The `config` namespace is materialized into evaluated SI values, and the
+  drive type is derived from exactly one wheel-kind namespace. Config
+  dimensions, physical values, and geometry are validated outside the generic
+  expression library.
+- Valid variables are published even when config is invalid. The previous
+  config cache is retained, but generation and variable codegen are blocked.
+- `config.motor.k_V` populates the cache's `motor.kV` field; `kV` itself is
+  reserved as the kilovolt unit.
+
+### Incremental evaluation
+
+- When variables source is unchanged, commits reuse valid declarations,
+  config, and unchanged trajectory evaluations.
+- For edits confined to existing variable initializers, unaffected declaration
+  values, config, and trajectories are reused, including transitive dependency
+  tracking. Structural changes and invalid variables/config take conservative
+  paths.
+- An **identity index** tracks objects by UUID rather than their position in
+  a list. For example, it records which trajectory owns a waypoint, constraint,
+  or event. This helps detect duplicate UUIDs and match cached values to the
+  same objects when they are reordered or moved between trajectories.
+- Identity indexes are in-memory evaluation data, not separate saved files.
+  Unchanged parts can be shared across snapshots; changed identities are
+  updated. Diagnostics are grouped by trajectory when evaluations are reused.
+- For changed trajectories with an unchanged context, successfully evaluated
+  expressions are reused individually when their source is unchanged; invalid
+  expressions are reevaluated.
+
+## History
+
+- `history::SnapshotHistory` records reversible transitions between
+  session-owned snapshots; it does not own or publish the current snapshot or
+  revision. It rejects transitions based on an unexpected snapshot.
+- History stores reversible trajectory changes instead of retaining every
+  full snapshot. Variable-only edits retain persistent, structurally shared
+  evaluation projections without copying unchanged authored trajectories.
+  Other edits store changed waypoints separately and reuse identical generated
+  outputs. Projection identity indexes are shared when trajectory identities
+  do not change.
+- Undo and redo restore cached values and diagnostics without reevaluation.
+  Saving does not itself create an undo step.
+
+## Persistence
+
+- `persistence::DocumentPersistence` owns saved-file baselines and
+  serialization caches independently of session and history. Its dirty queries
+  and `SaveFiles` consume immutable snapshots without publishing changes.
+- Use the `Document` overload of `persistence::SerializeDocument` for
+  snapshots; it materializes their evaluation caches. The `DocumentContent`
+  overload serializes its input as supplied, so passing a snapshot as
+  `DocumentContent` omits its separate editable caches from the serialized
+  project and trajectories.
+- `persistence::ResolveVariablesFile` checks the relative `.chex` path after
+  symbolic-link resolution. Missing variables files are reported, never
+  silently recreated by save or reload; new projects must explicitly create
+  their variables file.
+- `SaveFiles` reuses serialized unchanged trajectories from its previous
+  snapshot and skips writing regular single-link files whose current bytes
+  already match. It still replaces externally modified files, symlinks, and
+  hard links. Skipped writes cannot report replacement-permission errors, and
+  saves do not lock out concurrent external edits.
+- Persistence mutations must be serialized with other access; dirty queries can
+  run concurrently.
+
+### Save and reload recovery
+
+- For a new project, explicitly create the `.chex` file at the project-relative
+  variables path before saving. Save and reload report a missing variables
+  file rather than creating it implicitly.
+- External edits do not update the in-memory baseline and can be overwritten
+  by a save. An application must detect or coordinate external changes itself
+  and decide whether to keep the current snapshot, preserve and reconcile
+  both versions, or reload the files. Workspace reload replaces session state
+  and history, so preserve any unsaved work first. Neither reload nor save
+  locks out concurrent external writers.
+- A save can succeed for some files and fail for others. Check `SaveResult`
+  for project, variables, and per-trajectory errors; successful files update
+  their baselines and failed files remain dirty. Correct the reported problem
+  and retry the desired snapshot. Validation before file writes can also throw
+  instead of returning per-file errors.
+- When retrying after partial success, update the `newTrajectories` set to
+  include only files that still need exclusive creation. A trajectory already
+  created by the earlier attempt must not be submitted as new again.
+
+### Saved-file tracking
+
+- A successful save updates the baseline for the snapshot that was saved;
+  saving an older snapshot does not make a newer version of that file clean
+  if their contents differ.
+- Use `DocumentPersistence::IsProjectDirty`, `IsVariablesDirty`, and
+  `IsTrajectoryFileDirty` for their respective files.
+- File dirty checks cache results and successfully parsed saved JSON. They
+  compare the complete saved JSON, including unknown properties, and report
+  malformed saved data. Variables are compared as source text.
+
+## Workspace
+
+- `workspace::Reload` and `workspace::ReloadFiles` prepare and validate a
+  replacement before updating saved baselines, then publish it through the
+  session. Listeners therefore observe the new baselines during notification.
+
+## Queries
+
+- `queries::AreTrajectoryParametersDirty` (or the session facade's
+  `IsTrajectoryDirty`) compares evaluated parameters with the generation
+  snapshot. Inactive split and interval settings are ignored. A missing
+  snapshot, unavailable active value, or unresolved active constraint is
+  dirty; an unknown trajectory ID is an error.
+- `queries::IsTrajectoryConfigDirty` compares the current evaluated robot
+  config with the trajectory's generation config. It reports dirty if either
+  config is missing or the current variables or config are invalid, even when
+  a previous valid config remains cached.
+- `queries::AreTrajectoryGenerationInputsDirty` combines both checks with
+  generation validity, including diagnostics on expressions with stale cached
+  values. It can signal that regeneration is needed, while
+  `queries::CanGenerate` indicates whether current inputs permit it. Passing
+  these eligibility checks does not guarantee that the generator will find a
+  solution, or that a returned motion is physically correct.
+
+For example, assuming the trajectory was saved and has a matching generation
+snapshot:
+
+- Renaming it, or changing an expression from `2 m` to the equivalent
+  `200 cm`, can make its file dirty while leaving its generation parameters
+  clean.
+- Changing an effective waypoint and then successfully saving makes the file
+  clean, but leaves generation parameters dirty until the edit is reverted or
+  a matching result is accepted.
+- Entering an invalid active waypoint expression may leave parameters
+  apparently clean if a matching last-valid value remains cached. The
+  combined generation-input check still reports dirty, and `CanGenerate`
+  rejects the invalid input.
 
 ## Code generation
 
-Code generation uses evaluated standalone declarations, not embedded project
-variables. Invalid variables/config and unsupported codegen language selections
-produce explicit errors.
-
-The application-facing `codegen::WriteFiles` entry point checks the snapshot
-and supplies typed project, evaluated variables, and trajectories to the
-separate `choreo::codegen` library in `cpp/choreo_codegen`. That library
-provides language-specific renderers, dispatch, and file policies.
-`choreo::utils` in `cpp/choreo_utils` provides atomic file writing for both.
-`CodeGenerator` provides the shared typed rendering and file-writing interface;
-`GetCodeGenerator` selects the Java, C++, or Python implementation.
-For language switching and cross-language cleanup, use `codegen::WriteFiles`.
-The installed `choreo-document-app` package requires the separately installed
-`choreo-codegen` and `choreo-utils` packages. Codegen also depends on the
-document-core and expression-evaluation libraries for its typed inputs, but not
-on the application document library. Its renderers currently convert those
-inputs to JSON internally; the JSON renderer overloads are also still available.
-File generation uses the project's typed `CodeGenConfig`; JSON file-writing
-overloads adapt their settings once and retain their existing defaults.
-`EvaluatedDocument` is a non-owning view: the project, variable storage, and
-pointed-to trajectories must remain alive throughout each codegen call.
-
-All variable types, including poses, are generated directly in their declared
-namespace.
-
-Codegen inputs have a stable ordering: variables by namespace, name, and ID;
-trajectories by name and UUID. The codegen library orders the supplied snapshot
-without relying on container iteration order.
+- Robot code can use generated source for evaluated variable constants and
+  trajectory metadata such as names, durations, and endpoint poses. Optional
+  ChoreoLib helpers refer to trajectory names or segments; the timed samples
+  themselves remain in trajectory data rather than the generated metadata.
+- A compatible robot-side runtime must load that trajectory data and use its
+  samples to follow the motion. The ChoreoLib currently in this repository is
+  legacy and expects v3 trajectory files, while this document layer uses v4.
+  Its loader cannot directly consume these v4 files; generated helpers alone
+  do not bridge that format difference.
+- The application-facing `codegen::WriteFiles` checks the snapshot and passes
+  typed project, evaluated variables, and trajectories to the separate
+  `choreo::codegen` library in `cpp/choreo_codegen`. It uses evaluated
+  standalone declarations, not embedded project variables. Invalid
+  variables/config and unsupported language selections produce explicit
+  errors.
+- Trajectory codegen uses accepted generated output, not editable expression
+  caches; it does not duplicate that output to materialize those caches.
+- `CodeGenerator` provides the shared typed rendering and file-writing
+  interface; `GetCodeGenerator` selects the Java, C++, or Python
+  implementation. Use `codegen::WriteFiles` for language switching and
+  cross-language cleanup. `choreo::utils` in `cpp/choreo_utils` provides atomic
+  file writing for persistence and codegen.
+- File generation uses the project's typed `CodeGenConfig`. JSON file-writing
+  overloads adapt their settings once and retain their existing defaults.
+  Renderers currently convert typed inputs to JSON internally; JSON renderer
+  overloads are also available.
+- `EvaluatedDocument` is a non-owning view: the project, variable storage, and
+  pointed-to trajectories must remain alive throughout each codegen call.
+- All variable types, including poses, are generated directly in their
+  declared namespace. Inputs have stable ordering: variables by namespace,
+  name, and ID; trajectories by name and UUID. Codegen does not rely on
+  container iteration order.
+- The installed `choreo-document-app` package requires the separately
+  installed `choreo-codegen` and `choreo-utils` packages. Codegen also depends
+  on document-core and expression-evaluation for its typed inputs, but not on
+  the application document library.
 
 ## Build and test
 
@@ -110,10 +409,12 @@ cmake --build build/app --config Release
 ctest --test-dir build/app -C Release --output-on-failure
 ```
 
-For a local 101-trajectory commit benchmark, run
-`build/app/Release/choreo_document_app_test --benchmark` (adjust the executable
-path for the build generator). For the save benchmark, run
-`build/app/Release/choreo_document_save_test build/app --benchmark`.
-
-Native server composition additionally requires source-built WPILib networking;
-select `CHOREO_WPILIB_SOURCE_BUILD=ON` before configuring expression dependencies.
+- For a local 101-trajectory commit benchmark, run
+  `build/app/Release/choreo_document_app_test --benchmark` (adjust the
+  executable path for the build generator).
+- For the save benchmark, run
+  `build/app/Release/choreo_document_save_test build/app --benchmark`.
+- Native server composition needs a WPILib networking target and the document
+  API integration source, which is currently absent. CMake also accepts an
+  available `wpinet` target; the standalone server uses source-built WPILib.
+  See the [API server build instructions](../../api/cpp/README.md).

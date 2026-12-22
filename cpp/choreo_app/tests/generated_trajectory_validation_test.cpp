@@ -1,6 +1,6 @@
 // Copyright (c) Choreo contributors
 
-#include "../src/generated_trajectory_validation.hpp"
+#include "../src/session/detail/generated_trajectory_validation.hpp"
 
 #include <iostream>
 #include <optional>
@@ -13,7 +13,7 @@ using namespace choreo::document;
 void RequireError(const Document& document, const Trajectory& trajectory,
                   std::string_view expected) {
   try {
-    detail::ValidateGeneratedTrajectory(document, trajectory);
+    session::detail::ValidateGeneratedTrajectory(document, trajectory);
   } catch (const std::invalid_argument& error) {
     if (error.what() == expected) {
       return;

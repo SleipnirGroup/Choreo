@@ -10,6 +10,7 @@
 #include <format>
 #include <iostream>
 #include <numbers>
+#include <optional>
 #include <stdexcept>
 #include <string>
 #include <thread>
@@ -23,7 +24,9 @@
 #include "choreo/document/codegen/java.hpp"
 #include "choreo/document/codegen/ordering.hpp"
 #include "choreo/document/document_store.hpp"
+#include "choreo/document/document_workspace.hpp"
 #include "choreo/document/evaluation.hpp"
+#include "choreo/document/generation_queries.hpp"
 #include "choreo/document/history.hpp"
 #include "choreo/document/robot_metrics.hpp"
 #include "document_test_fixture.hpp"
@@ -31,6 +34,9 @@
 namespace {
 
 using namespace choreo::document;
+using namespace choreo::document::persistence;
+using choreo::document::history::SnapshotHistory;
+using choreo::document::session::DocumentStore;
 
 void Require(bool condition, const char* message) {
   if (!condition) {
@@ -50,6 +56,46 @@ void Reject(Function&& function) {
 }
 
 void TestCompactHistory() {
+  struct TestHistory {
+    std::shared_ptr<const Document> snapshot;
+    SnapshotHistory history;
+
+    explicit TestHistory(Document initial, std::size_t limit = 100)
+        : snapshot{std::make_shared<const Document>(std::move(initial))},
+          history{snapshot, limit} {}
+
+    std::shared_ptr<const Document> Snapshot() const { return snapshot; }
+    bool CanUndo() const { return history.CanUndo(); }
+    bool CanRedo() const { return history.CanRedo(); }
+    std::shared_ptr<const Document> UndoSnapshot() const {
+      return history.UndoSnapshot(snapshot);
+    }
+    std::shared_ptr<const Document> RedoSnapshot() const {
+      return history.RedoSnapshot(snapshot);
+    }
+    void Commit(Document document) {
+      auto next = std::make_shared<const Document>(std::move(document));
+      history.Record(snapshot, next);
+      snapshot = std::move(next);
+    }
+    bool Undo() {
+      auto previous = history.Undo(snapshot);
+      if (!previous) {
+        return false;
+      }
+      snapshot = std::move(previous);
+      return true;
+    }
+    bool Redo() {
+      auto next = history.Redo(snapshot);
+      if (!next) {
+        return false;
+      }
+      snapshot = std::move(next);
+      return true;
+    }
+  };
+
   auto document = MakeTestDocument();
   auto trajectory = document.trajectories.at(kTestTrajectoryUuid);
   wpi::math::HolonomicSample sample;
@@ -59,7 +105,7 @@ void TestCompactHistory() {
   trajectory.output = output;
   document.trajectories =
       document.trajectories.set(trajectory.uuid, trajectory);
-  SnapshotHistory history{document, 2};
+  TestHistory history{document, 2};
   const auto original = history.Snapshot();
 
   trajectory.name = "renamed";
@@ -115,7 +161,7 @@ void TestCompactHistory() {
               !history.CanUndo() && renamed->project.name == "Test",
           "history limit, branching, or snapshot isolation failed");
 
-  SnapshotHistory waypointHistory{MakeTestDocument()};
+  TestHistory waypointHistory{MakeTestDocument()};
   auto edited = *waypointHistory.Snapshot();
   auto route = edited.trajectories.at(kTestTrajectoryUuid);
   route.params.waypoints.front().pose.source = "invalid draft";
@@ -151,6 +197,392 @@ void TestCompactHistory() {
                                         ->trajectories.at(kTestTrajectoryUuid)
                                         .params.waypoints.size() == 1,
           "copied history did not remain independent");
+
+  auto current = std::make_shared<const Document>(MakeTestDocument());
+  SnapshotHistory transitions{current};
+  auto changed = std::make_shared<const Document>(*current);
+  transitions.Record(current, changed);
+  Reject([&] { transitions.Undo(current); });
+  Reject([&] { transitions.Record(changed, nullptr); });
+  const auto preview = transitions.UndoSnapshot(changed);
+  Require(preview && transitions.Undo(changed) == preview,
+          "history did not return the previewed immutable snapshot");
+  Require(current->project.name == "Test" && changed->project.name == "Test",
+          "history changed an input snapshot");
+
+  SnapshotHistory disabled{current, 0};
+  disabled.Record(current, changed);
+  Require(!disabled.CanUndo() && !disabled.Undo(changed),
+          "zero-limit history retained a transition");
+
+  std::weak_ptr<const Document> observed;
+  {
+    auto initial = std::make_shared<const Document>(MakeTestDocument());
+    observed = initial;
+    SnapshotHistory nonOwning{initial};
+    initial.reset();
+    Require(observed.expired(), "history retained its current snapshot");
+  }
+}
+
+void TestComponentBoundaries() {
+  const auto input = MakeTestDocument();
+  const auto before = SerializeDocument(input);
+  const auto evaluated = evaluation::EvaluateDocument(input);
+  const auto after = SerializeDocument(input);
+  Require(before.project == after.project &&
+              before.trajectories == after.trajectories &&
+              before.variables == after.variables &&
+              !input.evaluation.variablesValid &&
+              evaluated.evaluation.variablesValid,
+          "evaluation modified its input document");
+
+  auto draft = evaluated;
+  draft.variablesSource += "\nbroken: Length = missing;\n";
+  draft.evaluation.context = {};
+  const auto invalidDraft =
+      evaluation::EvaluateDocumentIncremental(draft, evaluated);
+  Require(!invalidDraft.evaluation.variablesValid &&
+              invalidDraft.evaluation.context.evaluate("length").value() ==
+                  evaluated.evaluation.context.evaluate("length").value() &&
+              draft.evaluation.variablesValid,
+          "incremental evaluation did not retain the prior valid context");
+
+  const auto restored = DeserializeDocument(SerializeDocument(evaluated));
+  const auto restoredFiles = SerializeDocument(restored);
+  const auto evaluatedFiles = SerializeDocument(evaluated);
+  Require(restoredFiles.project == evaluatedFiles.project &&
+              restoredFiles.trajectories == evaluatedFiles.trajectories &&
+              restoredFiles.variables == evaluatedFiles.variables,
+          "deserialization did not preserve files independently of evaluation");
+  DocumentStore restoredStore{restored};
+  Require(restoredStore.Snapshot()->evaluation.variablesValid,
+          "persisted content did not evaluate in a new session");
+  auto invalid = before;
+  auto trajectory = invalid.trajectories.extract(kTestTrajectoryUuid);
+  trajectory.key() = "different";
+  invalid.trajectories.insert(std::move(trajectory));
+  Reject([&] { DeserializeDocument(invalid); });
+
+  DocumentStore store{input};
+  const auto snapshot = store.Snapshot();
+  const auto revision = store.Revision();
+  const auto undo = store.CanUndo();
+  static_cast<void>(queries::CanGenerate(*snapshot, kTestTrajectoryUuid));
+  static_cast<void>(queries::AreTrajectoryGenerationInputsDirty(
+      *snapshot, kTestTrajectoryUuid));
+  Require(store.Snapshot() == snapshot && store.Revision() == revision &&
+              store.CanUndo() == undo,
+          "read-only queries changed the published session");
+  DocumentContent content = *snapshot;
+  content.variablesSource += "\nbroken: Length = missing;\n";
+  store.Commit(content, revision);
+  const auto invalidSnapshot = store.Snapshot();
+  Reject([&] { store.Commit(content, revision); });
+  Require(
+      !invalidSnapshot->evaluation.variablesValid &&
+          store.Snapshot() == invalidSnapshot &&
+          store.Revision() == revision + 1 && store.Undo() &&
+          store.Snapshot()->evaluation.variablesValid &&
+          content.variablesSource.ends_with("broken: Length = missing;\n"),
+      "content-only commit did not preserve revision or evaluation history");
+
+  auto prepared = store.PrepareReload(*store.Snapshot());
+  store.UpdateVariables(store.Snapshot()->variablesSource + "\n");
+  const auto current = store.Snapshot();
+  Reject([&] { store.Reload(std::move(prepared)); });
+  Require(store.Snapshot() == current,
+          "stale prepared reload changed the session");
+  DocumentStore other{input};
+  auto foreign = other.PrepareReload(*other.Snapshot());
+  Reject([&] { store.Reload(std::move(foreign)); });
+  Require(store.Snapshot() == current,
+          "another session's prepared reload was accepted");
+  DocumentStore assigned{input};
+  auto replaced = assigned.PrepareReload(*assigned.Snapshot());
+  assigned = other;
+  const auto assignedSnapshot = assigned.Snapshot();
+  Reject([&] { assigned.Reload(std::move(replaced)); });
+  Require(
+      assigned.Snapshot() == assignedSnapshot,
+      "prepared reload survived replacing the session at the same revision");
+}
+
+void TestSessionPublication() {
+  DocumentStore store{MakeTestDocument()};
+  const auto source = store.Snapshot()->variablesSource;
+  std::vector<std::pair<std::uint64_t, std::string>> observed;
+  store.Subscribe([&](const std::shared_ptr<const Document>& snapshot,
+                      std::uint64_t revision) {
+    if (revision == 1) {
+      store.UpdateVariables(snapshot->variablesSource + "\n");
+    }
+  });
+  store.Subscribe([&](const std::shared_ptr<const Document>& snapshot,
+                      std::uint64_t revision) {
+    observed.emplace_back(revision, snapshot->variablesSource);
+  });
+
+  store.UpdateVariables(source + "\n");
+  Require(observed.size() == 2 && observed[0].first == 1 &&
+              observed[0].second == source + "\n" && observed[1].first == 2 &&
+              observed[1].second == source + "\n\n",
+          "reentrant publication lost snapshot or revision order");
+  store.Commit(*store.Snapshot());
+  Require(store.Revision() == 2 && observed.size() == 2,
+          "no-op commit published a notification");
+  Require(store.Undo() && store.Redo(), "history could not publish snapshots");
+  store.Reload(*store.Snapshot());
+  Require(store.Revision() == 5 && observed.size() == 5 &&
+              observed[2].first == 3 && observed[3].first == 4 &&
+              observed[4].first == 5 && store.TakeNotificationErrors().empty(),
+          "session transitions did not publish exactly once");
+}
+
+void TestConstraintEvaluationHistory() {
+  const auto makeDocument = [](double value) {
+    auto document = MakeTestDocument();
+    auto trajectory = document.trajectories.at(kTestTrajectoryUuid);
+    const wpi::math::Rotation2d rotation{wpi::units::radian_t{value}};
+    const wpi::math::Translation2d target{wpi::units::meter_t{value},
+                                          wpi::units::meter_t{0}};
+    const std::optional<dimension::AngularVelocity::Value> angular =
+        value == 1 ? std::optional{dimension::AngularVelocity::Value{value}}
+                   : std::nullopt;
+    const std::optional<wpi::math::Translation2d> targetValue =
+        value == 1 ? std::nullopt : std::optional{target};
+    const std::vector<constraints::ConstraintData> values{
+        constraints::MaxLinearVelocity{
+            {"speed", dimension::LinearVelocity::Value{value}}},
+        constraints::MaxAngularVelocity{{"spin", angular}},
+        constraints::HeadingConstraint{
+            {"heading", rotation},
+            {"tolerance", dimension::Angle::Value{value}}},
+        constraints::MaxLinearAcceleration{
+            {"acceleration", dimension::LinearAcceleration::Value{value}}},
+        constraints::StopPoint{},
+        constraints::PointAt{{"target", targetValue},
+                             {"tolerance", dimension::Angle::Value{value}},
+                             {"heading", rotation}}};
+    for (std::size_t i = 0; i < values.size(); ++i) {
+      constraints::Constraint constraint;
+      constraint.uuid =
+          std::format("00000000-0000-4000-8000-{:012x}", i + 0x3000);
+      constraint.from = kTestWaypointUuid;
+      constraint.data = values[i];
+      constraint.enabled = i != values.size() - 1;
+      trajectory.params.constraints.push_back(std::move(constraint));
+    }
+    const auto id = trajectory.uuid;
+    document.trajectories =
+        document.trajectories.set(id, std::move(trajectory));
+    return std::make_shared<const Document>(std::move(document));
+  };
+  const auto first = makeDocument(1);
+  const auto second = makeDocument(2);
+  SnapshotHistory history{first};
+  history.Record(first, second);
+  const auto restored = history.Undo(second);
+  Require(restored &&
+              wpi::util::json{restored->trajectories.at(kTestTrajectoryUuid)} ==
+                  wpi::util::json{first->trajectories.at(kTestTrajectoryUuid)},
+          "history did not restore all constraint evaluation values");
+  const auto redone = history.Redo(restored);
+  Require(redone &&
+              wpi::util::json{redone->trajectories.at(kTestTrajectoryUuid)} ==
+                  wpi::util::json{second->trajectories.at(kTestTrajectoryUuid)},
+          "history did not redo all constraint evaluation values");
+
+  auto persisted = *first;
+  persisted.variablesSource += "\nbroken: Length = missing;\n";
+  DocumentStore store{persisted};
+  const auto initial = SerializeDocument(*store.Snapshot());
+  Require(initial.trajectories == SerializeDocument(persisted).trajectories,
+          "projection did not retain all persisted constraint values");
+  DocumentContent reordered = *store.Snapshot();
+  auto trajectory = reordered.trajectories.at(kTestTrajectoryUuid);
+  std::reverse(trajectory.params.constraints.begin(),
+               trajectory.params.constraints.end());
+  reordered.trajectories =
+      reordered.trajectories.set(trajectory.uuid, trajectory);
+  store.Commit(std::move(reordered));
+  const auto restoredValues =
+      evaluation::MaterializeTrajectory(*store.Snapshot(), kTestTrajectoryUuid);
+  const auto& originalValues =
+      persisted.trajectories.at(kTestTrajectoryUuid).params.constraints;
+  for (std::size_t i = 0; i < originalValues.size(); ++i) {
+    Require(wpi::util::json{restoredValues.params.constraints[i]} ==
+                wpi::util::json{originalValues[originalValues.size() - i - 1]},
+            "reordered constraint lost its projected value");
+  }
+  const auto changed = SerializeDocument(*store.Snapshot());
+  Require(store.Undo() &&
+              SerializeDocument(*store.Snapshot()).trajectories ==
+                  initial.trajectories &&
+              store.Redo() &&
+              SerializeDocument(*store.Snapshot()).trajectories ==
+                  changed.trajectories,
+          "constraint projections were not restored by history");
+}
+
+void TestEvaluationProjection() {
+  auto input = MakeTestDocument();
+  input.variablesSource += "\ndelay: Time = 1 s;\nspeed: LinVel = 2 m/s;\n";
+  auto trajectory = input.trajectories.at(kTestTrajectoryUuid);
+  trajectory.params.targetDt.source = "delay";
+  constraints::Constraint constraint;
+  constraint.uuid = kTestConstraintUuid;
+  constraint.from = kTestWaypointUuid;
+  constraint.data = constraints::MaxLinearVelocity{{"speed", std::nullopt}};
+  trajectory.params.constraints.push_back(constraint);
+  EventMarker marker;
+  marker.uuid = kTestStartEventUuid;
+  marker.name = "Marker";
+  marker.from.target = kTestWaypointUuid;
+  marker.from.offset.source = "delay";
+  trajectory.events.push_back(marker);
+  input.trajectories = input.trajectories.set(trajectory.uuid, trajectory);
+
+  DocumentStore store{input};
+  const auto original = store.Snapshot();
+  const auto& authored = original->trajectories.at(kTestTrajectoryUuid);
+  Require(!original->project.config && original->evaluation.config &&
+              !authored.params.targetDt.value &&
+              !authored.params.waypoints.front().pose.value &&
+              !std::get<constraints::MaxLinearVelocity>(
+                   authored.params.constraints.front().data)
+                   .max.value &&
+              !authored.events.front().from.offset.value,
+          "published authored content contains evaluation caches");
+  DocumentContent forged = *original;
+  forged.project.config = original->evaluation.config;
+  forged.project.config->mass = wpi::units::kilogram_t{99};
+  auto forgedTrajectory = forged.trajectories.at(kTestTrajectoryUuid);
+  forgedTrajectory.params.waypoints.front().pose.value = wpi::math::Pose2d{
+      wpi::units::meter_t{99}, wpi::units::meter_t{0}, wpi::math::Rotation2d{}};
+  forged.trajectories =
+      forged.trajectories.set(forgedTrajectory.uuid, forgedTrajectory);
+  store.Commit(std::move(forged));
+  Require(store.Snapshot() == original && store.Revision() == 0,
+          "caller-supplied evaluation caches changed the session");
+  DocumentPersistence persistence;
+  persistence.MarkSaved(SerializeDocument(*original), {});
+  Require(!persistence.IsTrajectoryFileDirty(original, kTestTrajectoryUuid),
+          "initial projection did not match its saved file");
+
+  auto source = original->variablesSource;
+  source.replace(source.find("2 m;"), 4, "4 m;");
+  source.replace(source.find("1 s;"), 4, "3 s;");
+  source.replace(source.find("2 m/s;"), 6, "5 m/s;");
+  store.UpdateVariables(source);
+  const auto updated = store.Snapshot();
+  const auto beforeDraft = SerializeDocument(*updated);
+  const auto evaluated =
+      evaluation::MaterializeTrajectory(*updated, kTestTrajectoryUuid);
+  Require(updated->trajectories.find(kTestTrajectoryUuid) == &authored &&
+              persistence.IsTrajectoryFileDirty(updated, kTestTrajectoryUuid) &&
+              evaluated.params.waypoints.front().pose.value->X().value() == 4 &&
+              std::get<constraints::MaxLinearVelocity>(
+                  evaluated.params.constraints.front().data)
+                      .max.value->value() == 5 &&
+              evaluated.events.front().from.offset.value->value() == 3 &&
+              evaluation::MaterializeTrajectory(*original, kTestTrajectoryUuid)
+                      .params.waypoints.front()
+                      .pose.value->X()
+                      .value() == 2,
+          "projection changes did not retain sharing or update file dirtiness");
+
+  DocumentContent draft = *updated;
+  trajectory = draft.trajectories.at(kTestTrajectoryUuid);
+  std::swap(trajectory.params.waypoints[0], trajectory.params.waypoints[1]);
+  trajectory.params.waypoints[0].pose.source = "missing";
+  trajectory.params.waypoints[1].pose.source = "missing";
+  trajectory.params.waypoints[0].pose.value = wpi::math::Pose2d{
+      wpi::units::meter_t{99}, wpi::units::meter_t{0}, wpi::math::Rotation2d{}};
+  auto added = trajectory.params.waypoints[0];
+  added.uuid = "00000000-0000-4000-8000-000000003100";
+  added.pose.value.reset();
+  trajectory.params.waypoints.push_back(added);
+  std::get<constraints::MaxLinearVelocity>(
+      trajectory.params.constraints.front().data)
+      .max.source = "missing";
+  trajectory.events.front().from.offset.source = "missing";
+  draft.trajectories = draft.trajectories.set(trajectory.uuid, trajectory);
+  store.Commit(std::move(draft));
+  const auto invalid = store.Snapshot();
+  const auto invalidFiles = SerializeDocument(*invalid);
+  const auto retained =
+      evaluation::MaterializeTrajectory(*invalid, kTestTrajectoryUuid);
+  Require(!queries::CanGenerate(*invalid, kTestTrajectoryUuid) &&
+              retained.params.waypoints[0].pose.value->X().value() == 3 &&
+              retained.params.waypoints[1].pose.value->X().value() == 4 &&
+              !retained.params.waypoints[2].pose.value &&
+              std::get<constraints::MaxLinearVelocity>(
+                  retained.params.constraints.front().data)
+                      .max.value->value() == 5 &&
+              retained.events.front().from.offset.value->value() == 3 &&
+              !invalid->trajectories.at(kTestTrajectoryUuid)
+                   .params.waypoints.front()
+                   .pose.value,
+          "invalid or reordered drafts did not retain identity-based caches");
+  DocumentStore reloaded{DeserializeDocument(invalidFiles)};
+  Require(SerializeDocument(*reloaded.Snapshot()).trajectories ==
+              invalidFiles.trajectories,
+          "reloading an invalid draft lost persisted evaluation caches");
+  Require(store.Undo() &&
+              SerializeDocument(*store.Snapshot()).trajectories ==
+                  beforeDraft.trajectories &&
+              store.Redo() &&
+              SerializeDocument(*store.Snapshot()).trajectories ==
+                  invalidFiles.trajectories,
+          "history did not restore the evaluation projection exactly");
+
+  auto movedInput = MakeTestDocument();
+  auto second = movedInput.trajectories.at(kTestTrajectoryUuid);
+  second.uuid = "00000000-0000-4000-8000-000000003200";
+  second.params.waypoints[0].uuid = "00000000-0000-4000-8000-000000003201";
+  second.params.waypoints[1].uuid = "00000000-0000-4000-8000-000000003202";
+  movedInput.trajectories = movedInput.trajectories.set(second.uuid, second);
+  DocumentStore movedStore{movedInput};
+  DocumentContent movedDraft = *movedStore.Snapshot();
+  auto first = movedDraft.trajectories.at(kTestTrajectoryUuid);
+  second = movedDraft.trajectories.at(second.uuid);
+  auto moved = first.params.waypoints.front();
+  first.params.waypoints.erase(first.params.waypoints.begin());
+  moved.pose.source = "missing";
+  second.params.waypoints.push_back(moved);
+  movedDraft.trajectories =
+      movedDraft.trajectories.set(first.uuid, first).set(second.uuid, second);
+  movedStore.Commit(std::move(movedDraft));
+  const auto transferred =
+      evaluation::MaterializeTrajectory(*movedStore.Snapshot(), second.uuid);
+  Require(transferred.params.waypoints.back().pose.value->X().value() == 2,
+          "moving an invalid waypoint lost its last-valid value");
+
+  auto exactInput = MakeTestDocument();
+  exactInput.variablesSource += "\nbroken: Length = missing;\n";
+  auto exactTrajectory = exactInput.trajectories.at(kTestTrajectoryUuid);
+  exactTrajectory.params.waypoints.front().pose.value =
+      wpi::math::Pose2d{wpi::units::meter_t{-0.0}, wpi::units::meter_t{0},
+                        wpi::math::Rotation2d{}};
+  exactInput.trajectories =
+      exactInput.trajectories.set(exactTrajectory.uuid, exactTrajectory);
+  DocumentStore exactStore{exactInput};
+  exactStore.UpdateVariables(exactInput.variablesSource + "\n");
+  const auto negativeZero = [&] {
+    return std::bit_cast<std::uint64_t>(
+        evaluation::MaterializeTrajectory(*exactStore.Snapshot(),
+                                          kTestTrajectoryUuid)
+            .params.waypoints.front()
+            .pose.value->X()
+            .value());
+  };
+  Require(negativeZero() == std::bit_cast<std::uint64_t>(-0.0) &&
+              exactStore.Undo() &&
+              negativeZero() == std::bit_cast<std::uint64_t>(-0.0) &&
+              exactStore.Redo() &&
+              negativeZero() == std::bit_cast<std::uint64_t>(-0.0),
+          "projection history did not retain exact cached geometry");
 }
 
 void TestEvaluationHistory() {
@@ -173,99 +605,108 @@ void TestEvaluationHistory() {
       document.trajectories.set(trajectory.uuid, trajectory);
   DocumentStore store{document};
   const auto original = store.Snapshot();
-  Require(original->CanGenerate(kTestTrajectoryUuid),
+  Require(queries::CanGenerate(*original, kTestTrajectoryUuid),
           "history evaluation fixture is invalid");
-  const auto originalSerialized = store.Serialize();
+  const auto originalSerialized = SerializeDocument(*store.Snapshot());
   auto changed = document.variablesSource;
   changed.replace(changed.find("2 m;"), 4, "4 m;");
   changed.replace(changed.find("1 s;"), 4, "3 s;");
   changed.replace(changed.find("2 m/s;"), 6, "5 m/s;");
   store.UpdateVariables(changed);
   const auto updated = store.Snapshot();
-  const auto updatedSerialized = store.Serialize();
+  const auto updatedSerialized = SerializeDocument(*store.Snapshot());
   Require(updatedSerialized.trajectories != originalSerialized.trajectories,
           "variable edits did not reevaluate trajectory values");
   const auto undoPeek = store.UndoSnapshot();
-  Require(
-      undoPeek && store.Undo() && store.Snapshot() == undoPeek &&
-          store.Serialize().trajectories == originalSerialized.trajectories &&
-          store.Snapshot()->context.evaluate("length").value() == 2 &&
-          store.Redo() &&
-          store.Serialize().trajectories == updatedSerialized.trajectories &&
-          updated->context.evaluate("length").value() == 4,
-      "evaluation history lost cached values or published context");
+  Require(undoPeek && store.Undo() && store.Snapshot() == undoPeek &&
+              SerializeDocument(*store.Snapshot()).trajectories ==
+                  originalSerialized.trajectories &&
+              store.Snapshot()->evaluation.context.evaluate("length").value() ==
+                  2 &&
+              store.Redo() &&
+              SerializeDocument(*store.Snapshot()).trajectories ==
+                  updatedSerialized.trajectories &&
+              updated->evaluation.context.evaluate("length").value() == 4,
+          "evaluation history lost cached values or published context");
 
   store.UpdateVariables(changed + "\nbroken: Length = missing;\n");
   const auto invalid = store.Snapshot();
-  const auto invalidSerialized = store.Serialize();
+  const auto invalidSerialized = SerializeDocument(*store.Snapshot());
   Require(
-      !invalid->variablesValid && store.Undo() &&
-          store.Snapshot()->variablesValid && store.Redo() &&
-          !store.Snapshot()->variablesValid &&
-          store.Serialize().trajectories == invalidSerialized.trajectories &&
-          store.Snapshot()->diagnostics.size() == invalid->diagnostics.size() &&
-          store.Snapshot()->context.evaluate("length").value() == 4,
+      !invalid->evaluation.variablesValid && store.Undo() &&
+          store.Snapshot()->evaluation.variablesValid && store.Redo() &&
+          !store.Snapshot()->evaluation.variablesValid &&
+          SerializeDocument(*store.Snapshot()).trajectories ==
+              invalidSerialized.trajectories &&
+          store.Snapshot()->evaluation.diagnostics.size() ==
+              invalid->evaluation.diagnostics.size() &&
+          store.Snapshot()->evaluation.context.evaluate("length").value() == 4,
       "history lost an invalid draft or stale evaluated values");
 }
 
 void TestPublicationAndDraftHistory() {
   DocumentStore store{MakeTestDocument()};
   const auto original = store.Snapshot();
-  for (const auto& diagnostic : original->diagnostics) {
+  for (const auto& diagnostic : original->evaluation.diagnostics) {
     std::cerr << diagnostic.field << ": " << diagnostic.message << '\n';
   }
-  Require(original->variablesValid && original->configValid &&
-              original->CanGenerate(kTestTrajectoryUuid),
+  Require(original->evaluation.variablesValid &&
+              original->evaluation.configValid &&
+              queries::CanGenerate(*original, kTestTrajectoryUuid),
           "valid source did not materialize config and trajectory");
-  Require(original->project.config->mass.value() == 5,
+  Require(original->evaluation.config->mass.value() == 5,
           "config was not evaluated in SI units");
-  const auto& config = *original->project.config;
+  const auto& config = *original->evaluation.config;
   Require(config.inertia.value() == 3 && config.radius.value() == 0.05 &&
               config.motor.stallTorque.value() == 1 &&
               std::abs(config.motor.freeSpeed.value() - 2 * std::numbers::pi) <
                   1e-9 &&
               config.wheels.differential->trackwidth.value() == 0.5,
           "typed config fields did not retain evaluated SI values");
-  const auto metrics = evaluation::EvaluateRobotMetrics(original->project);
+  const auto metrics = evaluation::EvaluateRobotMetrics(
+      evaluation::MaterializeProject(*original));
   Require(std::abs(metrics.motorAcceleration - 96) < 1e-9 &&
               std::abs(metrics.floorSpeed - std::numbers::pi / 60) < 1e-9 &&
               std::abs(metrics.floorAcceleration - 9.81) < 1e-9 &&
               std::abs(metrics.angularAcceleration - 4.0875) < 1e-9,
           "robot metrics did not use evaluated SI values");
-  Require(original->trajectories.at(kTestTrajectoryUuid)
+  Require(evaluation::MaterializeTrajectory(*original, kTestTrajectoryUuid)
                   .params.waypoints.front()
                   .pose.value->X()
                   .value() == 2,
           "waypoint did not use the variables document");
   store.UpdateVariables(std::string{kConfigSource} +
                         "broken: Length = missing;\n");
-  Require(!store.Snapshot()->variablesValid &&
-              !store.Snapshot()->CanGenerate(kTestTrajectoryUuid) &&
-              !store.Snapshot()->diagnostics.empty(),
+  Require(!store.Snapshot()->evaluation.variablesValid &&
+              !queries::CanGenerate(*store.Snapshot(), kTestTrajectoryUuid) &&
+              !store.Snapshot()->evaluation.diagnostics.empty(),
           "invalid draft was not diagnosed and generation-blocked");
   Require(
-      store.Snapshot()->context.evaluate("length").value() == 2 &&
-          original->variablesValid &&
-          store.Serialize().variables.ends_with("broken: Length = missing;\n"),
+      store.Snapshot()->evaluation.context.evaluate("length").value() == 2 &&
+          original->evaluation.variablesValid &&
+          SerializeDocument(*store.Snapshot())
+              .variables.ends_with("broken: Length = missing;\n"),
       "invalid draft replaced the published context or was not savable");
   Require(
-      store.Undo() && store.Snapshot()->variablesValid && store.Redo() &&
-          !store.Snapshot()->variablesValid,
+      store.Undo() && store.Snapshot()->evaluation.variablesValid &&
+          store.Redo() && !store.Snapshot()->evaluation.variablesValid,
       "variables text and publication state did not participate in history");
   auto changed = std::string{kConfigSource};
   changed.replace(changed.find("2 m"), 3, "3 m");
   changed.replace(changed.find("5 kg"), 4, "-5 kg");
   store.UpdateVariables(changed);
   Require(
-      store.Snapshot()->variablesValid && !store.Snapshot()->configValid &&
-          store.Snapshot()->context.evaluate("length").value() == 3 &&
-          store.Snapshot()->project.config->mass.value() == 5,
+      store.Snapshot()->evaluation.variablesValid &&
+          !store.Snapshot()->evaluation.configValid &&
+          store.Snapshot()->evaluation.context.evaluate("length").value() ==
+              3 &&
+          store.Snapshot()->evaluation.config->mass.value() == 5,
       "invalid config blocked valid variable publication or lost its cache");
   Reject(
       [&] { codegen::java::RenderVariables(*store.Snapshot(), "frc.robot"); });
   DocumentStore restarted{MakeTestDocument()};
-  restarted.Reload(store.Serialize());
-  Require(!restarted.Snapshot()->configValid,
+  restarted.Reload(DeserializeDocument(SerializeDocument(*store.Snapshot())));
+  Require(!restarted.Snapshot()->evaluation.configValid,
           "reloading treated cached config as currently valid");
 }
 
@@ -283,14 +724,14 @@ void TestActiveInputsAndIdentity() {
   document.trajectories =
       document.trajectories.set(trajectory.uuid, trajectory);
   DocumentStore store{document};
-  Require(store.Snapshot()->CanGenerate(kTestTrajectoryUuid),
+  Require(queries::CanGenerate(*store.Snapshot(), kTestTrajectoryUuid),
           "disabled invalid constraint blocked generation");
   trajectory.params.constraints.front().enabled = true;
   document.trajectories =
       document.trajectories.set(trajectory.uuid, trajectory);
   store.Commit(document);
-  Require(!store.Snapshot()->CanGenerate(kTestTrajectoryUuid) &&
-              !store.Snapshot()->diagnostics.empty(),
+  Require(!queries::CanGenerate(*store.Snapshot(), kTestTrajectoryUuid) &&
+              !store.Snapshot()->evaluation.diagnostics.empty(),
           "enabled unresolved constraint was not diagnosed");
   auto& active = trajectory.params.constraints.front();
   active.from = kTestWaypointUuid;
@@ -298,10 +739,10 @@ void TestActiveInputsAndIdentity() {
   document.trajectories =
       document.trajectories.set(trajectory.uuid, trajectory);
   store.Commit(document);
-  const auto& evaluated = store.Snapshot()
-                              ->trajectories.at(kTestTrajectoryUuid)
-                              .params.constraints.front();
-  Require(store.Snapshot()->CanGenerate(kTestTrajectoryUuid) &&
+  const auto evaluatedTrajectory =
+      evaluation::MaterializeTrajectory(*store.Snapshot(), kTestTrajectoryUuid);
+  const auto& evaluated = evaluatedTrajectory.params.constraints.front();
+  Require(queries::CanGenerate(*store.Snapshot(), kTestTrajectoryUuid) &&
               std::get<constraints::MaxLinearVelocity>(evaluated.data)
                       .max.value->value() == 2,
           "active constraint was not evaluated");
@@ -310,14 +751,14 @@ void TestActiveInputsAndIdentity() {
   document.trajectories =
       document.trajectories.set(trajectory.uuid, trajectory);
   Reject([&] { store.Commit(document); });
-  Require(store.Snapshot()->CanGenerate(kTestTrajectoryUuid),
+  Require(queries::CanGenerate(*store.Snapshot(), kTestTrajectoryUuid),
           "rejected stop point range changed the current snapshot");
   trajectory.params.constraints.clear();
   trajectory.params.waypoints.back().uuid = kTestWaypointUuid;
   document.trajectories =
       document.trajectories.set(trajectory.uuid, trajectory);
   Reject([&] { store.Commit(document); });
-  Require(store.Snapshot()->CanGenerate(kTestTrajectoryUuid),
+  Require(queries::CanGenerate(*store.Snapshot(), kTestTrajectoryUuid),
           "failed identity validation changed the current snapshot");
 }
 
@@ -344,25 +785,30 @@ void TestIncrementalEvaluation() {
   DocumentStore store{document};
 
   auto compareFull = [&](Document candidate) {
-    candidate.context = store.Snapshot()->context;
+    candidate.evaluation.context = store.Snapshot()->evaluation.context;
     const auto expected = evaluation::EvaluateDocument(candidate);
     const auto serialized = SerializeDocument(expected);
     store.Commit(std::move(candidate));
     const auto actual = store.Snapshot();
-    const auto actualSerialized = store.Serialize();
-    Require(actualSerialized.project == serialized.project &&
-                actualSerialized.trajectories == serialized.trajectories &&
-                actualSerialized.variables == serialized.variables &&
-                actual->variablesValid == expected.variablesValid &&
-                actual->configValid == expected.configValid &&
-                actual->diagnostics.size() == expected.diagnostics.size(),
-            "incremental evaluation differs from full evaluation");
-    for (std::size_t i = 0; i < expected.diagnostics.size(); ++i) {
-      Require(
-          actual->diagnostics[i].objectId == expected.diagnostics[i].objectId &&
-              actual->diagnostics[i].field == expected.diagnostics[i].field &&
-              actual->diagnostics[i].message == expected.diagnostics[i].message,
-          "incremental diagnostics differ from full evaluation");
+    const auto actualSerialized = SerializeDocument(*store.Snapshot());
+    Require(
+        actualSerialized.project == serialized.project &&
+            actualSerialized.trajectories == serialized.trajectories &&
+            actualSerialized.variables == serialized.variables &&
+            actual->evaluation.variablesValid ==
+                expected.evaluation.variablesValid &&
+            actual->evaluation.configValid == expected.evaluation.configValid &&
+            actual->evaluation.diagnostics.size() ==
+                expected.evaluation.diagnostics.size(),
+        "incremental evaluation differs from full evaluation");
+    for (std::size_t i = 0; i < expected.evaluation.diagnostics.size(); ++i) {
+      Require(actual->evaluation.diagnostics[i].objectId ==
+                      expected.evaluation.diagnostics[i].objectId &&
+                  actual->evaluation.diagnostics[i].field ==
+                      expected.evaluation.diagnostics[i].field &&
+                  actual->evaluation.diagnostics[i].message ==
+                      expected.evaluation.diagnostics[i].message,
+              "incremental diagnostics differ from full evaluation");
     }
   };
 
@@ -382,7 +828,7 @@ void TestIncrementalEvaluation() {
     }
   }
   Require(shared, "unchanged trajectory was not structurally shared");
-  Require(!store.Snapshot()->CanGenerate(secondId),
+  Require(!queries::CanGenerate(*store.Snapshot(), secondId),
           "reused trajectory lost its diagnostics");
 
   candidate = *store.Snapshot();
@@ -421,7 +867,7 @@ void TestIncrementalEvaluation() {
   candidate.trajectories =
       candidate.trajectories.set(kTestTrajectoryUuid, trajectory);
   compareFull(candidate);
-  Require(!store.Snapshot()->CanGenerate(kTestTrajectoryUuid),
+  Require(!queries::CanGenerate(*store.Snapshot(), kTestTrajectoryUuid),
           "changed constraint reference did not invalidate generation");
   candidate = *store.Snapshot();
   trajectory = candidate.trajectories.at(kTestTrajectoryUuid);
@@ -435,7 +881,7 @@ void TestIncrementalEvaluation() {
   candidate.trajectories =
       candidate.trajectories.set(kTestTrajectoryUuid, trajectory);
   compareFull(candidate);
-  Require(store.Snapshot()->CanGenerate(kTestTrajectoryUuid),
+  Require(queries::CanGenerate(*store.Snapshot(), kTestTrajectoryUuid),
           "fixed constraint retained stale diagnostics");
 
   candidate = *store.Snapshot();
@@ -444,7 +890,7 @@ void TestIncrementalEvaluation() {
   candidate.trajectories =
       candidate.trajectories.set(secondId, invalidTrajectory);
   compareFull(candidate);
-  Require(!store.Snapshot()->CanGenerate(secondId),
+  Require(!queries::CanGenerate(*store.Snapshot(), secondId),
           "editing invalid trajectory lost its diagnostics");
 
   candidate = *store.Snapshot();
@@ -474,12 +920,12 @@ void TestIncrementalEvaluation() {
   candidate.variablesSource.replace(candidate.variablesSource.find("2 m"), 3,
                                     "4 m");
   compareFull(candidate);
-  Require(store.Snapshot()
-                  ->trajectories.at(kTestTrajectoryUuid)
-                  .params.waypoints.front()
-                  .pose.value->X()
-                  .value() == 4,
-          "variable edit did not update a dependent waypoint");
+  Require(
+      evaluation::MaterializeTrajectory(*store.Snapshot(), kTestTrajectoryUuid)
+              .params.waypoints.front()
+              .pose.value->X()
+              .value() == 4,
+      "variable edit did not update a dependent waypoint");
 
   candidate = *store.Snapshot();
   candidate.variablesSource += "\nextra: Length = 1 m;\n";
@@ -567,29 +1013,33 @@ void TestVariableDependencyInvalidation() {
   DocumentStore store{document};
   auto compareFull = [&](Document candidate, double expectedX) {
     const auto before = store.Snapshot();
-    candidate.context = before->context;
+    candidate.evaluation.context = before->evaluation.context;
     const auto expected = evaluation::EvaluateDocument(candidate);
     const auto expectedSerialized = SerializeDocument(expected);
     store.Commit(std::move(candidate));
     const auto actual = store.Snapshot();
-    const auto actualSerialized = store.Serialize();
+    const auto actualSerialized = SerializeDocument(*store.Snapshot());
     Require(
         actualSerialized.project == expectedSerialized.project &&
             actualSerialized.trajectories == expectedSerialized.trajectories &&
             actualSerialized.variables == expectedSerialized.variables &&
-            actual->diagnostics.size() == expected.diagnostics.size(),
+            actual->evaluation.diagnostics.size() ==
+                expected.evaluation.diagnostics.size(),
         "dependency invalidation differs from full evaluation");
-    for (std::size_t i = 0; i < expected.diagnostics.size(); ++i) {
-      Require(
-          actual->diagnostics[i].objectId == expected.diagnostics[i].objectId &&
-              actual->diagnostics[i].field == expected.diagnostics[i].field &&
-              actual->diagnostics[i].message == expected.diagnostics[i].message,
-          "dependency invalidation produced incorrect diagnostics");
+    for (std::size_t i = 0; i < expected.evaluation.diagnostics.size(); ++i) {
+      Require(actual->evaluation.diagnostics[i].objectId ==
+                      expected.evaluation.diagnostics[i].objectId &&
+                  actual->evaluation.diagnostics[i].field ==
+                      expected.evaluation.diagnostics[i].field &&
+                  actual->evaluation.diagnostics[i].message ==
+                      expected.evaluation.diagnostics[i].message,
+              "dependency invalidation produced incorrect diagnostics");
     }
-    const auto actualX = actual->trajectories.at(kTestTrajectoryUuid)
-                             .params.waypoints[0]
-                             .pose.value->X()
-                             .value();
+    const auto actualX =
+        evaluation::MaterializeTrajectory(*actual, kTestTrajectoryUuid)
+            .params.waypoints[0]
+            .pose.value->X()
+            .value();
     if (actualX != expectedX) {
       throw std::runtime_error(std::format(
           "dependent waypoint was not reevaluated: expected {}, got {}",
@@ -618,47 +1068,48 @@ void TestVariableDependencyInvalidation() {
   candidate.variablesSource.replace(candidate.variablesSource.find("0.02 s"), 6,
                                     "-1 s");
   compareFull(candidate, 4);
-  Require(!store.Snapshot()->CanGenerate(kTestTrajectoryUuid),
+  Require(!queries::CanGenerate(*store.Snapshot(), kTestTrajectoryUuid),
           "invalid dependent interval did not block generation");
   candidate = *store.Snapshot();
   candidate.variablesSource.replace(candidate.variablesSource.find("-1 s"), 4,
                                     "0.02 s");
   compareFull(candidate, 4);
-  Require(store.Snapshot()->CanGenerate(kTestTrajectoryUuid),
+  Require(queries::CanGenerate(*store.Snapshot(), kTestTrajectoryUuid),
           "corrected dependent interval remained invalid");
 
   auto globalDocument = MakeTestDocument();
-  globalDocument.context.set_variable("customPose", wpi::math::Pose2d{});
+  globalDocument.evaluation.context.set_variable("customPose",
+                                                 wpi::math::Pose2d{});
   auto globalTrajectory = globalDocument.trajectories.at(kTestTrajectoryUuid);
   globalTrajectory.params.waypoints[0].pose.source = "customPose";
   globalDocument.trajectories =
       globalDocument.trajectories.set(kTestTrajectoryUuid, globalTrajectory);
   DocumentStore globalStore{globalDocument};
-  Require(globalStore.Snapshot()->CanGenerate(kTestTrajectoryUuid),
+  Require(queries::CanGenerate(*globalStore.Snapshot(), kTestTrajectoryUuid),
           "direct context variable was not evaluated");
   auto renamed = *globalStore.Snapshot();
   renamed.variablesSource +=
       "\nnamespace customPose { distance: Length = 1 m; }\n";
-  renamed.context = globalStore.Snapshot()->context;
+  renamed.evaluation.context = globalStore.Snapshot()->evaluation.context;
   const auto full = evaluation::EvaluateDocument(renamed);
   globalStore.Commit(std::move(renamed));
-  Require(!globalStore.Snapshot()->CanGenerate(kTestTrajectoryUuid) &&
-              globalStore.Snapshot()->diagnostics.size() ==
-                  full.diagnostics.size() &&
-              !full.diagnostics.empty() &&
-              globalStore.Snapshot()->diagnostics.front().message ==
-                  full.diagnostics.front().message,
+  Require(!queries::CanGenerate(*globalStore.Snapshot(), kTestTrajectoryUuid) &&
+              globalStore.Snapshot()->evaluation.diagnostics.size() ==
+                  full.evaluation.diagnostics.size() &&
+              !full.evaluation.diagnostics.empty() &&
+              globalStore.Snapshot()->evaluation.diagnostics.front().message ==
+                  full.evaluation.diagnostics.front().message,
           "namespace changes did not invalidate name resolution");
   auto removed = *globalStore.Snapshot();
   removed.variablesSource = kConfigSource;
   const auto expected = evaluation::EvaluateDocument(removed);
   globalStore.Commit(std::move(removed));
-  Require(!globalStore.Snapshot()->CanGenerate(kTestTrajectoryUuid) &&
-              globalStore.Snapshot()->diagnostics.size() ==
-                  expected.diagnostics.size() &&
-              !expected.diagnostics.empty() &&
-              globalStore.Snapshot()->diagnostics.front().message ==
-                  expected.diagnostics.front().message,
+  Require(!queries::CanGenerate(*globalStore.Snapshot(), kTestTrajectoryUuid) &&
+              globalStore.Snapshot()->evaluation.diagnostics.size() ==
+                  expected.evaluation.diagnostics.size() &&
+              !expected.evaluation.diagnostics.empty() &&
+              globalStore.Snapshot()->evaluation.diagnostics.front().message ==
+                  expected.evaluation.diagnostics.front().message,
           "removed namespace resurrected a shadowed direct global");
 
   auto configDocument = MakeTestDocument();
@@ -676,15 +1127,15 @@ void TestVariableDependencyInvalidation() {
                  std::string{"externalMass: Mass = 5 kg;"}.size(),
                  "externalMass: Mass = 7 kg;");
   configStore.UpdateVariables(source);
-  Require(configStore.Snapshot()->configValid &&
-              configStore.Snapshot()->project.config->mass.value() == 7,
+  Require(configStore.Snapshot()->evaluation.configValid &&
+              configStore.Snapshot()->evaluation.config->mass.value() == 7,
           "config did not update after a transitive variable edit");
   source.replace(source.find("externalMass: Mass = 7 kg;"),
                  std::string{"externalMass: Mass = 7 kg;"}.size(),
                  "externalMass: Mass = -1 kg;");
   configStore.UpdateVariables(source);
-  Require(!configStore.Snapshot()->configValid &&
-              configStore.Snapshot()->project.config->mass.value() == 7,
+  Require(!configStore.Snapshot()->evaluation.configValid &&
+              configStore.Snapshot()->evaluation.config->mass.value() == 7,
           "invalid dependent config did not retain the last valid cache");
 
   DocumentStore historyStore{MakeTestDocument()};
@@ -696,39 +1147,50 @@ void TestVariableDependencyInvalidation() {
   Require(historyStore.Undo(), "variable edit was not undoable");
   historySource.replace(historySource.find("4 m"), 3, "5 m");
   historyStore.UpdateVariables(historySource);
-  Require(historyStore.Snapshot()->variablesValid && !historyStore.CanRedo() &&
-              historyStore.Snapshot()->context.evaluate("length").value() == 5,
+  Require(historyStore.Snapshot()->evaluation.variablesValid &&
+              !historyStore.CanRedo() &&
+              historyStore.Snapshot()
+                      ->evaluation.context.evaluate("length")
+                      .value() == 5,
           "editing an undone snapshot reused the wrong variable context");
 }
 
 void TestDirtyTracking() {
   DocumentStore store{MakeTestDocument()};
-  Require(store.IsProjectDirty() &&
-              store.IsTrajectoryFileDirty(kTestTrajectoryUuid),
+  DocumentPersistence persistence;
+  Require(persistence.IsProjectDirty(store.Snapshot()) &&
+              persistence.IsTrajectoryFileDirty(store.Snapshot(),
+                                                kTestTrajectoryUuid),
           "unsaved document was not dirty");
-  auto saved = store.Serialize();
+  auto saved = SerializeDocument(*store.Snapshot());
   auto formatted = saved;
   formatted.project = "\n " + formatted.project + "\n";
   formatted.trajectories.at(kTestTrajectoryUuid) =
       "\t" + formatted.trajectories.at(kTestTrajectoryUuid) + "\n";
-  store.MarkSaved(formatted, {});
-  Require(!store.IsProjectDirty() && !store.IsProjectDirty() &&
-              !store.IsTrajectoryFileDirty(kTestTrajectoryUuid) &&
-              !store.IsTrajectoryFileDirty(kTestTrajectoryUuid),
+  persistence.MarkSaved(formatted, {});
+  Require(!persistence.IsProjectDirty(store.Snapshot()) &&
+              !persistence.IsProjectDirty(store.Snapshot()) &&
+              !persistence.IsTrajectoryFileDirty(store.Snapshot(),
+                                                 kTestTrajectoryUuid) &&
+              !persistence.IsTrajectoryFileDirty(store.Snapshot(),
+                                                 kTestTrajectoryUuid),
           "equivalent saved JSON was marked dirty");
   auto extra = formatted;
   auto projectJson = wpi::util::json::parse_or_throw(extra.project);
   projectJson["extra"] = true;
   extra.project = projectJson.to_string();
-  store.MarkSaved(extra, {});
-  Require(store.IsProjectDirty(), "unknown saved properties were ignored");
-  store.MarkSaved(formatted, {});
+  persistence.MarkSaved(extra, {});
+  Require(persistence.IsProjectDirty(store.Snapshot()),
+          "unknown saved properties were ignored");
+  persistence.MarkSaved(formatted, {});
 
   auto copy = store;
+  auto copyPersistence = persistence;
   auto copyCandidate = *copy.Snapshot();
   copyCandidate.project.name = "Copy";
   copy.Commit(std::move(copyCandidate));
-  Require(copy.IsProjectDirty() && !store.IsProjectDirty(),
+  Require(copyPersistence.IsProjectDirty(copy.Snapshot()) &&
+              !persistence.IsProjectDirty(store.Snapshot()),
           "copied stores did not retain independent dirty results");
 
   auto candidate = *store.Snapshot();
@@ -738,46 +1200,54 @@ void TestDirtyTracking() {
   candidate.trajectories =
       candidate.trajectories.set(kTestTrajectoryUuid, trajectory);
   store.Commit(std::move(candidate));
-  Require(store.IsProjectDirty() &&
-              store.IsTrajectoryFileDirty(kTestTrajectoryUuid),
+  Require(persistence.IsProjectDirty(store.Snapshot()) &&
+              persistence.IsTrajectoryFileDirty(store.Snapshot(),
+                                                kTestTrajectoryUuid),
           "changed document retained clean dirty-check results");
-  Require(store.Undo() && !store.IsProjectDirty() &&
-              !store.IsTrajectoryFileDirty(kTestTrajectoryUuid),
+  Require(store.Undo() && !persistence.IsProjectDirty(store.Snapshot()) &&
+              !persistence.IsTrajectoryFileDirty(store.Snapshot(),
+                                                 kTestTrajectoryUuid),
           "undo did not restore clean dirty-check results");
-  Require(store.Redo() && store.IsProjectDirty() &&
-              store.IsTrajectoryFileDirty(kTestTrajectoryUuid),
+  Require(store.Redo() && persistence.IsProjectDirty(store.Snapshot()) &&
+              persistence.IsTrajectoryFileDirty(store.Snapshot(),
+                                                kTestTrajectoryUuid),
           "redo did not restore dirty results");
-  store.MarkSaved(saved, {});
-  Require(store.IsProjectDirty() &&
-              store.IsTrajectoryFileDirty(kTestTrajectoryUuid),
+  persistence.MarkSaved(saved, {});
+  Require(persistence.IsProjectDirty(store.Snapshot()) &&
+              persistence.IsTrajectoryFileDirty(store.Snapshot(),
+                                                kTestTrajectoryUuid),
           "saving an older snapshot marked newer edits clean");
-  saved = store.Serialize();
-  store.MarkSaved(saved, {});
-  Require(!store.IsProjectDirty() &&
-              !store.IsTrajectoryFileDirty(kTestTrajectoryUuid),
+  saved = SerializeDocument(*store.Snapshot());
+  persistence.MarkSaved(saved, {});
+  Require(!persistence.IsProjectDirty(store.Snapshot()) &&
+              !persistence.IsTrajectoryFileDirty(store.Snapshot(),
+                                                 kTestTrajectoryUuid),
           "saving the current snapshot did not clear dirty results");
 
   SaveResult failed;
   failed.projectError = "project write failed";
   failed.trajectoryErrors.emplace(kTestTrajectoryUuid,
                                   "trajectory write failed");
-  store.MarkSaved(saved, failed);
-  Require(store.IsProjectDirty() &&
-              store.IsTrajectoryFileDirty(kTestTrajectoryUuid),
+  persistence.MarkSaved(saved, failed);
+  Require(persistence.IsProjectDirty(store.Snapshot()) &&
+              persistence.IsTrajectoryFileDirty(store.Snapshot(),
+                                                kTestTrajectoryUuid),
           "failed saves retained clean results");
-  store.MarkSaved(saved, {});
-  Require(!store.IsProjectDirty() &&
-              !store.IsTrajectoryFileDirty(kTestTrajectoryUuid),
+  persistence.MarkSaved(saved, {});
+  Require(!persistence.IsProjectDirty(store.Snapshot()) &&
+              !persistence.IsTrajectoryFileDirty(store.Snapshot(),
+                                                 kTestTrajectoryUuid),
           "successful retry did not clear dirty results");
 
-  store.MarkSaved(saved, {});
+  persistence.MarkSaved(saved, {});
   std::atomic<bool> clean{true};
   std::vector<std::thread> readers;
   for (int i = 0; i < 4; ++i) {
     readers.emplace_back([&] {
       for (int j = 0; j < 50; ++j) {
-        if (store.IsProjectDirty() ||
-            store.IsTrajectoryFileDirty(kTestTrajectoryUuid)) {
+        if (persistence.IsProjectDirty(store.Snapshot()) ||
+            persistence.IsTrajectoryFileDirty(store.Snapshot(),
+                                              kTestTrajectoryUuid)) {
           clean.store(false, std::memory_order_relaxed);
         }
       }
@@ -791,29 +1261,33 @@ void TestDirtyTracking() {
 
   auto invalid = saved;
   invalid.project = "not json";
-  store.MarkSaved(invalid, {});
-  Reject([&] { store.IsProjectDirty(); });
-  Reject([&] { store.IsProjectDirty(); });
+  persistence.MarkSaved(invalid, {});
+  Reject([&] { persistence.IsProjectDirty(store.Snapshot()); });
+  Reject([&] { persistence.IsProjectDirty(store.Snapshot()); });
   invalid = saved;
   invalid.trajectories.at(kTestTrajectoryUuid) = "not json";
-  store.MarkSaved(invalid, {});
-  Reject([&] { store.IsTrajectoryFileDirty(kTestTrajectoryUuid); });
-  Reject([&] { store.IsTrajectoryFileDirty(kTestTrajectoryUuid); });
-  store.MarkSaved(saved, {});
+  persistence.MarkSaved(invalid, {});
+  Reject([&] {
+    persistence.IsTrajectoryFileDirty(store.Snapshot(), kTestTrajectoryUuid);
+  });
+  Reject([&] {
+    persistence.IsTrajectoryFileDirty(store.Snapshot(), kTestTrajectoryUuid);
+  });
+  persistence.MarkSaved(saved, {});
 
   constexpr auto missingId = "00000000-0000-4000-8000-000000009001";
-  Require(!store.IsTrajectoryFileDirty(missingId),
+  Require(!persistence.IsTrajectoryFileDirty(store.Snapshot(), missingId),
           "unknown trajectory was marked dirty");
   auto additional = saved;
   additional.trajectories.emplace(
       missingId, additional.trajectories.at(kTestTrajectoryUuid));
-  store.MarkSaved(additional, {});
-  Require(store.IsTrajectoryFileDirty(missingId),
+  persistence.MarkSaved(additional, {});
+  Require(persistence.IsTrajectoryFileDirty(store.Snapshot(), missingId),
           "saved trajectory absent from the snapshot was not dirty");
   failed = {};
   failed.trajectoryErrors.emplace(missingId, "write failed");
-  store.MarkSaved(additional, failed);
-  Require(!store.IsTrajectoryFileDirty(missingId),
+  persistence.MarkSaved(additional, failed);
+  Require(!persistence.IsTrajectoryFileDirty(store.Snapshot(), missingId),
           "failed trajectory save retained an outdated dirty result");
 
   candidate = *store.Snapshot();
@@ -823,12 +1297,40 @@ void TestDirtyTracking() {
   candidate.trajectories =
       candidate.trajectories.set(kTestTrajectoryUuid, trajectory);
   store.Commit(std::move(candidate));
-  Require(store.IsProjectDirty() &&
-              store.IsTrajectoryFileDirty(kTestTrajectoryUuid),
+  Require(persistence.IsProjectDirty(store.Snapshot()) &&
+              persistence.IsTrajectoryFileDirty(store.Snapshot(),
+                                                kTestTrajectoryUuid),
           "reload fixture was not dirty");
-  store.Reload(saved);
-  Require(!store.IsProjectDirty() &&
-              !store.IsTrajectoryFileDirty(kTestTrajectoryUuid),
+  auto malformed = saved;
+  malformed.project = "not json";
+  const auto beforeReload = store.Snapshot();
+  const auto beforeReloadRevision = store.Revision();
+  Reject([&] { workspace::Reload(store, persistence, malformed); });
+  malformed = saved;
+  auto duplicateId = wpi::util::json::parse_or_throw(malformed.project);
+  duplicateId["uuid"] = kTestTrajectoryUuid;
+  malformed.project = duplicateId.to_string();
+  Reject([&] { workspace::Reload(store, persistence, malformed); });
+  Require(store.Snapshot() == beforeReload &&
+              store.Revision() == beforeReloadRevision &&
+              persistence.IsProjectDirty(store.Snapshot()),
+          "failed reload changed the session or saved baseline");
+  bool reloadNotified = false;
+  bool reloadWasClean = false;
+  const auto listener = store.Subscribe(
+      [&](const std::shared_ptr<const Document>& snapshot, std::uint64_t) {
+        reloadNotified = true;
+        reloadWasClean =
+            !persistence.IsProjectDirty(snapshot) &&
+            !persistence.IsTrajectoryFileDirty(snapshot, kTestTrajectoryUuid);
+      });
+  workspace::Reload(store, persistence, saved);
+  store.Unsubscribe(listener);
+  Require(reloadNotified && reloadWasClean &&
+              store.TakeNotificationErrors().empty() &&
+              !persistence.IsProjectDirty(store.Snapshot()) &&
+              !persistence.IsTrajectoryFileDirty(store.Snapshot(),
+                                                 kTestTrajectoryUuid),
           "reload retained outdated dirty results");
 
   const auto revision = store.Revision();
@@ -857,11 +1359,15 @@ void TestDirtyTracking() {
 void TestTrajectoryParameterDirtyTracking() {
   DocumentStore initial{MakeTestDocument()};
   auto document = *initial.Snapshot();
+  static_cast<DocumentContent&>(document) =
+      evaluation::MaterializeContent(document);
+  document.evaluation.trajectoryValues = {};
   auto trajectory = document.trajectories.at(kTestTrajectoryUuid);
   auto check = [&](bool dirty, const char* message) {
     document.trajectories =
         document.trajectories.set(kTestTrajectoryUuid, trajectory);
-    Require(document.AreTrajectoryParametersDirty(kTestTrajectoryUuid) == dirty,
+    Require(queries::AreTrajectoryParametersDirty(document,
+                                                  kTestTrajectoryUuid) == dirty,
             message);
   };
   check(true, "missing generation snapshot was not dirty");
@@ -958,12 +1464,15 @@ void TestTrajectoryParameterDirtyTracking() {
   document.trajectories =
       document.trajectories.set(kTestTrajectoryUuid, trajectory);
   DocumentStore store{document};
+  DocumentPersistence persistence;
   Require(!store.IsTrajectoryDirty(kTestTrajectoryUuid) &&
-              store.IsTrajectoryFileDirty(kTestTrajectoryUuid),
+              persistence.IsTrajectoryFileDirty(store.Snapshot(),
+                                                kTestTrajectoryUuid),
           "generation and saved-file dirty states were not independent");
-  store.MarkSaved(store.Serialize(), {});
+  persistence.MarkSaved(SerializeDocument(*store.Snapshot()), {});
   Require(!store.IsTrajectoryDirty(kTestTrajectoryUuid) &&
-              !store.IsTrajectoryFileDirty(kTestTrajectoryUuid),
+              !persistence.IsTrajectoryFileDirty(store.Snapshot(),
+                                                 kTestTrajectoryUuid),
           "saving changed generation parameter state");
   auto edited = *store.Snapshot();
   auto equivalent = edited.trajectories.at(kTestTrajectoryUuid);
@@ -971,9 +1480,10 @@ void TestTrajectoryParameterDirtyTracking() {
   edited.trajectories =
       edited.trajectories.set(kTestTrajectoryUuid, equivalent);
   store.Commit(std::move(edited));
-  Require(store.Snapshot()->CanGenerate(kTestTrajectoryUuid) &&
+  Require(queries::CanGenerate(*store.Snapshot(), kTestTrajectoryUuid) &&
               !store.IsTrajectoryDirty(kTestTrajectoryUuid) &&
-              store.IsTrajectoryFileDirty(kTestTrajectoryUuid),
+              persistence.IsTrajectoryFileDirty(store.Snapshot(),
+                                                kTestTrajectoryUuid),
           "equivalent expression changed generation parameter state");
   edited = *store.Snapshot();
   equivalent = edited.trajectories.at(kTestTrajectoryUuid);
@@ -981,16 +1491,178 @@ void TestTrajectoryParameterDirtyTracking() {
   edited.trajectories =
       edited.trajectories.set(kTestTrajectoryUuid, equivalent);
   store.Commit(std::move(edited));
-  Require(!store.Snapshot()->CanGenerate(kTestTrajectoryUuid) &&
+  Require(!queries::CanGenerate(*store.Snapshot(), kTestTrajectoryUuid) &&
               !store.IsTrajectoryDirty(kTestTrajectoryUuid),
           "parameter comparison unexpectedly validated an expression draft");
-  auto saved = store.Serialize();
+  auto saved = SerializeDocument(*store.Snapshot());
   saved.trajectories.at(kTestTrajectoryUuid) = "not json";
-  store.MarkSaved(saved, {});
+  persistence.MarkSaved(saved, {});
   Require(!store.IsTrajectoryDirty(kTestTrajectoryUuid),
           "generation parameter check parsed saved JSON");
-  Reject([&] { store.IsTrajectoryFileDirty(kTestTrajectoryUuid); });
+  Reject([&] {
+    persistence.IsTrajectoryFileDirty(store.Snapshot(), kTestTrajectoryUuid);
+  });
   Reject([&] { store.IsTrajectoryDirty("missing"); });
+}
+
+void TestGeneratedTrajectoryRebase() {
+  const auto makeGenerated = [](const DocumentStore& store,
+                                const std::string& id = kTestTrajectoryUuid) {
+    auto generated = evaluation::MaterializeTrajectory(*store.Snapshot(), id);
+    generated.snapshot = generated.params;
+    generated.config = store.Snapshot()->evaluation.config;
+    wpi::math::DifferentialSample start;
+    auto end = start;
+    end.time = wpi::units::second_t{1};
+    generated.output = TrajectoryOutput{};
+    generated.output->waypoints = {wpi::units::second_t{0},
+                                   wpi::units::second_t{1}};
+    generated.output->intervals = {1};
+    generated.output->splits = {0};
+    generated.output->trajectory =
+        std::optional<wpi::math::DifferentialTrajectory>{
+            wpi::math::DifferentialTrajectory{std::vector{start, end}}};
+    return generated;
+  };
+
+  auto document = MakeTestDocument();
+  auto trajectory = document.trajectories.at(kTestTrajectoryUuid);
+  EventMarker marker;
+  marker.uuid = kTestStartEventUuid;
+  marker.name = "start";
+  marker.from.target = kTestWaypointUuid;
+  marker.from.offset.source = "0 s";
+  trajectory.events.push_back(marker);
+  document.trajectories =
+      document.trajectories.set(trajectory.uuid, trajectory);
+  auto other = trajectory;
+  other.uuid = "00000000-0000-4000-8000-000000002010";
+  other.params.waypoints[0].uuid = "00000000-0000-4000-8000-000000002011";
+  other.params.waypoints[1].uuid = "00000000-0000-4000-8000-000000002012";
+  other.events.clear();
+  document.trajectories = document.trajectories.set(other.uuid, other);
+
+  DocumentStore parallel{document};
+  auto first = makeGenerated(parallel);
+  auto second = makeGenerated(parallel, other.uuid);
+  parallel.CommitGeneratedTrajectory(std::move(first));
+  parallel.CommitGeneratedTrajectory(std::move(second));
+  Require(parallel.Snapshot()->trajectories.at(kTestTrajectoryUuid).output &&
+              parallel.Snapshot()->trajectories.at(other.uuid).output,
+          "concurrent generation results could not both be accepted");
+
+  DocumentStore store{document, 1};
+  auto generated = makeGenerated(store);
+  generated.name = "generator must not overwrite edits";
+  auto edited = *store.Snapshot();
+  trajectory = edited.trajectories.at(kTestTrajectoryUuid);
+  trajectory.name = "renamed";
+  trajectory.params.waypoints.front().pose.source = "Pose(200 cm, 0 m, 0 rad)";
+  trajectory.events[0].name = "renamed event";
+  trajectory.events[0].from.target = WaypointBoundary::Last;
+  trajectory.events[0].from.offset.source = "invalid";
+  auto added = marker;
+  added.uuid = "00000000-0000-4000-8000-000000002013";
+  added.name = "added";
+  added.from.target = WaypointBoundary::First;
+  trajectory.events.push_back(added);
+  auto unresolved = added;
+  unresolved.uuid = "00000000-0000-4000-8000-000000002014";
+  unresolved.name = "disabled";
+  unresolved.enabled = false;
+  unresolved.from.target = "00000000-0000-4000-8000-000000002015";
+  unresolved.from.targetTime = wpi::units::second_t{9};
+  trajectory.events.push_back(unresolved);
+  other = edited.trajectories.at(other.uuid);
+  other.params.waypoints.front().pose.source = "Pose(5 m, 0 m, 0 rad)";
+  edited.trajectories = edited.trajectories.set(trajectory.uuid, trajectory);
+  edited.trajectories = edited.trajectories.set(other.uuid, other);
+  store.Commit(std::move(edited));
+  store.UpdateVariables(store.Snapshot()->variablesSource +
+                        "\nunused: Length = 9 m;\n");
+  Require(!queries::CanGenerate(*store.Snapshot(), kTestTrajectoryUuid),
+          "invalid event draft did not block a new generation");
+  store.CommitGeneratedTrajectory(std::move(generated));
+  const auto& accepted = store.Snapshot()->trajectories.at(kTestTrajectoryUuid);
+  Require(accepted.name == "renamed" &&
+              accepted.params.waypoints.front().pose.source ==
+                  "Pose(200 cm, 0 m, 0 rad)" &&
+              accepted.output && accepted.snapshot &&
+              accepted.events.size() == 3 &&
+              accepted.events[0].name == "renamed event" &&
+              accepted.events[0].from.offset.source == "invalid" &&
+              accepted.events[0].from.targetTime == wpi::units::second_t{1} &&
+              accepted.events[1].from.targetTime == wpi::units::second_t{0} &&
+              !accepted.events[2].from.targetTime &&
+              store.Snapshot()
+                      ->trajectories.at(other.uuid)
+                      .params.waypoints.front()
+                      .pose.source == "Pose(5 m, 0 m, 0 rad)",
+          "generation did not preserve unrelated edits and update event times");
+  const auto restored =
+      DeserializeDocument(SerializeDocument(*store.Snapshot()));
+  const auto& restoredTrajectory =
+      restored.trajectories.at(kTestTrajectoryUuid);
+  Require(restoredTrajectory.output && restoredTrajectory.name == "renamed" &&
+              restoredTrajectory.events[0].from.targetTime ==
+                  wpi::units::second_t{1} &&
+              restored.trajectories.at(other.uuid)
+                      .params.waypoints.front()
+                      .pose.source == "Pose(5 m, 0 m, 0 rad)",
+          "rebased generation did not serialize with the current edits");
+  Require(store.Undo() &&
+              !store.Snapshot()->trajectories.at(kTestTrajectoryUuid).output &&
+              store.Redo() &&
+              store.Snapshot()->trajectories.at(kTestTrajectoryUuid).output,
+          "rebased generation was not recorded in history");
+
+  DocumentStore changedParameters{MakeTestDocument()};
+  auto staleParameters = makeGenerated(changedParameters);
+  auto parameterEdit = *changedParameters.Snapshot();
+  trajectory = parameterEdit.trajectories.at(kTestTrajectoryUuid);
+  trajectory.params.waypoints.front().pose.source = "Pose(4 m, 0 m, 0 rad)";
+  parameterEdit.trajectories =
+      parameterEdit.trajectories.set(trajectory.uuid, trajectory);
+  changedParameters.Commit(std::move(parameterEdit));
+  const auto parameterRevision = changedParameters.Revision();
+  Reject([&] { changedParameters.CommitGeneratedTrajectory(staleParameters); });
+  Require(changedParameters.Revision() == parameterRevision &&
+              !changedParameters.Snapshot()
+                   ->trajectories.at(kTestTrajectoryUuid)
+                   .output,
+          "rejected stale parameters changed the session");
+  Require(changedParameters.Undo(), "parameter edit could not be undone");
+  changedParameters.CommitGeneratedTrajectory(std::move(staleParameters));
+  Require(changedParameters.Snapshot()
+              ->trajectories.at(kTestTrajectoryUuid)
+              .output.has_value(),
+          "generation did not accept reverted parameters");
+
+  DocumentStore changedConfig{MakeTestDocument()};
+  auto staleConfig = makeGenerated(changedConfig);
+  auto source = changedConfig.Snapshot()->variablesSource;
+  source.replace(source.find("5 kg"), 4, "7 kg");
+  changedConfig.UpdateVariables(source);
+  Reject([&] { changedConfig.CommitGeneratedTrajectory(staleConfig); });
+
+  DocumentStore invalidInputs{MakeTestDocument()};
+  auto cachedInputs = makeGenerated(invalidInputs);
+  auto invalidEdit = *invalidInputs.Snapshot();
+  trajectory = invalidEdit.trajectories.at(kTestTrajectoryUuid);
+  trajectory.params.waypoints.front().pose.source = "invalid";
+  invalidEdit.trajectories =
+      invalidEdit.trajectories.set(trajectory.uuid, trajectory);
+  invalidInputs.Commit(std::move(invalidEdit));
+  Reject([&] { invalidInputs.CommitGeneratedTrajectory(cachedInputs); });
+
+  DocumentStore invalidResult{MakeTestDocument()};
+  auto inconsistent = makeGenerated(invalidResult);
+  inconsistent.params.waypoints.front().pose.source = "Pose(5 m, 0 m, 0 rad)";
+  Reject([&] { invalidResult.CommitGeneratedTrajectory(inconsistent); });
+  auto badTimes = makeGenerated(invalidResult);
+  badTimes.output->waypoints.push_back(wpi::units::second_t{2});
+  badTimes.output->intervals.push_back(1);
+  Reject([&] { invalidResult.CommitGeneratedTrajectory(badTimes); });
 }
 
 void TestTrajectoryConfigDirtyTracking() {
@@ -1000,9 +1672,10 @@ void TestTrajectoryConfigDirtyTracking() {
           "missing generation config was treated as clean");
 
   auto document = *store.Snapshot();
-  auto trajectory = document.trajectories.at(kTestTrajectoryUuid);
+  auto trajectory =
+      evaluation::MaterializeTrajectory(document, kTestTrajectoryUuid);
   trajectory.snapshot = trajectory.params;
-  trajectory.config = document.project.config;
+  trajectory.config = document.evaluation.config;
   document.trajectories =
       document.trajectories.set(kTestTrajectoryUuid, trajectory);
   store.Commit(document);
@@ -1011,7 +1684,8 @@ void TestTrajectoryConfigDirtyTracking() {
               !store.AreTrajectoryGenerationInputsDirty(kTestTrajectoryUuid),
           "matching generation inputs were dirty");
 
-  auto generated = store.Snapshot()->trajectories.at(kTestTrajectoryUuid);
+  auto generated =
+      evaluation::MaterializeTrajectory(*store.Snapshot(), kTestTrajectoryUuid);
   wpi::math::DifferentialSample start;
   auto end = start;
   end.time = wpi::units::second_t{1};
@@ -1027,13 +1701,13 @@ void TestTrajectoryConfigDirtyTracking() {
   mismatched.config->mass = wpi::units::kilogram_t{6};
   bool rejectedConfig = false;
   try {
-    store.CommitGeneratedTrajectory(mismatched, store.Revision());
+    store.CommitGeneratedTrajectory(mismatched);
   } catch (const std::invalid_argument& error) {
     rejectedConfig = std::string{error.what()} ==
                      "generated trajectory does not match inputs";
   }
   Require(rejectedConfig, "generated trajectory accepted a mismatched config");
-  store.CommitGeneratedTrajectory(std::move(generated), store.Revision());
+  store.CommitGeneratedTrajectory(std::move(generated));
   Require(!store.AreTrajectoryGenerationInputsDirty(kTestTrajectoryUuid),
           "accepted generated trajectory did not remain clean");
 
@@ -1058,7 +1732,7 @@ void TestTrajectoryConfigDirtyTracking() {
   Require(!store.IsTrajectoryDirty(kTestTrajectoryUuid) &&
               !store.IsTrajectoryConfigDirty(kTestTrajectoryUuid) &&
               store.AreTrajectoryGenerationInputsDirty(kTestTrajectoryUuid) &&
-              !store.Snapshot()->CanGenerate(kTestTrajectoryUuid),
+              !queries::CanGenerate(*store.Snapshot(), kTestTrajectoryUuid),
           "invalid trajectory draft appeared ready for generation");
   Require(store.Undo(), "invalid trajectory edit could not be undone");
 
@@ -1068,7 +1742,7 @@ void TestTrajectoryConfigDirtyTracking() {
   Require(!store.IsTrajectoryDirty(kTestTrajectoryUuid) &&
               store.IsTrajectoryConfigDirty(kTestTrajectoryUuid) &&
               store.AreTrajectoryGenerationInputsDirty(kTestTrajectoryUuid) &&
-              store.Snapshot()->CanGenerate(kTestTrajectoryUuid),
+              queries::CanGenerate(*store.Snapshot(), kTestTrajectoryUuid),
           "config change did not mark generation inputs dirty");
   Require(store.Undo() && !store.IsTrajectoryConfigDirty(kTestTrajectoryUuid) &&
               !store.AreTrajectoryGenerationInputsDirty(kTestTrajectoryUuid),
@@ -1084,24 +1758,25 @@ void TestTrajectoryConfigDirtyTracking() {
 
   source.replace(source.find("(5 kg)"), 6, "-5 kg");
   store.UpdateVariables(source);
-  Require(!store.Snapshot()->configValid &&
-              store.Snapshot()->project.config->mass.value() == 5 &&
+  Require(!store.Snapshot()->evaluation.configValid &&
+              store.Snapshot()->evaluation.config->mass.value() == 5 &&
               store.IsTrajectoryConfigDirty(kTestTrajectoryUuid) &&
               store.AreTrajectoryGenerationInputsDirty(kTestTrajectoryUuid) &&
-              !store.Snapshot()->CanGenerate(kTestTrajectoryUuid),
+              !queries::CanGenerate(*store.Snapshot(), kTestTrajectoryUuid),
           "invalid config reused a stale clean result");
   source.replace(source.find("-5 kg"), 5, "missing");
   store.UpdateVariables(source);
-  Require(!store.Snapshot()->variablesValid &&
+  Require(!store.Snapshot()->evaluation.variablesValid &&
               store.IsTrajectoryConfigDirty(kTestTrajectoryUuid) &&
               store.AreTrajectoryGenerationInputsDirty(kTestTrajectoryUuid),
           "invalid variables reused a stale clean config");
 
   document = *store.Snapshot();
-  document.variablesValid = true;
-  document.configValid = true;
+  document.evaluation.variablesValid = true;
+  document.evaluation.configValid = true;
   document.project.config.reset();
-  Require(document.IsTrajectoryConfigDirty(kTestTrajectoryUuid),
+  document.evaluation.config.reset();
+  Require(queries::IsTrajectoryConfigDirty(document, kTestTrajectoryUuid),
           "missing current config was treated as clean");
   Reject([&] { store.IsTrajectoryConfigDirty("missing"); });
   Reject([&] { store.AreTrajectoryGenerationInputsDirty("missing"); });
@@ -1111,7 +1786,7 @@ void TestRobotConfigComparison() {
   DocumentStore store{MakeTestDocument()};
   auto document = *store.Snapshot();
   auto trajectory = document.trajectories.at(kTestTrajectoryUuid);
-  const auto baseline = *document.project.config;
+  const auto baseline = *document.evaluation.config;
   trajectory.config = baseline;
   document.trajectories =
       document.trajectories.set(kTestTrajectoryUuid, trajectory);
@@ -1142,12 +1817,12 @@ void TestRobotConfigComparison() {
     auto changed = baseline;
     mutate(changed);
     document.project.config = changed;
-    Require(document.IsTrajectoryConfigDirty(kTestTrajectoryUuid) &&
+    Require(queries::IsTrajectoryConfigDirty(document, kTestTrajectoryUuid) &&
                 wpi::util::json{baseline} != wpi::util::json{changed},
             "changed robot config field was ignored");
   }
   document.project.config = baseline;
-  Require(!document.IsTrajectoryConfigDirty(kTestTrajectoryUuid),
+  Require(!queries::IsTrajectoryConfigDirty(document, kTestTrajectoryUuid),
           "identical robot configs differed");
 
   auto swerve = baseline;
@@ -1197,22 +1872,27 @@ void TestFiles(const std::filesystem::path& buildDirectory) {
   DocumentFiles files{project, {{kTestTrajectoryUuid, trajectory}}, variables};
   WriteDocumentFileAtomically(variables, kConfigSource);
   DocumentStore store{MakeTestDocument()};
-  Require(store.SaveFiles(files).Success() && !store.IsVariablesDirty(),
+  DocumentPersistence persistence;
+  Require(persistence.SaveFiles(store.Snapshot(), files).Success() &&
+              !persistence.IsVariablesDirty(store.Snapshot()),
           "standalone variables were not saved");
   store.UpdateVariables("broken: Length = ;");
-  Require(store.SaveFiles(files).Success() && !store.IsVariablesDirty(),
+  Require(persistence.SaveFiles(store.Snapshot(), files).Success() &&
+              !persistence.IsVariablesDirty(store.Snapshot()),
           "invalid variables draft could not be saved");
   DocumentStore reloaded{MakeTestDocument()};
-  reloaded.ReloadFiles(files);
-  Require(!reloaded.Snapshot()->variablesValid &&
+  DocumentPersistence reloadedPersistence;
+  workspace::ReloadFiles(reloaded, reloadedPersistence, files);
+  Require(!reloaded.Snapshot()->evaluation.variablesValid &&
               reloaded.Snapshot()->variablesSource == "broken: Length = ;",
           "reload lost the authoritative invalid draft");
   std::filesystem::remove(variables);
-  const auto result = store.SaveFiles(files);
+  const auto result = persistence.SaveFiles(store.Snapshot(), files);
   Require(result.variablesError && !result.Success() &&
-              store.IsVariablesDirty() && !std::filesystem::exists(variables),
+              persistence.IsVariablesDirty(store.Snapshot()) &&
+              !std::filesystem::exists(variables),
           "missing variables file was silently recreated");
-  Reject([&] { reloaded.ReloadFiles(files); });
+  Reject([&] { workspace::ReloadFiles(reloaded, reloadedPersistence, files); });
   Reject([&] { ResolveVariablesFile(project, "../outside.chex"); });
   Reject([&] { ResolveVariablesFile(project, "wrong.txt"); });
   const auto outside = buildDirectory / "v4-outside";
@@ -1288,7 +1968,8 @@ void TestStableCodegenOrdering() {
   for (const auto* variable : expected) {
     expectedIds.push_back(variable->definition.id);
   }
-  std::reverse(reversed.variables.begin(), reversed.variables.end());
+  std::reverse(reversed.evaluation.variables.begin(),
+               reversed.evaluation.variables.end());
   const auto actual = codegen::detail::OrderedVariables(reversed);
   Require(actual.size() == expectedIds.size(),
           "variable codegen ordering changed the variable count");
@@ -1314,6 +1995,7 @@ void BenchmarkEvaluation() {
         document.trajectories.set(id, std::move(trajectory));
   }
   DocumentStore store{document};
+  DocumentPersistence persistence;
   constexpr int iterations = 10;
   auto measure = [&](auto operation) {
     const auto start = std::chrono::steady_clock::now();
@@ -1342,28 +2024,29 @@ void BenchmarkEvaluation() {
   const auto noOpMs = measure([&](int) { store.Commit(*store.Snapshot()); });
   Require(store.Revision() == revision, "no-op benchmark changed the document");
   const auto serializeMs = measure([&](int) {
-    Require(store.Serialize().trajectories.size() == 101,
+    Require(SerializeDocument(*store.Snapshot()).trajectories.size() == 101,
             "serialized benchmark lost trajectories");
   });
-  store.MarkSaved(store.Serialize(), {});
+  persistence.MarkSaved(SerializeDocument(*store.Snapshot()), {});
   std::size_t dirtyCount = 0;
   const auto dirtyMs = measure([&](int) {
-    dirtyCount += store.IsProjectDirty();
+    dirtyCount += persistence.IsProjectDirty(store.Snapshot());
     for (const auto& [id, trajectory] : store.Snapshot()->trajectories) {
-      dirtyCount += store.IsTrajectoryFileDirty(id);
+      dirtyCount += persistence.IsTrajectoryFileDirty(store.Snapshot(), id);
     }
   });
   Require(dirtyCount == 0, "freshly saved benchmark document is dirty");
   auto generated = *store.Snapshot();
   for (const auto& [id, trajectory] : store.Snapshot()->trajectories) {
-    auto withSnapshot = trajectory;
+    auto withSnapshot =
+        evaluation::MaterializeTrajectory(*store.Snapshot(), id);
     withSnapshot.snapshot = withSnapshot.params;
     generated.trajectories =
         generated.trajectories.set(id, std::move(withSnapshot));
   }
   const auto parametersMs = measure([&](int) {
     for (const auto& [id, trajectory] : generated.trajectories) {
-      dirtyCount += generated.AreTrajectoryParametersDirty(id);
+      dirtyCount += queries::AreTrajectoryParametersDirty(generated, id);
     }
   });
   Require(dirtyCount == 0, "matching benchmark parameters are dirty");
@@ -1389,11 +2072,16 @@ int main(int argc, char** argv) {
       TestDirtyTracking();
       TestTrajectoryParameterDirtyTracking();
       TestTrajectoryConfigDirtyTracking();
+      TestGeneratedTrajectoryRebase();
       TestRobotConfigComparison();
       return 0;
     }
     Require(argc == 2, "expected build directory");
     TestCompactHistory();
+    TestComponentBoundaries();
+    TestSessionPublication();
+    TestConstraintEvaluationHistory();
+    TestEvaluationProjection();
     TestEvaluationHistory();
     TestPublicationAndDraftHistory();
     TestActiveInputsAndIdentity();

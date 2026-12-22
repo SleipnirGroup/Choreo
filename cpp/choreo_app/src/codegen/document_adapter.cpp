@@ -8,7 +8,7 @@
 namespace choreo::document::codegen::detail {
 
 std::vector<const Trajectory*> CodegenTrajectories(const Document& document) {
-  if (!document.variablesValid || !document.configValid) {
+  if (!document.evaluation.variablesValid || !document.evaluation.configValid) {
     throw std::invalid_argument(
         "variable code generation requires valid variables and config");
   }

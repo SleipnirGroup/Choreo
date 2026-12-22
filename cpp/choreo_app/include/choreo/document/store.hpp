@@ -3,19 +3,23 @@
 #pragma once
 
 #include <memory>
+#include <optional>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include <choreo/expression/evaluation/variable_document.hpp>
-#include <immer/map.hpp>
 
-#include "choreo/document/document.hpp"
+#include "choreo/document/document_content.hpp"
 
 namespace choreo::document {
 
+namespace evaluation {
 namespace detail {
 struct DocumentEvaluationCache;
-}
+class TrajectoryValues;
+}  // namespace detail
+}  // namespace evaluation
 
 struct EvaluationDiagnostic {
   std::string objectId;
@@ -23,11 +27,9 @@ struct EvaluationDiagnostic {
   std::string message;
 };
 
-class Document {
- public:
-  Project project;
-  immer::map<std::string, Trajectory> trajectories;
-  std::string variablesSource;
+namespace evaluation {
+
+struct State {
   wpilib::expression::EvaluationContext context;
   std::vector<wpilib::expression::VariableInfo> variables;
   std::vector<wpilib::expression::VariableDocumentDeclaration>
@@ -36,14 +38,21 @@ class Document {
   bool variablesValid = false;
   bool configValid = false;
 
-  bool CanGenerate(const std::string& trajectoryId) const;
-  bool AreTrajectoryParametersDirty(const std::string& trajectoryId) const;
-  bool IsTrajectoryConfigDirty(const std::string& trajectoryId) const;
-  bool AreTrajectoryGenerationInputsDirty(
-      const std::string& trajectoryId) const;
+  std::optional<RobotConfig> config;
+  immer::map<std::string, std::shared_ptr<const detail::TrajectoryValues>>
+      trajectoryValues;
+  std::shared_ptr<const detail::DocumentEvaluationCache> cache;
+};
 
-  // Evaluation-owned bookkeeping, rebuilt from the prior published snapshot.
-  std::shared_ptr<const detail::DocumentEvaluationCache> evaluationCache;
+}  // namespace evaluation
+
+class Document : public DocumentContent {
+ public:
+  Document() = default;
+  explicit Document(DocumentContent content)
+      : DocumentContent{std::move(content)} {}
+
+  evaluation::State evaluation;
 };
 
 }  // namespace choreo::document

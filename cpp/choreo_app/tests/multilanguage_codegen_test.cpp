@@ -66,9 +66,9 @@ struct Workspace {
 
 void TestGenericDispatch() {
   Workspace workspace;
-  choreo::document::DocumentStore store{MakeTestDocument()};
+  choreo::document::session::DocumentStore store{MakeTestDocument()};
   auto document = *store.Snapshot();
-  Require(document.variablesValid && document.configValid,
+  Require(document.evaluation.variablesValid && document.evaluation.configValid,
           "test document did not evaluate successfully");
 
   choreo::document::CodeGenConfig config;

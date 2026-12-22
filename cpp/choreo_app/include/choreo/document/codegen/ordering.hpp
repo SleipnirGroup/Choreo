@@ -13,8 +13,8 @@ namespace choreo::document::codegen::detail {
 inline std::vector<const wpilib::expression::VariableInfo*> OrderedVariables(
     const Document& document) {
   std::vector<const wpilib::expression::VariableInfo*> result;
-  result.reserve(document.variables.size());
-  for (const auto& variable : document.variables) {
+  result.reserve(document.evaluation.variables.size());
+  for (const auto& variable : document.evaluation.variables) {
     result.push_back(&variable);
   }
   std::sort(result.begin(), result.end(),

@@ -32,7 +32,19 @@ class EvaluationError : public std::invalid_argument {
   std::string field_;
 };
 
+// A snapshot supplies its initial context; raw content starts with a new one.
 Document EvaluateDocument(const Document& document);
+Document EvaluateDocument(const DocumentContent& document);
+Document EvaluateDocumentIncremental(const DocumentContent& document,
+                                     const Document& previous);
+
+// Materialize the persisted caches for consumers of the v4 document models.
+Project MaterializeProject(const Document& document);
+Trajectory MaterializeTrajectory(const Document& document,
+                                 const std::string& trajectoryId);
+Parameters MaterializeParameters(const Document& document,
+                                 const std::string& trajectoryId);
+DocumentContent MaterializeContent(const Document& document);
 
 template <typename Dimension>
 struct RuntimeDimension;

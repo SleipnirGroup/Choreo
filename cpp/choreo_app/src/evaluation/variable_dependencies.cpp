@@ -56,7 +56,7 @@ VariableDependencies::VariableDependencies(
 std::optional<VariableDependencies> VariableDependencies::Create(
     const Document& previous, const std::string& source,
     const VariableDocument& current) {
-  const auto& old = previous.variableDeclarations;
+  const auto& old = previous.evaluation.variableDeclarations;
   const auto oldMask = MaskExpressions(previous.variablesSource, old);
   const auto newMask = MaskExpressions(source, current.declarations);
   if (!oldMask || !newMask || *oldMask != *newMask ||
@@ -98,7 +98,7 @@ std::optional<VariableDependencies> VariableDependencies::Create(
         }
       }
     };
-    addDependents(previous.context, oldIds, oldPaths);
+    addDependents(previous.evaluation.context, oldIds, oldPaths);
     addDependents(current.context, newIds, newPaths);
   }
 
@@ -106,12 +106,13 @@ std::optional<VariableDependencies> VariableDependencies::Create(
   for (const auto& path : changed) {
     changedIds.insert(oldIds.at(path));
   }
-  return VariableDependencies{previous.context, std::move(changedIds)};
+  return VariableDependencies{previous.evaluation.context,
+                              std::move(changedIds)};
 }
 
 bool VariableDependencies::CanReuseConfig(const Document& previous) const {
   return std::ranges::none_of(
-      previous.variableDeclarations, [&](const auto& d) {
+      previous.evaluation.variableDeclarations, [&](const auto& d) {
         return (d.namespace_path == "config" ||
                 d.namespace_path.starts_with("config.")) &&
                changedIds_.contains(d.id);
