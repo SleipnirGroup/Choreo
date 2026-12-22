@@ -61,8 +61,7 @@ void RequireMatchingDriveType(const Document& document,
 void RequireMatchingGenerationInputs(const Document& document,
                                      const Trajectory& original,
                                      const Trajectory& trajectory) {
-  if (wpi::util::json{*trajectory.config} !=
-          wpi::util::json{*document.project.config} ||
+  if (*trajectory.config != *document.project.config ||
       wpi::util::json{*trajectory.snapshot} !=
           wpi::util::json{original.params} ||
       trajectory.events.size() != original.events.size()) {

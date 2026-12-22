@@ -48,9 +48,15 @@ concurrent external edits.
 with its generation snapshot. It ignores expression spelling, disabled
 constraints, and inactive split and interval settings. A missing snapshot,
 unavailable active value, or unresolved active constraint is dirty; an unknown
-trajectory ID is an error. This parameter comparison does not establish full
-output freshness: callers must also account for config changes and generation
-validity, including diagnostics on expressions with stale cached values.
+trajectory ID is an error. `IsTrajectoryConfigDirty` separately compares the
+current evaluated robot config with the trajectory's generation config. It
+reports dirty if either config is missing or the current variables or config are
+invalid, even when a previous valid config remains cached.
+`AreTrajectoryGenerationInputsDirty` combines both checks with generation
+validity, including diagnostics on expressions with stale cached values. It
+can signal that regeneration is needed, while `CanGenerate` indicates whether
+current inputs permit it. These checks do not establish full output freshness
+or validate event timing.
 
 Saved-file tracking is separate: use `IsTrajectoryFileDirty` for trajectory
 files and `IsProjectDirty` and `IsVariablesDirty` for their respective files.

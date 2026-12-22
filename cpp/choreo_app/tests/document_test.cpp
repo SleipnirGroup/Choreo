@@ -831,6 +831,201 @@ void TestTrajectoryParameterDirtyTracking() {
   Reject([&] { store.IsTrajectoryDirty("missing"); });
 }
 
+void TestTrajectoryConfigDirtyTracking() {
+  DocumentStore store{MakeTestDocument()};
+  Require(store.IsTrajectoryConfigDirty(kTestTrajectoryUuid) &&
+              store.AreTrajectoryGenerationInputsDirty(kTestTrajectoryUuid),
+          "missing generation config was treated as clean");
+
+  auto document = *store.Snapshot();
+  auto trajectory = document.trajectories.at(kTestTrajectoryUuid);
+  trajectory.snapshot = trajectory.params;
+  trajectory.config = document.project.config;
+  document.trajectories =
+      document.trajectories.set(kTestTrajectoryUuid, trajectory);
+  store.Commit(document);
+  Require(!store.IsTrajectoryDirty(kTestTrajectoryUuid) &&
+              !store.IsTrajectoryConfigDirty(kTestTrajectoryUuid) &&
+              !store.AreTrajectoryGenerationInputsDirty(kTestTrajectoryUuid),
+          "matching generation inputs were dirty");
+
+  auto generated = store.Snapshot()->trajectories.at(kTestTrajectoryUuid);
+  wpi::math::DifferentialSample start;
+  auto end = start;
+  end.time = wpi::units::second_t{1};
+  generated.output = TrajectoryOutput{};
+  generated.output->waypoints = {wpi::units::second_t{0},
+                                 wpi::units::second_t{1}};
+  generated.output->intervals = {1};
+  generated.output->splits = {0};
+  generated.output->trajectory =
+      std::optional<wpi::math::DifferentialTrajectory>{
+          wpi::math::DifferentialTrajectory{std::vector{start, end}}};
+  auto mismatched = generated;
+  mismatched.config->mass = wpi::units::kilogram_t{6};
+  bool rejectedConfig = false;
+  try {
+    store.CommitGeneratedTrajectory(mismatched, store.Revision());
+  } catch (const std::invalid_argument& error) {
+    rejectedConfig = std::string{error.what()} ==
+                     "generated trajectory does not match inputs";
+  }
+  Require(rejectedConfig, "generated trajectory accepted a mismatched config");
+  store.CommitGeneratedTrajectory(std::move(generated), store.Revision());
+  Require(!store.AreTrajectoryGenerationInputsDirty(kTestTrajectoryUuid),
+          "accepted generated trajectory did not remain clean");
+
+  auto edited = *store.Snapshot();
+  trajectory = edited.trajectories.at(kTestTrajectoryUuid);
+  trajectory.params.waypoints.front().pose.source = "Pose(4 m, 0 m, 0 rad)";
+  edited.trajectories =
+      edited.trajectories.set(kTestTrajectoryUuid, trajectory);
+  store.Commit(std::move(edited));
+  Require(store.IsTrajectoryDirty(kTestTrajectoryUuid) &&
+              !store.IsTrajectoryConfigDirty(kTestTrajectoryUuid) &&
+              store.AreTrajectoryGenerationInputsDirty(kTestTrajectoryUuid),
+          "parameter change was not independent of config changes");
+  Require(store.Undo(), "parameter edit could not be undone");
+
+  edited = *store.Snapshot();
+  trajectory = edited.trajectories.at(kTestTrajectoryUuid);
+  trajectory.params.waypoints.front().pose.source = "invalid";
+  edited.trajectories =
+      edited.trajectories.set(kTestTrajectoryUuid, trajectory);
+  store.Commit(std::move(edited));
+  Require(!store.IsTrajectoryDirty(kTestTrajectoryUuid) &&
+              !store.IsTrajectoryConfigDirty(kTestTrajectoryUuid) &&
+              store.AreTrajectoryGenerationInputsDirty(kTestTrajectoryUuid) &&
+              !store.Snapshot()->CanGenerate(kTestTrajectoryUuid),
+          "invalid trajectory draft appeared ready for generation");
+  Require(store.Undo(), "invalid trajectory edit could not be undone");
+
+  auto source = store.Snapshot()->variablesSource;
+  source.replace(source.find("5 kg"), 4, "7 kg");
+  store.UpdateVariables(source);
+  Require(!store.IsTrajectoryDirty(kTestTrajectoryUuid) &&
+              store.IsTrajectoryConfigDirty(kTestTrajectoryUuid) &&
+              store.AreTrajectoryGenerationInputsDirty(kTestTrajectoryUuid) &&
+              store.Snapshot()->CanGenerate(kTestTrajectoryUuid),
+          "config change did not mark generation inputs dirty");
+  Require(store.Undo() && !store.IsTrajectoryConfigDirty(kTestTrajectoryUuid) &&
+              !store.AreTrajectoryGenerationInputsDirty(kTestTrajectoryUuid),
+          "undo did not restore clean config inputs");
+  Require(store.Redo() && store.IsTrajectoryConfigDirty(kTestTrajectoryUuid),
+          "redo did not restore dirty config inputs");
+
+  source.replace(source.find("7 kg"), 4, "(5 kg)");
+  store.UpdateVariables(source);
+  Require(!store.IsTrajectoryConfigDirty(kTestTrajectoryUuid) &&
+              !store.AreTrajectoryGenerationInputsDirty(kTestTrajectoryUuid),
+          "equivalent evaluated config was dirty");
+
+  source.replace(source.find("(5 kg)"), 6, "-5 kg");
+  store.UpdateVariables(source);
+  Require(!store.Snapshot()->configValid &&
+              store.Snapshot()->project.config->mass.value() == 5 &&
+              store.IsTrajectoryConfigDirty(kTestTrajectoryUuid) &&
+              store.AreTrajectoryGenerationInputsDirty(kTestTrajectoryUuid) &&
+              !store.Snapshot()->CanGenerate(kTestTrajectoryUuid),
+          "invalid config reused a stale clean result");
+  source.replace(source.find("-5 kg"), 5, "missing");
+  store.UpdateVariables(source);
+  Require(!store.Snapshot()->variablesValid &&
+              store.IsTrajectoryConfigDirty(kTestTrajectoryUuid) &&
+              store.AreTrajectoryGenerationInputsDirty(kTestTrajectoryUuid),
+          "invalid variables reused a stale clean config");
+
+  document = *store.Snapshot();
+  document.variablesValid = true;
+  document.configValid = true;
+  document.project.config.reset();
+  Require(document.IsTrajectoryConfigDirty(kTestTrajectoryUuid),
+          "missing current config was treated as clean");
+  Reject([&] { store.IsTrajectoryConfigDirty("missing"); });
+  Reject([&] { store.AreTrajectoryGenerationInputsDirty("missing"); });
+}
+
+void TestRobotConfigComparison() {
+  DocumentStore store{MakeTestDocument()};
+  auto document = *store.Snapshot();
+  auto trajectory = document.trajectories.at(kTestTrajectoryUuid);
+  const auto baseline = *document.project.config;
+  trajectory.config = baseline;
+  document.trajectories =
+      document.trajectories.set(kTestTrajectoryUuid, trajectory);
+
+  using Mutator = void (*)(RobotConfig&);
+  const std::vector<Mutator> mutations{
+      [](auto& c) { c.mass = wpi::units::kilogram_t{6}; },
+      [](auto& c) { c.inertia = wpi::units::kilogram_square_meter_t{4}; },
+      [](auto& c) { c.gearing = 7; },
+      [](auto& c) { c.radius = wpi::units::meter_t{0.06}; },
+      [](auto& c) { c.cof = 1.1; },
+      [](auto& c) {
+        c.wheels.differential->trackwidth = wpi::units::meter_t{0.6};
+      },
+      [](auto& c) {
+        auto vertices = c.bumpers.vertices();
+        vertices[1] = wpi::math::Translation2d{wpi::units::meter_t{2},
+                                               wpi::units::meter_t{0}};
+        c.bumpers = wpi::math::Polygon2d{std::move(vertices)};
+      },
+      [](auto& c) { c.motor.freeSpeed = wpi::units::radians_per_second_t{7}; },
+      [](auto& c) { c.motor.stallTorque = wpi::units::newton_meter_t{2}; },
+      [](auto& c) { c.motor.kT = dimension::TorqueConstant::Value{0.03}; },
+      [](auto& c) { c.motor.kV = dimension::BackEmfConstant::Value{0.03}; },
+      [](auto& c) { c.motor.supplyLimit = wpi::units::ampere_t{41}; },
+      [](auto& c) { c.motor.statorLimit = wpi::units::ampere_t{61}; }};
+  for (const auto mutate : mutations) {
+    auto changed = baseline;
+    mutate(changed);
+    document.project.config = changed;
+    Require(document.IsTrajectoryConfigDirty(kTestTrajectoryUuid) &&
+                wpi::util::json{baseline} != wpi::util::json{changed},
+            "changed robot config field was ignored");
+  }
+  document.project.config = baseline;
+  Require(!document.IsTrajectoryConfigDirty(kTestTrajectoryUuid),
+          "identical robot configs differed");
+
+  auto swerve = baseline;
+  swerve.driveType = DriveType::Swerve;
+  swerve.wheels.differential.reset();
+  swerve.wheels.swerve = SwerveWheels{baseline.bumpers};
+  auto changed = swerve;
+  auto vertices = changed.wheels.swerve->positions.vertices();
+  vertices[1] =
+      wpi::math::Translation2d{wpi::units::meter_t{2}, wpi::units::meter_t{0}};
+  changed.wheels.swerve->positions = wpi::math::Polygon2d{std::move(vertices)};
+  Require(swerve == swerve && swerve != changed && baseline != swerve,
+          "swerve wheel changes were ignored");
+
+  auto mecanum = baseline;
+  mecanum.driveType = DriveType::Mecanum;
+  mecanum.wheels.differential.reset();
+  mecanum.wheels.mecanum = MecanumWheels{wpi::math::Rectangle2d{
+      wpi::math::Pose2d{}, wpi::units::meter_t{1}, wpi::units::meter_t{2}}};
+  changed = mecanum;
+  const std::vector<wpi::math::Rectangle2d> rectangles{
+      {wpi::math::Pose2d{wpi::units::meter_t{1}, wpi::units::meter_t{0},
+                         wpi::math::Rotation2d{}},
+       wpi::units::meter_t{1}, wpi::units::meter_t{2}},
+      {wpi::math::Pose2d{wpi::units::meter_t{0}, wpi::units::meter_t{1},
+                         wpi::math::Rotation2d{}},
+       wpi::units::meter_t{1}, wpi::units::meter_t{2}},
+      {wpi::math::Pose2d{wpi::units::meter_t{0}, wpi::units::meter_t{0},
+                         wpi::math::Rotation2d{wpi::units::radian_t{0.1}}},
+       wpi::units::meter_t{1}, wpi::units::meter_t{2}},
+      {wpi::math::Pose2d{}, wpi::units::meter_t{3}, wpi::units::meter_t{2}},
+      {wpi::math::Pose2d{}, wpi::units::meter_t{1}, wpi::units::meter_t{3}}};
+  for (const auto& rectangle : rectangles) {
+    changed.wheels.mecanum->positions = rectangle;
+    Require(mecanum != changed, "mecanum wheel changes were ignored");
+  }
+  Require(mecanum == mecanum && swerve != mecanum,
+          "wheel kinds compared incorrectly");
+}
+
 void TestFiles(const std::filesystem::path& buildDirectory) {
   const auto root = buildDirectory / "v4-persistence";
   std::filesystem::create_directories(root);
@@ -1031,6 +1226,8 @@ int main(int argc, char** argv) {
       TestVariableDependencyInvalidation();
       TestDirtyTracking();
       TestTrajectoryParameterDirtyTracking();
+      TestTrajectoryConfigDirtyTracking();
+      TestRobotConfigComparison();
       return 0;
     }
     Require(argc == 2, "expected build directory");

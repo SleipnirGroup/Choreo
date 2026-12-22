@@ -77,6 +77,8 @@ class DocumentStore {
   bool IsVariablesDirty() const;
   // Compares evaluated parameters with the generation snapshot, not the file.
   bool IsTrajectoryDirty(const std::string& id) const;
+  bool IsTrajectoryConfigDirty(const std::string& id) const;
+  bool AreTrajectoryGenerationInputsDirty(const std::string& id) const;
   bool IsTrajectoryFileDirty(const std::string& id) const;
   ListenerId Subscribe(Listener listener);
   void Unsubscribe(ListenerId id);

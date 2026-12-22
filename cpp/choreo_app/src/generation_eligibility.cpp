@@ -166,6 +166,22 @@ bool Document::AreTrajectoryParametersDirty(
          !SameParameters(trajectory->params, *trajectory->snapshot);
 }
 
+bool Document::IsTrajectoryConfigDirty(const std::string& trajectoryId) const {
+  const auto* trajectory = trajectories.find(trajectoryId);
+  if (!trajectory) {
+    throw std::invalid_argument("trajectory not found: " + trajectoryId);
+  }
+  return !variablesValid || !configValid || !project.config ||
+         !trajectory->config || *project.config != *trajectory->config;
+}
+
+bool Document::AreTrajectoryGenerationInputsDirty(
+    const std::string& trajectoryId) const {
+  return IsTrajectoryConfigDirty(trajectoryId) ||
+         AreTrajectoryParametersDirty(trajectoryId) ||
+         !CanGenerate(trajectoryId);
+}
+
 bool Document::CanGenerate(const std::string& trajectoryId) const {
   const auto* trajectory = trajectories.find(trajectoryId);
   if (!variablesValid || !configValid || !trajectory ||

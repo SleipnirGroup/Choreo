@@ -38,6 +38,9 @@ class Document {
 
   bool CanGenerate(const std::string& trajectoryId) const;
   bool AreTrajectoryParametersDirty(const std::string& trajectoryId) const;
+  bool IsTrajectoryConfigDirty(const std::string& trajectoryId) const;
+  bool AreTrajectoryGenerationInputsDirty(
+      const std::string& trajectoryId) const;
 
   // Evaluation-owned bookkeeping, rebuilt from the prior published snapshot.
   std::shared_ptr<const detail::DocumentEvaluationCache> evaluationCache;

@@ -2,9 +2,59 @@
 
 #include "choreo/document/robot_config.hpp"
 
+#include <algorithm>
+
 #include "choreo/document/json_validation.hpp"
 
 namespace choreo::document {
+namespace {
+
+bool SameTranslation(const wpi::math::Translation2d& a,
+                     const wpi::math::Translation2d& b) {
+  return a.X().value() == b.X().value() && a.Y().value() == b.Y().value();
+}
+
+bool SamePolygon(const wpi::math::Polygon2d& a, const wpi::math::Polygon2d& b) {
+  return std::ranges::equal(a.vertices(), b.vertices(), SameTranslation);
+}
+
+bool SameRectangle(const wpi::math::Rectangle2d& a,
+                   const wpi::math::Rectangle2d& b) {
+  return SameTranslation(a.Center().Translation(), b.Center().Translation()) &&
+         a.Center().Rotation().Radians().value() ==
+             b.Center().Rotation().Radians().value() &&
+         a.XWidth().value() == b.XWidth().value() &&
+         a.YWidth().value() == b.YWidth().value();
+}
+
+bool SameWheels(const Wheels& a, const Wheels& b) {
+  if (a.differential.has_value() != b.differential.has_value() ||
+      a.swerve.has_value() != b.swerve.has_value() ||
+      a.mecanum.has_value() != b.mecanum.has_value()) {
+    return false;
+  }
+  return (!a.differential || a.differential->trackwidth.value() ==
+                                 b.differential->trackwidth.value()) &&
+         (!a.swerve || SamePolygon(a.swerve->positions, b.swerve->positions)) &&
+         (!a.mecanum ||
+          SameRectangle(a.mecanum->positions, b.mecanum->positions));
+}
+
+}  // namespace
+
+bool RobotConfig::operator==(const RobotConfig& other) const {
+  return driveType == other.driveType && mass.value() == other.mass.value() &&
+         inertia.value() == other.inertia.value() && gearing == other.gearing &&
+         radius.value() == other.radius.value() && cof == other.cof &&
+         SameWheels(wheels, other.wheels) &&
+         SamePolygon(bumpers, other.bumpers) &&
+         motor.freeSpeed.value() == other.motor.freeSpeed.value() &&
+         motor.stallTorque.value() == other.motor.stallTorque.value() &&
+         motor.kT.value() == other.motor.kT.value() &&
+         motor.kV.value() == other.motor.kV.value() &&
+         motor.supplyLimit.value() == other.motor.supplyLimit.value() &&
+         motor.statorLimit.value() == other.motor.statorLimit.value();
+}
 
 wpi::util::json RobotConfig::ToJson() const {
   for (const auto value :
