@@ -3,6 +3,7 @@
 #include "choreo/document/document_store.hpp"
 
 #include <memory>
+#include <mutex>
 #include <stdexcept>
 #include <string>
 #include <utility>
@@ -15,9 +16,18 @@
 #include "generated_trajectory_validation.hpp"
 
 namespace choreo::document {
-namespace {
 
-bool SameDocument(const Document& left, const Document& right) {
+DocumentStore::SavedFile::SavedFile(std::string content)
+    : content{std::move(content)} {}
+
+const wpi::util::json& DocumentStore::SavedFile::Parsed() const {
+  if (!parsed) {
+    parsed = wpi::util::json::parse_or_throw(content);
+  }
+  return *parsed;
+}
+
+bool DocumentStore::SameDocument(const Document& left, const Document& right) {
   if (left.variablesSource != right.variablesSource ||
       wpi::util::json{left.project} != wpi::util::json{right.project} ||
       left.trajectories.size() != right.trajectories.size()) {
@@ -25,14 +35,46 @@ bool SameDocument(const Document& left, const Document& right) {
   }
   for (const auto& [id, trajectory] : left.trajectories) {
     const auto* other = right.trajectories.find(id);
-    if (!other || wpi::util::json{trajectory} != wpi::util::json{*other}) {
+    if (!other) {
       return false;
+    }
+    if (&trajectory == other) {
+      // Shared trajectories must still pass serialization validation once.
+      if (!validatedTrajectories_.contains(id)) {
+        static_cast<void>(wpi::util::json{trajectory});
+        validatedTrajectories_.insert(id);
+      }
+    } else {
+      if (wpi::util::json{trajectory} != wpi::util::json{*other}) {
+        return false;
+      }
+      validatedTrajectories_.insert(id);
     }
   }
   return true;
 }
 
-}  // namespace
+void DocumentStore::SnapshotChanged(
+    const std::shared_ptr<const Document>& previous) {
+  const auto current = Snapshot();
+  for (auto it = validatedTrajectories_.begin();
+       it != validatedTrajectories_.end();) {
+    if (previous->trajectories.find(*it) != current->trajectories.find(*it)) {
+      it = validatedTrajectories_.erase(it);
+    } else {
+      ++it;
+    }
+  }
+  projectDirty_.reset();
+  for (auto it = trajectoryDirty_.begin(); it != trajectoryDirty_.end();) {
+    if (previous->trajectories.find(it->first) !=
+        current->trajectories.find(it->first)) {
+      it = trajectoryDirty_.erase(it);
+    } else {
+      ++it;
+    }
+  }
+}
 
 DocumentStore::DocumentStore(Document document, std::size_t historyLimit)
     : history_{evaluation::EvaluateDocument(document), historyLimit},
@@ -99,10 +141,14 @@ void DocumentStore::Notify() {
 }
 
 bool DocumentStore::IsProjectDirty() const {
-  return !savedProject_ ||
-         wpi::util::json::parse_or_throw(
-             wpi::util::json{Snapshot()->project}.to_string()) !=
-             wpi::util::json::parse_or_throw(*savedProject_);
+  const std::lock_guard lock{*dirtyMutex_};
+  if (!projectDirty_) {
+    projectDirty_ = !savedProject_ ||
+                    wpi::util::json::parse_or_throw(
+                        wpi::util::json{Snapshot()->project}.to_string()) !=
+                        savedProject_->Parsed();
+  }
+  return *projectDirty_;
 }
 
 bool DocumentStore::IsVariablesDirty() const {
@@ -110,24 +156,37 @@ bool DocumentStore::IsVariablesDirty() const {
 }
 
 bool DocumentStore::IsTrajectoryDirty(const std::string& id) const {
+  const std::lock_guard lock{*dirtyMutex_};
+  if (const auto cached = trajectoryDirty_.find(id);
+      cached != trajectoryDirty_.end()) {
+    return cached->second;
+  }
   const auto* trajectory = Snapshot()->trajectories.find(id);
   const auto saved = savedTrajectories_.find(id);
-  if (!trajectory || saved == savedTrajectories_.end()) {
-    return trajectory || saved != savedTrajectories_.end();
+  if (!trajectory && saved == savedTrajectories_.end()) {
+    return false;
   }
-  return wpi::util::json::parse_or_throw(
-             wpi::util::json{*trajectory}.to_string()) !=
-         wpi::util::json::parse_or_throw(saved->second);
+  bool dirty;
+  if (!trajectory || saved == savedTrajectories_.end()) {
+    dirty = trajectory || saved != savedTrajectories_.end();
+  } else {
+    dirty =
+        wpi::util::json::parse_or_throw(
+            wpi::util::json{*trajectory}.to_string()) != saved->second.Parsed();
+  }
+  trajectoryDirty_.emplace(id, dirty);
+  return dirty;
 }
 
 void DocumentStore::Commit(Document document) {
-  document.context = Snapshot()->context;
-  auto evaluated =
-      evaluation::EvaluateDocumentIncremental(document, *Snapshot());
-  if (SameDocument(*Snapshot(), evaluated)) {
+  const auto previous = Snapshot();
+  document.context = previous->context;
+  auto evaluated = evaluation::EvaluateDocumentIncremental(document, *previous);
+  if (SameDocument(*previous, evaluated)) {
     return;
   }
   history_.Commit(std::move(evaluated));
+  SnapshotChanged(previous);
   ++revision_;
   Notify();
 }
@@ -161,9 +220,11 @@ void DocumentStore::UpdateVariables(std::string source) {
 }
 
 bool DocumentStore::Undo() {
+  const auto previous = Snapshot();
   if (!history_.Undo()) {
     return false;
   }
+  SnapshotChanged(previous);
   ++revision_;
   Notify();
   return true;
@@ -178,9 +239,11 @@ std::shared_ptr<const Document> DocumentStore::RedoSnapshot() const {
 }
 
 bool DocumentStore::Redo() {
+  const auto previous = Snapshot();
   if (!history_.Redo()) {
     return false;
   }
+  SnapshotChanged(previous);
   ++revision_;
   Notify();
   return true;
@@ -205,10 +268,11 @@ SerializedDocument SerializeDocument(const Document& document) {
 
 void DocumentStore::MarkSaved(SerializedDocument serialized,
                               const SaveResult& result) {
+  projectDirty_.reset();
   if (result.projectError) {
     savedProject_.reset();
   } else {
-    savedProject_ = std::move(serialized.project);
+    savedProject_.emplace(std::move(serialized.project));
   }
   if (result.variablesError) {
     savedVariables_.reset();
@@ -216,15 +280,17 @@ void DocumentStore::MarkSaved(SerializedDocument serialized,
     savedVariables_ = std::move(serialized.variables);
   }
   for (auto& [id, content] : serialized.trajectories) {
+    trajectoryDirty_.erase(id);
     if (result.trajectoryErrors.contains(id)) {
       savedTrajectories_.erase(id);
     } else {
-      savedTrajectories_[id] = std::move(content);
+      savedTrajectories_.insert_or_assign(id, SavedFile{std::move(content)});
     }
   }
 }
 
 void DocumentStore::Reload(const SerializedDocument& serialized) {
+  const auto previous = Snapshot();
   Document candidate;
   candidate.project =
       wpi::util::json::parse_or_throw(serialized.project).get<Project>();
@@ -241,9 +307,14 @@ void DocumentStore::Reload(const SerializedDocument& serialized) {
   SnapshotHistory replacement{evaluation::EvaluateDocument(candidate),
                               historyLimit_};
   history_ = std::move(replacement);
-  savedProject_ = serialized.project;
+  savedProject_.emplace(serialized.project);
   savedVariables_ = serialized.variables;
-  savedTrajectories_ = serialized.trajectories;
+  savedTrajectories_.clear();
+  for (const auto& [id, content] : serialized.trajectories) {
+    savedTrajectories_.emplace(id, SavedFile{content});
+  }
+  SnapshotChanged(previous);
+  trajectoryDirty_.clear();
   ++revision_;
   Notify();
 }

@@ -1,6 +1,7 @@
 // Copyright (c) Choreo contributors
 
 #include <algorithm>
+#include <atomic>
 #include <chrono>
 #include <cmath>
 #include <filesystem>
@@ -9,10 +10,12 @@
 #include <numbers>
 #include <stdexcept>
 #include <string>
+#include <thread>
 #include <utility>
 #include <vector>
 
 #include <wpi/math/geometry/Pose2d.hpp>
+#include <wpi/util/json.hpp>
 
 #include "choreo/document/codegen.hpp"
 #include "choreo/document/codegen/java.hpp"
@@ -395,6 +398,159 @@ void TestVariableDependencyInvalidation() {
           "namespace changes did not invalidate name resolution");
 }
 
+void TestDirtyTracking() {
+  DocumentStore store{MakeTestDocument()};
+  Require(
+      store.IsProjectDirty() && store.IsTrajectoryDirty(kTestTrajectoryUuid),
+      "unsaved document was not dirty");
+  auto saved = store.Serialize();
+  auto formatted = saved;
+  formatted.project = "\n " + formatted.project + "\n";
+  formatted.trajectories.at(kTestTrajectoryUuid) =
+      "\t" + formatted.trajectories.at(kTestTrajectoryUuid) + "\n";
+  store.MarkSaved(formatted, {});
+  Require(!store.IsProjectDirty() && !store.IsProjectDirty() &&
+              !store.IsTrajectoryDirty(kTestTrajectoryUuid) &&
+              !store.IsTrajectoryDirty(kTestTrajectoryUuid),
+          "equivalent saved JSON was marked dirty");
+  auto extra = formatted;
+  auto projectJson = wpi::util::json::parse_or_throw(extra.project);
+  projectJson["extra"] = true;
+  extra.project = projectJson.to_string();
+  store.MarkSaved(extra, {});
+  Require(store.IsProjectDirty(), "unknown saved properties were ignored");
+  store.MarkSaved(formatted, {});
+
+  auto copy = store;
+  auto copyCandidate = *copy.Snapshot();
+  copyCandidate.project.name = "Copy";
+  copy.Commit(std::move(copyCandidate));
+  Require(copy.IsProjectDirty() && !store.IsProjectDirty(),
+          "copied stores did not retain independent dirty results");
+
+  auto candidate = *store.Snapshot();
+  candidate.project.name = "Updated";
+  auto trajectory = candidate.trajectories.at(kTestTrajectoryUuid);
+  trajectory.name = "Updated";
+  candidate.trajectories =
+      candidate.trajectories.set(kTestTrajectoryUuid, trajectory);
+  store.Commit(std::move(candidate));
+  Require(
+      store.IsProjectDirty() && store.IsTrajectoryDirty(kTestTrajectoryUuid),
+      "changed document retained clean dirty-check results");
+  Require(store.Undo() && !store.IsProjectDirty() &&
+              !store.IsTrajectoryDirty(kTestTrajectoryUuid),
+          "undo did not restore clean dirty-check results");
+  Require(store.Redo() && store.IsProjectDirty() &&
+              store.IsTrajectoryDirty(kTestTrajectoryUuid),
+          "redo did not restore dirty results");
+  store.MarkSaved(saved, {});
+  Require(
+      store.IsProjectDirty() && store.IsTrajectoryDirty(kTestTrajectoryUuid),
+      "saving an older snapshot marked newer edits clean");
+  saved = store.Serialize();
+  store.MarkSaved(saved, {});
+  Require(
+      !store.IsProjectDirty() && !store.IsTrajectoryDirty(kTestTrajectoryUuid),
+      "saving the current snapshot did not clear dirty results");
+
+  SaveResult failed;
+  failed.projectError = "project write failed";
+  failed.trajectoryErrors.emplace(kTestTrajectoryUuid,
+                                  "trajectory write failed");
+  store.MarkSaved(saved, failed);
+  Require(
+      store.IsProjectDirty() && store.IsTrajectoryDirty(kTestTrajectoryUuid),
+      "failed saves retained clean results");
+  store.MarkSaved(saved, {});
+  Require(
+      !store.IsProjectDirty() && !store.IsTrajectoryDirty(kTestTrajectoryUuid),
+      "successful retry did not clear dirty results");
+
+  store.MarkSaved(saved, {});
+  std::atomic<bool> clean{true};
+  std::vector<std::thread> readers;
+  for (int i = 0; i < 4; ++i) {
+    readers.emplace_back([&] {
+      for (int j = 0; j < 50; ++j) {
+        if (store.IsProjectDirty() ||
+            store.IsTrajectoryDirty(kTestTrajectoryUuid)) {
+          clean.store(false, std::memory_order_relaxed);
+        }
+      }
+    });
+  }
+  for (auto& reader : readers) {
+    reader.join();
+  }
+  Require(clean.load(std::memory_order_relaxed),
+          "concurrent dirty checks disagreed");
+
+  auto invalid = saved;
+  invalid.project = "not json";
+  store.MarkSaved(invalid, {});
+  Reject([&] { store.IsProjectDirty(); });
+  Reject([&] { store.IsProjectDirty(); });
+  invalid = saved;
+  invalid.trajectories.at(kTestTrajectoryUuid) = "not json";
+  store.MarkSaved(invalid, {});
+  Reject([&] { store.IsTrajectoryDirty(kTestTrajectoryUuid); });
+  Reject([&] { store.IsTrajectoryDirty(kTestTrajectoryUuid); });
+  store.MarkSaved(saved, {});
+
+  constexpr auto missingId = "00000000-0000-4000-8000-000000009001";
+  Require(!store.IsTrajectoryDirty(missingId),
+          "unknown trajectory was marked dirty");
+  auto additional = saved;
+  additional.trajectories.emplace(
+      missingId, additional.trajectories.at(kTestTrajectoryUuid));
+  store.MarkSaved(additional, {});
+  Require(store.IsTrajectoryDirty(missingId),
+          "saved trajectory absent from the snapshot was not dirty");
+  failed = {};
+  failed.trajectoryErrors.emplace(missingId, "write failed");
+  store.MarkSaved(additional, failed);
+  Require(!store.IsTrajectoryDirty(missingId),
+          "failed trajectory save retained an outdated dirty result");
+
+  candidate = *store.Snapshot();
+  candidate.project.name = "Changed before reload";
+  trajectory = candidate.trajectories.at(kTestTrajectoryUuid);
+  trajectory.name = "Changed before reload";
+  candidate.trajectories =
+      candidate.trajectories.set(kTestTrajectoryUuid, trajectory);
+  store.Commit(std::move(candidate));
+  Require(
+      store.IsProjectDirty() && store.IsTrajectoryDirty(kTestTrajectoryUuid),
+      "reload fixture was not dirty");
+  store.Reload(saved);
+  Require(
+      !store.IsProjectDirty() && !store.IsTrajectoryDirty(kTestTrajectoryUuid),
+      "reload retained outdated dirty results");
+
+  const auto revision = store.Revision();
+  store.Commit(*store.Snapshot());
+  store.Commit(*store.Snapshot());
+  Require(store.Revision() == revision, "no-op commit changed the revision");
+  candidate = *store.Snapshot();
+  trajectory = candidate.trajectories.at(kTestTrajectoryUuid);
+  ++trajectory.version;
+  candidate.trajectories =
+      candidate.trajectories.set(kTestTrajectoryUuid, trajectory);
+  Reject([&] { store.Commit(candidate); });
+  Require(store.Revision() == revision,
+          "invalid trajectory changed the snapshot");
+
+  auto invalidDocument = MakeTestDocument();
+  auto invalidTrajectory = invalidDocument.trajectories.at(kTestTrajectoryUuid);
+  ++invalidTrajectory.version;
+  invalidDocument.trajectories =
+      invalidDocument.trajectories.set(kTestTrajectoryUuid, invalidTrajectory);
+  DocumentStore invalidStore{invalidDocument};
+  Reject([&] { invalidStore.Commit(*invalidStore.Snapshot()); });
+  Reject([&] { invalidStore.Commit(*invalidStore.Snapshot()); });
+}
+
 void TestFiles(const std::filesystem::path& buildDirectory) {
   const auto root = buildDirectory / "v4-persistence";
   std::filesystem::create_directories(root);
@@ -545,9 +701,22 @@ void BenchmarkEvaluation() {
     store.UpdateVariables(std::string{kConfigSource} + "\nextra: Length = " +
                           std::to_string(iteration + 2) + " m;\n");
   });
+  const auto revision = store.Revision();
+  const auto noOpMs = measure([&](int) { store.Commit(*store.Snapshot()); });
+  Require(store.Revision() == revision, "no-op benchmark changed the document");
+  store.MarkSaved(store.Serialize(), {});
+  std::size_t dirtyCount = 0;
+  const auto dirtyMs = measure([&](int) {
+    dirtyCount += store.IsProjectDirty();
+    for (const auto& [id, trajectory] : store.Snapshot()->trajectories) {
+      dirtyCount += store.IsTrajectoryDirty(id);
+    }
+  });
+  Require(dirtyCount == 0, "freshly saved benchmark document is dirty");
   std::cout << "101 trajectories, mean over " << iterations
             << " commits: trajectory=" << trajectoryMs
-            << " ms, variables=" << variablesMs << " ms\n";
+            << " ms, variables=" << variablesMs << " ms, no-op=" << noOpMs
+            << " ms, dirty-check sweep=" << dirtyMs << " ms\n";
 }
 
 }  // namespace
@@ -561,6 +730,7 @@ int main(int argc, char** argv) {
     if (argc == 2 && std::string{argv[1]} == "--incremental") {
       TestIncrementalEvaluation();
       TestVariableDependencyInvalidation();
+      TestDirtyTracking();
       return 0;
     }
     Require(argc == 2, "expected build directory");

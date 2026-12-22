@@ -10,11 +10,14 @@
 #include <functional>
 #include <map>
 #include <memory>
+#include <mutex>
 #include <optional>
 #include <set>
 #include <string>
 #include <string_view>
 #include <vector>
+
+#include <wpi/util/json.hpp>
 
 #include "choreo/document/history.hpp"
 
@@ -91,14 +94,28 @@ class DocumentStore {
   void ReloadFiles(const DocumentFiles& files);
 
  private:
+  struct SavedFile {
+    explicit SavedFile(std::string content);
+    const wpi::util::json& Parsed() const;
+
+    std::string content;
+    mutable std::optional<wpi::util::json> parsed;
+  };
+
+  bool SameDocument(const Document& left, const Document& right);
+  void SnapshotChanged(const std::shared_ptr<const Document>& previous);
   void Notify();
 
   SnapshotHistory history_;
   std::size_t historyLimit_;
   std::uint64_t revision_ = 0;
-  std::optional<std::string> savedProject_;
+  std::optional<SavedFile> savedProject_;
   std::optional<std::string> savedVariables_;
-  std::map<std::string, std::string> savedTrajectories_;
+  std::map<std::string, SavedFile> savedTrajectories_;
+  std::set<std::string> validatedTrajectories_;
+  std::shared_ptr<std::mutex> dirtyMutex_ = std::make_shared<std::mutex>();
+  mutable std::optional<bool> projectDirty_;
+  mutable std::map<std::string, bool> trajectoryDirty_;
   std::map<ListenerId, Listener> listeners_;
   std::deque<std::pair<std::shared_ptr<const Document>, std::uint64_t>>
       pendingNotifications_;

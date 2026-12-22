@@ -35,6 +35,9 @@ The declaration `config.motor.k_V` populates the cache's `motor.kV` field;
 resolution. Missing variables files are reported, never silently recreated by
 save or reload. Creating a new project must explicitly create its variables file.
 Partial save failures are returned per file and remain dirty.
+Dirty checks cache results and successfully parsed saved JSON. They still
+compare the complete saved JSON, including unknown properties, and report
+malformed saved data.
 
 ## Code generation
 
