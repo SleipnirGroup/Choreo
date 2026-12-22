@@ -196,6 +196,13 @@ if(BUILD_TESTING)
         NAME choreo_document_app.incremental
         COMMAND choreo_document_app_test --incremental
     )
+    add_executable(choreo_document_save_test tests/document_save_test.cpp)
+    target_link_libraries(choreo_document_save_test PRIVATE choreo::document_app)
+    choreo_copy_runtime_dlls(choreo_document_save_test)
+    add_test(
+        NAME choreo_document_app.save
+        COMMAND choreo_document_save_test "${CMAKE_CURRENT_BINARY_DIR}"
+    )
     add_executable(
         choreo_generated_trajectory_validation_test
         tests/generated_trajectory_validation_test.cpp

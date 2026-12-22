@@ -114,6 +114,8 @@ class DocumentStore {
   std::optional<SavedFile> savedProject_;
   std::optional<std::string> savedVariables_;
   std::map<std::string, SavedFile> savedTrajectories_;
+  std::shared_ptr<const Document> serializedSnapshot_;
+  std::optional<SerializedDocument> serializedSnapshotFiles_;
   std::set<std::string> validatedTrajectories_;
   std::shared_ptr<std::mutex> dirtyMutex_ = std::make_shared<std::mutex>();
   mutable std::optional<bool> projectDirty_;

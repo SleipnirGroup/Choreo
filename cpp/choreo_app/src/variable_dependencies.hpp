@@ -17,6 +17,7 @@ class VariableDependencies {
       const Document& previous, const std::string& source,
       const wpilib::expression::VariableDocumentResult& current);
 
+  bool CanReuseConfig(const Document& previous) const;
   bool CanReuse(const Trajectory& trajectory);
 
  private:

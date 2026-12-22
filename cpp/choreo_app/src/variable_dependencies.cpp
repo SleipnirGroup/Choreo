@@ -109,6 +109,15 @@ std::optional<VariableDependencies> VariableDependencies::Create(
   return VariableDependencies{previous.context, std::move(changedIds)};
 }
 
+bool VariableDependencies::CanReuseConfig(const Document& previous) const {
+  return std::ranges::none_of(
+      previous.variableDeclarations, [&](const auto& d) {
+        return (d.namespace_path == "config" ||
+                d.namespace_path.starts_with("config.")) &&
+               changedIds_.contains(d.id);
+      });
+}
+
 bool VariableDependencies::Unchanged(const std::string& expression) {
   if (changedIds_.empty()) {
     return true;

@@ -12,11 +12,15 @@ text separately from the project and trajectory JSON.
 
 Commits reuse valid declarations, config, and unchanged trajectory evaluations
 when the variables source is unchanged. For edits confined to existing
-variable initializers, unchanged trajectories are reused when their expressions
-do not depend on the edited variables, including transitive dependencies.
-Declaration or namespace changes and invalid variables/config fall back to
-full evaluation. All commits validate document identities, including those in
-reused trajectories.
+variable initializers, unaffected declaration values, config, and trajectories
+are reused, including transitive dependency tracking. Structural changes and
+invalid variables/config take conservative evaluation paths. All commits
+enforce valid, unique document identities.
+Identity indexes are shared across snapshots and updated for changed
+trajectories, and diagnostics are indexed by trajectory when reusing
+evaluations. For changed trajectories with an unchanged context, successfully
+evaluated expressions are reused individually when their source is unchanged;
+invalid expressions are reevaluated.
 Malformed drafts remain editable and savable, with explicit diagnostics.
 Independent valid declarations remain available for analysis, but the published
 expression context changes only when the entire variables document is valid.
@@ -35,6 +39,11 @@ The declaration `config.motor.k_V` populates the cache's `motor.kV` field;
 resolution. Missing variables files are reported, never silently recreated by
 save or reload. Creating a new project must explicitly create its variables file.
 Partial save failures are returned per file and remain dirty.
+`SaveFiles` reuses serialized unchanged trajectories from its previous snapshot
+and skips writing regular single-link files whose current bytes already match.
+It still replaces externally modified files, symlinks, and hard links. Skipped
+writes cannot report replacement-permission errors, and saves do not lock out
+concurrent external edits.
 `IsTrajectoryDirty` compares the trajectory's evaluated parameters directly
 with its generation snapshot. It ignores expression spelling, disabled
 constraints, and inactive split and interval settings. A missing snapshot,
@@ -90,7 +99,8 @@ ctest --test-dir build/app -C Release --output-on-failure
 
 For a local 101-trajectory commit benchmark, run
 `build/app/Release/choreo_document_app_test --benchmark` (adjust the executable
-path for the build generator).
+path for the build generator). For the save benchmark, run
+`build/app/Release/choreo_document_save_test build/app --benchmark`.
 
 Native server composition additionally requires source-built WPILib networking;
 select `CHOREO_WPILIB_SOURCE_BUILD=ON` before configuring expression dependencies.

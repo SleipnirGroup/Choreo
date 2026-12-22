@@ -2,6 +2,7 @@
 
 #pragma once
 
+#include <memory>
 #include <string>
 #include <vector>
 
@@ -11,6 +12,10 @@
 #include "choreo/document/document.hpp"
 
 namespace choreo::document {
+
+namespace detail {
+struct DocumentEvaluationCache;
+}
 
 struct EvaluationDiagnostic {
   std::string objectId;
@@ -33,6 +38,9 @@ class Document {
 
   bool CanGenerate(const std::string& trajectoryId) const;
   bool AreTrajectoryParametersDirty(const std::string& trajectoryId) const;
+
+  // Evaluation-owned bookkeeping, rebuilt from the prior published snapshot.
+  std::shared_ptr<const detail::DocumentEvaluationCache> evaluationCache;
 };
 
 }  // namespace choreo::document

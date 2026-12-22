@@ -2,6 +2,7 @@
 
 #include "choreo/document/document_store.hpp"
 
+#include <cstddef>
 #include <memory>
 #include <mutex>
 #include <stdexcept>
@@ -16,6 +17,49 @@
 #include "generated_trajectory_validation.hpp"
 
 namespace choreo::document {
+namespace {
+
+bool DefinitelyDifferent(const Trajectory& left, const Trajectory& right) {
+  const auto& a = left.params;
+  const auto& b = right.params;
+  if (left.uuid != right.uuid || left.name != right.name ||
+      left.version != right.version || a.targetDt.source != b.targetDt.source ||
+      a.waypoints.size() != b.waypoints.size() ||
+      a.constraints.size() != b.constraints.size() ||
+      left.events.size() != right.events.size()) {
+    return true;
+  }
+  for (std::size_t i = 0; i < a.waypoints.size(); ++i) {
+    const auto& x = a.waypoints[i];
+    const auto& y = b.waypoints[i];
+    if (x.uuid != y.uuid || x.pose.source != y.pose.source ||
+        x.intervals != y.intervals || x.split != y.split ||
+        x.fixTranslation != y.fixTranslation || x.fixHeading != y.fixHeading ||
+        x.overrideIntervals != y.overrideIntervals) {
+      return true;
+    }
+  }
+  for (std::size_t i = 0; i < a.constraints.size(); ++i) {
+    const auto& x = a.constraints[i];
+    const auto& y = b.constraints[i];
+    if (x.uuid != y.uuid || x.from != y.from || x.to != y.to ||
+        x.enabled != y.enabled || x.data.index() != y.data.index()) {
+      return true;
+    }
+  }
+  for (std::size_t i = 0; i < left.events.size(); ++i) {
+    const auto& x = left.events[i];
+    const auto& y = right.events[i];
+    if (x.uuid != y.uuid || x.name != y.name || x.enabled != y.enabled ||
+        x.from.target != y.from.target ||
+        x.from.offset.source != y.from.offset.source) {
+      return true;
+    }
+  }
+  return false;
+}
+
+}  // namespace
 
 DocumentStore::SavedFile::SavedFile(std::string content)
     : content{std::move(content)} {}
@@ -44,6 +88,13 @@ bool DocumentStore::SameDocument(const Document& left, const Document& right) {
         static_cast<void>(wpi::util::json{trajectory});
         validatedTrajectories_.insert(id);
       }
+    } else if (DefinitelyDifferent(trajectory, *other)) {
+      if (!validatedTrajectories_.contains(id)) {
+        static_cast<void>(wpi::util::json{trajectory});
+        validatedTrajectories_.insert(id);
+      }
+      static_cast<void>(wpi::util::json{*other});
+      return false;
     } else {
       if (wpi::util::json{trajectory} != wpi::util::json{*other}) {
         return false;

@@ -224,6 +224,87 @@ void TestIncrementalEvaluation() {
           "reused trajectory lost its diagnostics");
 
   candidate = *store.Snapshot();
+  trajectory = candidate.trajectories.at(kTestTrajectoryUuid);
+  constraints::Constraint constraint;
+  constraint.uuid = kTestConstraintUuid;
+  constraint.from = kTestWaypointUuid;
+  constraint.data = constraints::MaxLinearVelocity{{"2 m/s", std::nullopt}};
+  trajectory.params.constraints.push_back(constraint);
+  EventMarker marker;
+  marker.uuid = kTestStartEventUuid;
+  marker.name = "Marker";
+  marker.from.target = kTestWaypointUuid;
+  marker.from.offset.source = "0.1 s";
+  trajectory.events.push_back(marker);
+  candidate.trajectories =
+      candidate.trajectories.set(kTestTrajectoryUuid, trajectory);
+  compareFull(candidate);
+
+  candidate = *store.Snapshot();
+  trajectory = candidate.trajectories.at(kTestTrajectoryUuid);
+  trajectory.name = "Reused expressions";
+  trajectory.params.waypoints.front().pose.value = wpi::math::Pose2d{
+      wpi::units::meter_t{99}, wpi::units::meter_t{0}, wpi::math::Rotation2d{}};
+  std::get<constraints::MaxLinearVelocity>(
+      trajectory.params.constraints.front().data)
+      .max.value = dimension::LinearVelocity::Value{99};
+  trajectory.events.front().from.offset.value = dimension::Time::Value{99};
+  candidate.trajectories =
+      candidate.trajectories.set(kTestTrajectoryUuid, trajectory);
+  compareFull(candidate);
+
+  candidate = *store.Snapshot();
+  trajectory = candidate.trajectories.at(kTestTrajectoryUuid);
+  trajectory.params.constraints.front().from = kTestStartEventUuid;
+  candidate.trajectories =
+      candidate.trajectories.set(kTestTrajectoryUuid, trajectory);
+  compareFull(candidate);
+  Require(!store.Snapshot()->CanGenerate(kTestTrajectoryUuid),
+          "changed constraint reference did not invalidate generation");
+  candidate = *store.Snapshot();
+  trajectory = candidate.trajectories.at(kTestTrajectoryUuid);
+  trajectory.name = "Invalid constraint renamed";
+  candidate.trajectories =
+      candidate.trajectories.set(kTestTrajectoryUuid, trajectory);
+  compareFull(candidate);
+  candidate = *store.Snapshot();
+  trajectory = candidate.trajectories.at(kTestTrajectoryUuid);
+  trajectory.params.constraints.front().from = kTestWaypointUuid;
+  candidate.trajectories =
+      candidate.trajectories.set(kTestTrajectoryUuid, trajectory);
+  compareFull(candidate);
+  Require(store.Snapshot()->CanGenerate(kTestTrajectoryUuid),
+          "fixed constraint retained stale diagnostics");
+
+  candidate = *store.Snapshot();
+  auto invalidTrajectory = candidate.trajectories.at(secondId);
+  invalidTrajectory.name = "Invalid expression renamed";
+  candidate.trajectories =
+      candidate.trajectories.set(secondId, invalidTrajectory);
+  compareFull(candidate);
+  Require(!store.Snapshot()->CanGenerate(secondId),
+          "editing invalid trajectory lost its diagnostics");
+
+  candidate = *store.Snapshot();
+  trajectory = candidate.trajectories.at(kTestTrajectoryUuid);
+  invalidTrajectory = candidate.trajectories.at(secondId);
+  std::swap(trajectory.params.waypoints.back().uuid,
+            invalidTrajectory.params.waypoints.back().uuid);
+  candidate.trajectories =
+      candidate.trajectories.set(kTestTrajectoryUuid, trajectory)
+          .set(secondId, invalidTrajectory);
+  compareFull(candidate);
+  candidate = *store.Snapshot();
+  trajectory = candidate.trajectories.at(kTestTrajectoryUuid);
+  invalidTrajectory = candidate.trajectories.at(secondId);
+  std::swap(trajectory.params.waypoints.back().uuid,
+            invalidTrajectory.params.waypoints.back().uuid);
+  candidate.trajectories =
+      candidate.trajectories.set(kTestTrajectoryUuid, trajectory)
+          .set(secondId, invalidTrajectory);
+  compareFull(candidate);
+
+  candidate = *store.Snapshot();
   candidate.project.name = "Updated project";
   compareFull(candidate);
 
@@ -281,6 +362,16 @@ void TestIncrementalEvaluation() {
   candidate = *store.Snapshot();
   trajectory = candidate.trajectories.at(kTestTrajectoryUuid);
   trajectory.params.waypoints[0].uuid = second.params.waypoints[0].uuid;
+  candidate.trajectories =
+      candidate.trajectories.set(kTestTrajectoryUuid, trajectory);
+  Reject([&] { store.Commit(candidate); });
+  candidate = *store.Snapshot();
+  candidate.project.uuid = kTestWaypointUuid;
+  Reject([&] { store.Commit(candidate); });
+  candidate = *store.Snapshot();
+  trajectory = candidate.trajectories.at(kTestTrajectoryUuid);
+  trajectory.params.waypoints.back().uuid =
+      trajectory.params.waypoints.front().uuid;
   candidate.trajectories =
       candidate.trajectories.set(kTestTrajectoryUuid, trajectory);
   Reject([&] { store.Commit(candidate); });
@@ -396,6 +487,56 @@ void TestVariableDependencyInvalidation() {
               globalStore.Snapshot()->diagnostics.front().message ==
                   full.diagnostics.front().message,
           "namespace changes did not invalidate name resolution");
+  auto removed = *globalStore.Snapshot();
+  removed.variablesSource = kConfigSource;
+  const auto expected = evaluation::EvaluateDocument(removed);
+  globalStore.Commit(std::move(removed));
+  Require(!globalStore.Snapshot()->CanGenerate(kTestTrajectoryUuid) &&
+              globalStore.Snapshot()->diagnostics.size() ==
+                  expected.diagnostics.size() &&
+              !expected.diagnostics.empty() &&
+              globalStore.Snapshot()->diagnostics.front().message ==
+                  expected.diagnostics.front().message,
+          "removed namespace resurrected a shadowed direct global");
+
+  auto configDocument = MakeTestDocument();
+  configDocument.variablesSource =
+      "externalMass: Mass = 5 kg;\n"
+      "intermediateMass: Mass = externalMass;\n" +
+      configDocument.variablesSource;
+  const auto mass = configDocument.variablesSource.find("mass: Mass = 5 kg;");
+  configDocument.variablesSource.replace(
+      mass, std::string{"mass: Mass = 5 kg;"}.size(),
+      "mass: Mass = intermediateMass;");
+  DocumentStore configStore{configDocument};
+  auto source = configStore.Snapshot()->variablesSource;
+  source.replace(source.find("externalMass: Mass = 5 kg;"),
+                 std::string{"externalMass: Mass = 5 kg;"}.size(),
+                 "externalMass: Mass = 7 kg;");
+  configStore.UpdateVariables(source);
+  Require(configStore.Snapshot()->configValid &&
+              configStore.Snapshot()->project.config->mass.value() == 7,
+          "config did not update after a transitive variable edit");
+  source.replace(source.find("externalMass: Mass = 7 kg;"),
+                 std::string{"externalMass: Mass = 7 kg;"}.size(),
+                 "externalMass: Mass = -1 kg;");
+  configStore.UpdateVariables(source);
+  Require(!configStore.Snapshot()->configValid &&
+              configStore.Snapshot()->project.config->mass.value() == 7,
+          "invalid dependent config did not retain the last valid cache");
+
+  DocumentStore historyStore{MakeTestDocument()};
+  auto historySource = historyStore.Snapshot()->variablesSource;
+  historySource.replace(historySource.find("2 m"), 3, "3 m");
+  historyStore.UpdateVariables(historySource);
+  historySource.replace(historySource.find("3 m"), 3, "4 m");
+  historyStore.UpdateVariables(historySource);
+  Require(historyStore.Undo(), "variable edit was not undoable");
+  historySource.replace(historySource.find("4 m"), 3, "5 m");
+  historyStore.UpdateVariables(historySource);
+  Require(historyStore.Snapshot()->variablesValid && !historyStore.CanRedo() &&
+              historyStore.Snapshot()->context.evaluate("length").value() == 5,
+          "editing an undone snapshot reused the wrong variable context");
 }
 
 void TestDirtyTracking() {
@@ -843,6 +984,10 @@ void BenchmarkEvaluation() {
   const auto revision = store.Revision();
   const auto noOpMs = measure([&](int) { store.Commit(*store.Snapshot()); });
   Require(store.Revision() == revision, "no-op benchmark changed the document");
+  const auto serializeMs = measure([&](int) {
+    Require(store.Serialize().trajectories.size() == 101,
+            "serialized benchmark lost trajectories");
+  });
   store.MarkSaved(store.Serialize(), {});
   std::size_t dirtyCount = 0;
   const auto dirtyMs = measure([&](int) {
@@ -868,6 +1013,7 @@ void BenchmarkEvaluation() {
   std::cout << "101 trajectories, mean over " << iterations
             << " commits: trajectory=" << trajectoryMs
             << " ms, variables=" << variablesMs << " ms, no-op=" << noOpMs
+            << " ms, serialization=" << serializeMs
             << " ms, file-dirty sweep=" << dirtyMs
             << " ms, parameter-dirty sweep=" << parametersMs << " ms\n";
 }

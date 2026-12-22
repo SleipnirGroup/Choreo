@@ -139,6 +139,7 @@ struct GeometryComponentEdit {
 };
 
 struct VariableDocumentResult;
+class VariableDocumentEvaluator;
 
 class EvaluationContext {
  public:
@@ -205,8 +206,15 @@ class EvaluationContext {
       std::string_view source, std::size_t vertex_index) const;
 
  private:
+  friend class VariableDocumentEvaluator;
   friend VariableDocumentResult evaluate_variable_document(
       std::string_view source, const EvaluationContext& base_context);
+  std::size_t set_variables_reusing(std::vector<VariableDefinition> variables,
+                                    const EvaluationContext& previous,
+                                    std::span<const unsigned char> changed);
+  std::size_t set_variables_impl(std::vector<VariableDefinition> variables,
+                                 const EvaluationContext* previous,
+                                 std::span<const unsigned char> changed);
   EvaluationContext variable_document_base(
       std::span<const std::string> owned_roots) const;
   bool has_geometry_variable(std::string_view path) const;
