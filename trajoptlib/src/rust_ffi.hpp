@@ -37,6 +37,7 @@ struct Pose2d;
 struct Translation2d;
 struct SwerveDrivetrain;
 struct DifferentialDrivetrain;
+struct MotorConfig;
 
 class SwerveTrajectoryGenerator {
  public:
