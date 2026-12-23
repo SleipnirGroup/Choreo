@@ -1,6 +1,10 @@
 # Choreo API Server
 
-`choreo::api::ApiServer` owns the local `wpinet` event loop, HTTP listener, HTTP/WebSocket connections, route dispatch, and shutdown. It does not contain project or trajectory business logic; callers register handlers before starting the server.
+`choreo::api::ApiServer` hosts the HTTP listener, HTTP/WebSocket connections,
+route dispatch, and shutdown. It can own a private `wpinet` event loop or use a
+caller-owned `wpi::net::EventLoopRunner`. It does not contain project or
+trajectory business logic; callers register handlers before starting the
+server.
 
 The server can instead use a caller-owned `wpi::net::EventLoopRunner`. In that
 mode the caller owns the loop lifetime and must keep it running until after the
