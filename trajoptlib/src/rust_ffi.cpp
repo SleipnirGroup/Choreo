@@ -13,9 +13,9 @@
 #include "trajopt/differential_trajectory_generator.hpp"
 #include "trajopt/geometry/pose2.hpp"
 #include "trajopt/geometry/translation2.hpp"
+#include "trajopt/motor.hpp"
 #include "trajopt/swerve_trajectory_generator.hpp"
 #include "trajopt/util/cancellation.hpp"
-#include "trajopt/motor.hpp"
 #include "trajoptlib/src/lib.rs.h"
 
 namespace trajopt::rsffi {

@@ -49,4 +49,4 @@ struct MotorConfig {
   constexpr double resistance() { return 12 / stall_current(); };
 };
 
-}  // namespace trajopt::util
+}  // namespace trajopt

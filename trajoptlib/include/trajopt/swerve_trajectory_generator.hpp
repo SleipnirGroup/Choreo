@@ -15,9 +15,9 @@
 #include <sleipnir/optimization/solver/exit_status.hpp>
 
 #include "trajopt/geometry/translation2.hpp"
+#include "trajopt/motor.hpp"
 #include "trajopt/path/path.hpp"
 #include "trajopt/path/path_builder.hpp"
-#include "trajopt/motor.hpp"
 #include "trajopt/util/symbol_exports.hpp"
 
 namespace trajopt {
