@@ -2,6 +2,7 @@
 
 #include "choreo/document/document_coordinator.hpp"
 
+#include <algorithm>
 #include <deque>
 #include <iostream>
 #include <mutex>
@@ -71,8 +72,8 @@ class ManualExecutor final : public SerializedExecutor {
 
 thread_local const ManualExecutor* ManualExecutor::current_ = nullptr;
 
-bool HasError(const OperationResult<DocumentView>& result,
-              CoordinatorErrorCode code) {
+template <typename T>
+bool HasError(const OperationResult<T>& result, CoordinatorErrorCode code) {
   const auto* error = std::get_if<CoordinatorError>(&result);
   return error && error->code == code;
 }
@@ -168,35 +169,69 @@ void TestShutdownRejectsQueuedNotifications() {
   ManualExecutor executor;
   DocumentCoordinator coordinator{MakeTestDocument(), executor};
   std::vector<DocumentEvent> events;
+  std::vector<ServiceStatusEvent> statusEvents;
   std::optional<DocumentSubscription> subscription;
+  std::optional<ServiceStatusSubscription> statusSubscription;
+  std::optional<ProjectToken> projectToken;
   executor.Post([&] {
+    projectToken = std::get<DocumentView>(coordinator.GetView()).projectToken;
     subscription = coordinator.Subscribe(
         [&](const DocumentEvent& event) { events.push_back(event); });
+    statusSubscription =
+        coordinator.SubscribeStatus([&](const ServiceStatusEvent& event) {
+          statusEvents.push_back(event);
+        });
   });
   executor.RunAll();
-  Require(subscription.has_value(), "subscription setup failed");
+  Require(subscription.has_value() && statusSubscription.has_value(),
+          "subscription setup failed");
 
   auto changed = static_cast<DocumentContent>(MakeTestDocument());
   changed.project.name = "Changed";
   std::optional<OperationResult<DocumentView>> commitResult;
   std::optional<OperationResult<std::monostate>> shutdownResult;
+  std::optional<OperationResult<std::monostate>> statusResult;
   executor.Post([&] {
     commitResult = coordinator.Commit(std::move(changed), 0);
+    const auto token =
+        std::get<DocumentView>(coordinator.GetView()).projectToken;
+    statusResult = coordinator.PublishStatus(
+        {ServiceKind::persistence, "save-1", ServiceStatusState::running,
+         std::nullopt, "saving"},
+        token);
     shutdownResult = coordinator.Shutdown();
   });
   executor.RunAll();
   Require(commitResult && std::holds_alternative<DocumentView>(*commitResult) &&
+              statusResult &&
+              std::holds_alternative<std::monostate>(*statusResult) &&
               shutdownResult &&
               std::holds_alternative<std::monostate>(*shutdownResult) &&
-              events.empty(),
+              events.empty() && statusEvents.empty(),
           "shutdown did not suppress a queued late notification");
 
   std::optional<OperationResult<DocumentView>> stoppedResult;
-  executor.Post([&] { stoppedResult = coordinator.GetView(); });
+  std::optional<OperationResult<DocumentView>> lateGeneration;
+  std::optional<OperationResult<std::monostate>> lateStatus;
+  executor.Post([&] {
+    stoppedResult = coordinator.GetView();
+    lateGeneration =
+        coordinator.CommitGeneratedTrajectory(Trajectory{}, *projectToken);
+    lateStatus =
+        coordinator.PublishStatus({ServiceKind::generation, "late-job",
+                                   ServiceStatusState::succeeded, 1.0, "late"},
+                                  *projectToken);
+  });
   executor.RunAll();
   Require(stoppedResult && HasError(*stoppedResult,
                                     CoordinatorErrorCode::coordinator_stopped),
           "coordinator accepted work after shutdown");
+  Require(lateGeneration &&
+              HasError(*lateGeneration,
+                       CoordinatorErrorCode::coordinator_stopped) &&
+              lateStatus &&
+              HasError(*lateStatus, CoordinatorErrorCode::coordinator_stopped),
+          "coordinator accepted late service completions after shutdown");
 }
 
 void TestUndoRedoViews() {
@@ -241,6 +276,230 @@ void TestOwnerContextRequired() {
           "coordinator allowed access outside its serialized context");
 }
 
+void TestProjectTokenRejectsStaleResults() {
+  ManualExecutor executor;
+  DocumentCoordinator coordinator{MakeTestDocument(), executor};
+  std::optional<ProjectToken> oldToken;
+  std::optional<ProjectToken> currentToken;
+  std::optional<OperationResult<DocumentView>> staleGeneration;
+  std::optional<OperationResult<std::monostate>> staleStatus;
+
+  executor.Post([&] {
+    const auto initial = coordinator.GetView();
+    oldToken = std::get<DocumentView>(initial).projectToken;
+    const auto advanced = coordinator.AdvanceProjectEpoch(*oldToken);
+    currentToken = std::get<ProjectToken>(advanced);
+    staleGeneration =
+        coordinator.CommitGeneratedTrajectory(Trajectory{}, *oldToken);
+    staleStatus =
+        coordinator.PublishStatus({ServiceKind::generation, "old-job",
+                                   ServiceStatusState::running, 0.5, "solving"},
+                                  *oldToken);
+  });
+  executor.RunAll();
+
+  Require(oldToken && currentToken && *oldToken != *currentToken,
+          "project lifetime advancement did not change its token");
+  Require(staleGeneration &&
+              HasError(*staleGeneration, CoordinatorErrorCode::stale_project),
+          "generation result from an earlier project lifetime was accepted");
+  Require(staleStatus &&
+              HasError(*staleStatus, CoordinatorErrorCode::stale_project),
+          "status from an earlier project lifetime was accepted");
+
+  std::optional<OperationResult<DocumentView>> currentGeneration;
+  executor.Post([&] {
+    currentGeneration =
+        coordinator.CommitGeneratedTrajectory(Trajectory{}, *currentToken);
+  });
+  executor.RunAll();
+  Require(currentGeneration && !HasError(*currentGeneration,
+                                         CoordinatorErrorCode::stale_project),
+          "current project token was rejected");
+}
+
+void TestStatusSequenceAndSubscriptionSnapshot() {
+  ManualExecutor executor;
+  DocumentCoordinator coordinator{MakeTestDocument(), executor};
+  std::optional<ServiceStatusSubscription> subscription;
+  std::vector<ServiceStatusEvent> events;
+  std::optional<OperationResult<std::monostate>> firstPublish;
+  std::optional<OperationResult<std::monostate>> secondPublish;
+  std::optional<OperationResult<ProjectToken>> advancedToken;
+  std::optional<OperationResult<std::monostate>> stalePublish;
+  std::optional<ProjectToken> originalToken;
+  std::optional<std::uint64_t> documentRevision;
+
+  executor.Post([&] {
+    const auto token =
+        std::get<DocumentView>(coordinator.GetView()).projectToken;
+    originalToken = token;
+    firstPublish =
+        coordinator.PublishStatus({ServiceKind::generation, "job-1",
+                                   ServiceStatusState::running, 0.2, "solving"},
+                                  token);
+    subscription = coordinator.SubscribeStatus(
+        [&](const ServiceStatusEvent& event) { events.push_back(event); });
+    secondPublish =
+        coordinator.PublishStatus({ServiceKind::generation, "job-1",
+                                   ServiceStatusState::running, 0.4, "solving"},
+                                  token);
+    advancedToken = coordinator.AdvanceProjectEpoch(token);
+    stalePublish = coordinator.PublishStatus(
+        {ServiceKind::generation, "job-1", ServiceStatusState::succeeded, 1.0,
+         "complete"},
+        token);
+  });
+  executor.RunAll();
+
+  Require(firstPublish &&
+              std::holds_alternative<std::monostate>(*firstPublish) &&
+              secondPublish &&
+              std::holds_alternative<std::monostate>(*secondPublish),
+          "coordinator rejected valid status updates");
+  Require(subscription && subscription->initialStatus.sequence == 1 &&
+              subscription->initialStatus.statuses.size() == 1 &&
+              subscription->initialStatus.statuses.front().progress == 0.2,
+          "status subscription did not provide its consistent initial state");
+  Require(
+      originalToken && events.size() == 2 && events[0].sequence == 2 &&
+          events[0].kind == ServiceStatusEvent::Kind::updated &&
+          events[0].status && events[0].status->progress == 0.4 &&
+          events[0].projectToken == *originalToken && events[1].sequence == 3 &&
+          events[1].kind == ServiceStatusEvent::Kind::reset &&
+          !events[1].status && events[1].projectToken != events[0].projectToken,
+      "status events did not sequence independently or reset on epoch change");
+  Require(advancedToken &&
+              std::holds_alternative<ProjectToken>(*advancedToken) &&
+              stalePublish &&
+              HasError(*stalePublish, CoordinatorErrorCode::stale_project),
+          "project epoch change did not invalidate prior status publishers");
+
+  std::optional<OperationResult<std::monostate>> invalidProgress;
+  executor.Post([&] {
+    const auto view = std::get<DocumentView>(coordinator.GetView());
+    const auto token = view.projectToken;
+    documentRevision = view.revision;
+    invalidProgress =
+        coordinator.PublishStatus({ServiceKind::generation, "job-2",
+                                   ServiceStatusState::running, 1.5, "invalid"},
+                                  token);
+  });
+  executor.RunAll();
+  Require(invalidProgress &&
+              HasError(*invalidProgress, CoordinatorErrorCode::invalid_status),
+          "coordinator accepted status progress outside the valid range");
+  Require(documentRevision == 0,
+          "status publication changed the document revision");
+}
+
+void TestProjectLifecycleAdvancesToken() {
+  ManualExecutor executor;
+  DocumentCoordinator coordinator{MakeTestDocument(), executor};
+  std::optional<ProjectToken> initialToken;
+  std::optional<OperationResult<ProjectToken>> closeResult;
+  std::optional<OperationResult<DocumentView>> closedView;
+  std::optional<OperationResult<DocumentView>> closedEdit;
+  executor.Post([&] {
+    initialToken = std::get<DocumentView>(coordinator.GetView()).projectToken;
+    closeResult = coordinator.CloseProject(*initialToken);
+    closedView = coordinator.GetView();
+    closedEdit =
+        coordinator.Commit(static_cast<DocumentContent>(MakeTestDocument()), 0);
+  });
+  executor.RunAll();
+
+  Require(initialToken && closeResult &&
+              std::holds_alternative<ProjectToken>(*closeResult) &&
+              std::get<ProjectToken>(*closeResult) != *initialToken,
+          "closing a project did not advance its token");
+  Require(closedView &&
+              HasError(*closedView, CoordinatorErrorCode::project_closed) &&
+              closedEdit &&
+              HasError(*closedEdit, CoordinatorErrorCode::project_closed),
+          "closed project still accepted document operations");
+
+  auto reopenedDocument = static_cast<DocumentContent>(MakeTestDocument());
+  reopenedDocument.project.name = "Reopened";
+  session::DocumentStore reopenedStore{reopenedDocument};
+  auto reopenedFiles =
+      persistence::SerializeDocument(*reopenedStore.Snapshot());
+  std::optional<OperationResult<DocumentView>> openResult;
+  executor.Post([&] {
+    openResult = coordinator.OpenProject(reopenedDocument, reopenedFiles,
+                                         std::get<ProjectToken>(*closeResult));
+  });
+  executor.RunAll();
+  const auto* opened =
+      openResult ? std::get_if<DocumentView>(&*openResult) : nullptr;
+  Require(
+      opened && opened->projectToken != std::get<ProjectToken>(*closeResult),
+      "opening a project did not advance its token");
+  Require(opened->snapshot->project.name == "Reopened",
+          "opening a project did not publish its document");
+  Require(!opened->dirty.project && !opened->dirty.variables,
+          "opening a project did not reset its saved baseline");
+
+  auto replacementDocument = static_cast<DocumentContent>(MakeTestDocument());
+  replacementDocument.project.name = "Replacement";
+  session::DocumentStore replacementStore{replacementDocument};
+  auto replacementFiles =
+      persistence::SerializeDocument(*replacementStore.Snapshot());
+  std::optional<OperationResult<DocumentView>> replaceResult;
+  executor.Post([&] {
+    replaceResult = coordinator.ReplaceProject(
+        replacementDocument, replacementFiles, opened->projectToken);
+  });
+  executor.RunAll();
+  const auto* replaced =
+      replaceResult ? std::get_if<DocumentView>(&*replaceResult) : nullptr;
+  Require(replaced && replaced->projectToken != opened->projectToken &&
+              replaced->snapshot->project.name == "Replacement",
+          "replacing a project did not advance its token");
+}
+
+void TestCompletedStatusRetentionIsBounded() {
+  ManualExecutor executor;
+  DocumentCoordinator coordinator{MakeTestDocument(), executor};
+  std::optional<ServiceStatusSubscription> subscription;
+  bool allPublished = true;
+  constexpr std::size_t kCompletedCount = 105;
+  executor.Post([&] {
+    const auto token =
+        std::get<DocumentView>(coordinator.GetView()).projectToken;
+    auto active =
+        coordinator.PublishStatus({ServiceKind::generation, "active",
+                                   ServiceStatusState::running, 0.3, "running"},
+                                  token);
+    allPublished =
+        std::holds_alternative<std::monostate>(active) && allPublished;
+    for (std::size_t i = 0; i < kCompletedCount; ++i) {
+      auto completed = coordinator.PublishStatus(
+          {ServiceKind::generation, "completed-" + std::to_string(i),
+           ServiceStatusState::succeeded, 1.0, "done"},
+          token);
+      allPublished =
+          std::holds_alternative<std::monostate>(completed) && allPublished;
+    }
+    subscription = coordinator.SubscribeStatus([](const auto&) {});
+  });
+  executor.RunAll();
+
+  Require(allPublished && subscription.has_value(),
+          "coordinator rejected a valid status update");
+  const auto& statuses = subscription->initialStatus.statuses;
+  const auto hasOperation = [&statuses](const std::string& operationId) {
+    return std::any_of(statuses.begin(), statuses.end(),
+                       [&operationId](const ServiceStatus& status) {
+                         return status.operationId == operationId;
+                       });
+  };
+  Require(statuses.size() == 101 && hasOperation("active") &&
+              !hasOperation("completed-4") && hasOperation("completed-5") &&
+              hasOperation("completed-104"),
+          "completed status retention was not bounded to the newest entries");
+}
+
 }  // namespace
 
 int main() {
@@ -250,6 +509,10 @@ int main() {
     TestShutdownRejectsQueuedNotifications();
     TestUndoRedoViews();
     TestOwnerContextRequired();
+    TestProjectTokenRejectsStaleResults();
+    TestStatusSequenceAndSubscriptionSnapshot();
+    TestProjectLifecycleAdvancesToken();
+    TestCompletedStatusRetentionIsBounded();
   } catch (const std::exception& error) {
     std::cerr << error.what() << '\n';
     return 1;

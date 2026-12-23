@@ -18,20 +18,39 @@ method must be thread-safe, queue tasks without running them inline, and execute
 them serially in submission order. The executor must outlive the coordinator.
 
 `GetView` returns the immutable snapshot, its matching revision, undo/redo
-availability, project epoch, and file dirty state as one value. Ordinary edits
-must include the revision they were based on; stale edits return a structured
-`stale_revision` error. Generated trajectories use the session's existing
-revision-free input validation. Subscribing returns an initial view along with
-the subscription ID, followed by ordered publication events with a separate
-event sequence. Store callbacks only enqueue those notifications; listeners run
-later on the serialized context and should remain short. Shutdown invalidates
-the project epoch, removes subscriptions, and suppresses queued late
-notifications. It does not enqueue every document operation or move commit work
-off the serialized context.
+availability, a project token, and file dirty state as one value. Ordinary
+edits must include the revision they were based on; stale edits return a
+structured `stale_revision` error. Generated trajectories must include the
+project token captured when generation started, in addition to the session's
+revision-free input validation.
 
-This coordinator does not add project open/reload, save scheduling, generation
-jobs, or HTTP/WebSocket handling; those services build on these contracts in
-later application phases.
+Document subscriptions return an initial view and then ordered publication
+events with a document-event sequence. Service statuses use a separate
+subscription and sequence so progress and save outcomes do not advance the
+document revision. A status snapshot contains the latest status per service and
+operation ID; all queued/running statuses and the 100 most recently updated
+terminal statuses are retained per project. Optional progress is normalized to
+`[0, 1]`. Status updates must include the project token they belong to.
+`OpenProject`, `ReplaceProject`, and `CloseProject` advance the token and clear
+statuses, invalidating pending work from the previous project. Opening and
+replacement accept already prepared document content and its serialized saved
+baseline; filesystem reads and parsing remain the caller's responsibility.
+`OpenProject` requires that no project is open, `ReplaceProject` requires an
+open project, and `CloseProject` makes document operations return
+`project_closed`.
+Subscribers receive an explicit status reset for the new token. Store callbacks
+only enqueue notifications; listeners run later on the serialized context and
+should remain short.
+
+Shutdown stops accepting work, invalidates the project token, removes
+subscriptions, and suppresses queued late notifications. Dependent workers and
+child processes must be stopped or cancelled before the task executor and event
+loop are torn down. The coordinator does not enqueue every document operation
+or move commit work off the serialized context.
+
+This coordinator does not resolve project paths or perform filesystem reads,
+save scheduling, generation jobs, or HTTP/WebSocket handling; those services
+build on these contracts in later application phases.
 
 ## Application runtime
 
