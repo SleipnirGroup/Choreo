@@ -12,7 +12,6 @@
 #include <numeric>
 #include <ranges>
 #include <variant>
-#include <sleipnir/autodiff/variable.hpp>
 #include <vector>
 
 #include <sleipnir/autodiff/real.hpp>
@@ -229,8 +228,8 @@ SwerveTrajectoryGenerator::SwerveTrajectoryGenerator(
                                   slp::Real{0.0});
 
     // Solve for net torque.
-    slp::Variable<double> τ_cos_sum = 0.0;
-    slp::Variable<double> τ_sin_sum = 0.0;
+    auto τ_cos_sum = problem.real_decision_variable(0.0);
+    auto τ_sin_sum = problem.real_decision_variable(0.0);
     for (size_t module_index = 0; module_index < path.drivetrain.modules.size();
          ++module_index) {
       const auto& translation = path.drivetrain.modules.at(module_index);
