@@ -268,7 +268,7 @@ export interface CodeGenConfig {
    */
   language: "Java" | "C++" | "Python";
   /**
-   * Optional explicit Java package or C++ namespace when it cannot be inferred from the output path.
+   * Optional explicit Java package or C++ namespace when it cannot be inferred from the output path; in Python, wraps generated classes in nested namespace classes.
    */
   namespace?: string;
   /**
