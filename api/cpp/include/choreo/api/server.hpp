@@ -12,6 +12,10 @@
 #include <string_view>
 #include <vector>
 
+namespace wpi::net {
+class EventLoopRunner;
+}  // namespace wpi::net
+
 namespace choreo::api {
 
 using WebSocketId = std::uint64_t;
@@ -65,7 +69,10 @@ class ApiServer {
  public:
   using HttpHandler = std::function<HttpResponse(const HttpRequest&)>;
 
+  // Creates and owns a private WPILib event loop.
   explicit ApiServer(ServerOptions options = {});
+  // Uses a caller-owned event loop, which must outlive the server.
+  ApiServer(wpi::net::EventLoopRunner& eventLoop, ServerOptions options = {});
   ~ApiServer();
 
   ApiServer(const ApiServer&) = delete;

@@ -33,15 +33,16 @@ else()
     endif()
 
     find_package(wpinet CONFIG QUIET)
-    if(TARGET wpinet::wpinet AND NOT TARGET wpinet)
-        add_library(wpinet ALIAS wpinet::wpinet)
-    endif()
     if(NOT TARGET choreo::document_core)
         add_subdirectory(
             "${CMAKE_CURRENT_SOURCE_DIR}/../../document/cpp"
             choreo-document
         )
     endif()
+endif()
+
+if(TARGET wpinet::wpinet AND NOT TARGET wpinet)
+    add_library(wpinet ALIAS wpinet::wpinet)
 endif()
 
 FetchContent_Declare(
@@ -69,6 +70,7 @@ add_library(
     src/codegen/codegen.cpp
     src/codegen/document_adapter.cpp
     src/codegen/java/document_adapter.cpp
+    src/application/document_coordinator.cpp
     src/evaluation/config_evaluation.cpp
     src/evaluation/document_evaluation.cpp
     src/evaluation/robot_metrics.cpp
@@ -97,11 +99,32 @@ target_link_libraries(
 )
 set_target_properties(choreo_document_app PROPERTIES EXPORT_NAME document_app)
 
+if(TARGET wpinet OR TARGET wpinet::wpinet)
+    if(NOT TARGET choreo::api_server)
+        add_subdirectory("${CMAKE_CURRENT_SOURCE_DIR}/../../api/cpp" choreo-api)
+    endif()
+
+    add_library(
+        choreo_application_runtime
+        STATIC
+        src/application/runtime.cpp
+    )
+    add_library(choreo::application_runtime ALIAS choreo_application_runtime)
+    target_compile_features(choreo_application_runtime PUBLIC cxx_std_23)
+    target_include_directories(
+        choreo_application_runtime
+        PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/include
+    )
+    target_link_libraries(
+        choreo_application_runtime
+        PUBLIC choreo::document_app choreo::api_server
+    )
+endif()
+
 if(
     (TARGET wpinet OR TARGET wpinet::wpinet)
     AND EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/src/application_api.cpp"
 )
-    add_subdirectory("${CMAKE_CURRENT_SOURCE_DIR}/../../api/cpp" choreo-api)
     add_library(choreo_generation_process STATIC src/generation_process.cpp)
     add_library(choreo::generation_process ALIAS choreo_generation_process)
     target_compile_features(choreo_generation_process PUBLIC cxx_std_23)
@@ -195,6 +218,34 @@ if(BUILD_TESTING)
         NAME choreo_document_app.snapshots
         COMMAND choreo_document_app_test "${CMAKE_CURRENT_BINARY_DIR}"
     )
+    add_executable(
+        choreo_document_coordinator_test
+        tests/document_coordinator_test.cpp
+    )
+    target_link_libraries(
+        choreo_document_coordinator_test
+        PRIVATE choreo::document_app
+    )
+    choreo_copy_runtime_dlls(choreo_document_coordinator_test)
+    add_test(
+        NAME choreo_document_app.coordinator
+        COMMAND choreo_document_coordinator_test
+    )
+    if(TARGET choreo::application_runtime)
+        add_executable(
+            choreo_application_runtime_test
+            tests/application_runtime_test.cpp
+        )
+        target_link_libraries(
+            choreo_application_runtime_test
+            PRIVATE choreo::application_runtime
+        )
+        choreo_copy_runtime_dlls(choreo_application_runtime_test)
+        add_test(
+            NAME choreo_document_app.runtime
+            COMMAND choreo_application_runtime_test
+        )
+    endif()
     add_test(
         NAME choreo_document_app.incremental
         COMMAND choreo_document_app_test --incremental

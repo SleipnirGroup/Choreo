@@ -21,6 +21,8 @@
 #include <unistd.h>
 #endif
 
+#include "wpi/net/EventLoopRunner.hpp"
+
 namespace {
 
 #ifdef _WIN32
@@ -138,7 +140,8 @@ int main() {
   std::atomic_bool websocketOpened{false};
   choreo::api::ServerOptions options;
   options.allowedOrigins.emplace_back("tauri://localhost");
-  choreo::api::ApiServer server{options};
+  wpi::net::EventLoopRunner eventLoop;
+  choreo::api::ApiServer server{eventLoop, options};
   const auto staticRoot =
       std::filesystem::temp_directory_path() /
       ("choreo-api-static-" +

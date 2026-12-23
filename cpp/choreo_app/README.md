@@ -7,6 +7,56 @@ file replacement. It links `choreo::expression_evaluation`.
 This document layer manages the editable inputs and accepted results; it is
 not itself the trajectory generator.
 
+## Application coordinator
+
+`application::DocumentCoordinator` composes the existing document session and
+persistence state behind a host-provided `application::SerializedExecutor`.
+Coordinator methods are synchronous and must be called from that executor's
+serialized context; calling them elsewhere throws `std::logic_error`. Callers
+from other threads or contexts post their work to the executor. Its `Post`
+method must be thread-safe, queue tasks without running them inline, and execute
+them serially in submission order. The executor must outlive the coordinator.
+
+`GetView` returns the immutable snapshot, its matching revision, undo/redo
+availability, project epoch, and file dirty state as one value. Ordinary edits
+must include the revision they were based on; stale edits return a structured
+`stale_revision` error. Generated trajectories use the session's existing
+revision-free input validation. Subscribing returns an initial view along with
+the subscription ID, followed by ordered publication events with a separate
+event sequence. Store callbacks only enqueue those notifications; listeners run
+later on the serialized context and should remain short. Shutdown invalidates
+the project epoch, removes subscriptions, and suppresses queued late
+notifications. It does not enqueue every document operation or move commit work
+off the serialized context.
+
+This coordinator does not add project open/reload, save scheduling, generation
+jobs, or HTTP/WebSocket handling; those services build on these contracts in
+later application phases.
+
+## Application runtime
+
+When `wpinet` is available, `choreo::application_runtime` provides the
+application composition root. `ApplicationRuntime` owns one WPILib
+`EventLoopRunner`, injects it into `ApiServer`, and supplies a serialized task
+executor to `DocumentCoordinator`. This keeps the server and document
+coordinator independent while ensuring their callbacks and document operations
+share the same owner context.
+
+Register server routes through `Server()` before calling `Start()`. Route and
+WebSocket callbacks already run on the runtime loop and can call `Documents()`
+synchronously. Other threads should post work through `Executor()`. Posted
+tasks are always deferred, including posts made from the loop itself. The
+runtime reports task exceptions through its optional error handler (stderr by
+default). Use `Server()` to configure routes and send messages; start and stop
+the server through the runtime so its lifecycle stays coordinated.
+
+Call `Stop()` from outside the event loop. It stops API ingress, shuts down the
+coordinator and task executor on the loop, then stops the loop. Stop external
+task producers before stopping the runtime; any tasks still queued at shutdown
+are discarded. The runtime cannot be restarted after it is stopped.
+Destroy the runtime off the event loop as well. Explicit `Stop()` reports
+shutdown errors; destructor cleanup reports them to stderr instead of throwing.
+
 ## Concepts and terminology
 
 - **Document content:** The editable project, trajectories, and `.chex`

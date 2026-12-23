@@ -2,6 +2,12 @@
 
 `choreo::api::ApiServer` owns the local `wpinet` event loop, HTTP listener, HTTP/WebSocket connections, route dispatch, and shutdown. It does not contain project or trajectory business logic; callers register handlers before starting the server.
 
+The server can instead use a caller-owned `wpi::net::EventLoopRunner`. In that
+mode the caller owns the loop lifetime and must keep it running until after the
+server is stopped and destroyed. This lets a higher-level application runtime
+share one loop with its own serialized services without making those services
+depend on the HTTP server.
+
 ```cpp
 choreo::api::ApiServer api;
 api.RegisterRoute("GET", "/api/v1/snapshot", [](const auto& request) {
