@@ -101,8 +101,6 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - artifact-name: macOS universal
-            os: macos-15
           - artifact-name: Linux x86_64
             os: ubuntu-26.04
 
