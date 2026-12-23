@@ -4,6 +4,7 @@
 
 #include <algorithm>
 #include <map>
+#include <memory>
 #include <set>
 #include <string>
 #include <string_view>
@@ -219,8 +220,38 @@ void set_diagnostic(VariableDocumentDeclaration& declaration,
 
 }  // namespace
 
-VariableDocumentResult evaluate_variable_document(
-    std::string_view source, const EvaluationContext& base_context) {
+struct VariableDocumentEvaluator::Cache {
+  VariableDocumentResult previous;
+  std::vector<std::string> namespaces;
+};
+
+VariableDocumentEvaluator::VariableDocumentEvaluator(
+    EvaluationContext base_context)
+    : m_base_context(std::move(base_context)) {}
+
+VariableDocumentResult VariableDocumentEvaluator::evaluate(
+    std::string_view source) {
+  if (!m_fixed_base_mode) {
+    m_cache.reset();
+  }
+  m_fixed_base_mode = true;
+  return evaluate_impl(source, m_base_context, true);
+}
+
+VariableDocumentResult VariableDocumentEvaluator::evaluate(
+    std::string_view source, const EvaluationContext& current_base_context) {
+  if (!m_cache ||
+      m_cache->previous.context.m_impl != current_base_context.m_impl) {
+    m_cache.reset();
+  }
+  m_fixed_base_mode = false;
+  return evaluate_impl(source, current_base_context, true);
+}
+
+VariableDocumentResult VariableDocumentEvaluator::evaluate_impl(
+    std::string_view source, const EvaluationContext& base_context,
+    bool retain) {
+  m_last_reused = 0;
   DocumentParser parser{source};
   VariableDocumentResult result;
   result.declarations = parser.parse();
@@ -376,6 +407,48 @@ VariableDocumentResult evaluate_variable_document(
   };
   propagate_unavailable();
 
+  std::vector<std::string> current_namespaces(namespaces.begin(),
+                                              namespaces.end());
+  std::vector<unsigned char> changed(definitions.size());
+  bool reuse =
+      m_cache && m_cache->namespaces == current_namespaces &&
+      m_cache->previous.declarations.size() == result.declarations.size() &&
+      m_cache->previous.definitions.size() == definitions.size();
+  std::map<std::string, const VariableInfo*> previous_definitions;
+  if (reuse) {
+    for (const auto& info : m_cache->previous.definitions) {
+      previous_definitions.emplace(
+          qualified_name(info.definition.namespace_path, info.definition.name),
+          &info);
+    }
+    for (std::size_t index = 0; index < definitions.size(); ++index) {
+      const auto& declaration = result.declarations[index];
+      const auto& old = m_cache->previous.declarations[index];
+      if (!definitions[index] || declaration.diagnostic || old.diagnostic ||
+          declaration.namespace_path != old.namespace_path ||
+          declaration.name != old.name ||
+          declaration.type_name != old.type_name) {
+        reuse = false;
+        break;
+      }
+      const auto& definition = *definitions[index];
+      const auto previous = previous_definitions.find(
+          qualified_name(definition.namespace_path, definition.name));
+      if (previous == previous_definitions.end() ||
+          definition.expected_type !=
+              previous->second->definition.expected_type ||
+          definition.expected_dimension.has_value() !=
+              previous->second->definition.expected_dimension.has_value() ||
+          (definition.expected_dimension &&
+           definition.expected_dimension->base_units() !=
+               previous->second->definition.expected_dimension->base_units())) {
+        reuse = false;
+        break;
+      }
+      changed[index] = declaration.expression != old.expression;
+    }
+  }
+
   while (true) {
     std::vector<VariableDefinition> staged_definitions;
     std::map<std::string, std::size_t> source_indices;
@@ -390,10 +463,18 @@ VariableDocumentResult evaluate_variable_document(
     }
     EvaluationContext staged = result.context;
     try {
-      staged.set_variables(std::move(staged_definitions));
+      if (reuse) {
+        m_last_reused = staged.set_variables_reusing(
+            std::move(staged_definitions), m_cache->previous.context, changed);
+      } else {
+        staged.set_variables(std::move(staged_definitions));
+      }
       result.context = std::move(staged);
       break;
     } catch (const VariableEvaluationError& error) {
+      if (reuse) {
+        return evaluate_variable_document(source, base_context);
+      }
       const auto failed = source_indices.find(error.id());
       if (failed == source_indices.end()) {
         for (const auto& [_, index] : source_indices) {
@@ -408,6 +489,9 @@ VariableDocumentResult evaluate_variable_document(
                      error.what());
       propagate_unavailable();
     } catch (const std::exception& error) {
+      if (reuse) {
+        throw;
+      }
       for (const auto& [_, index] : source_indices) {
         set_diagnostic(
             result.declarations[index],
@@ -418,7 +502,21 @@ VariableDocumentResult evaluate_variable_document(
     }
   }
   result.definitions = result.context.get_variables();
+  if (retain &&
+      std::none_of(result.declarations.begin(), result.declarations.end(),
+                   [](const auto& declaration) {
+                     return declaration.diagnostic.has_value();
+                   })) {
+    m_cache = std::make_shared<const Cache>(
+        Cache{result, std::move(current_namespaces)});
+  }
   return result;
+}
+
+VariableDocumentResult evaluate_variable_document(
+    std::string_view source, const EvaluationContext& base_context) {
+  return VariableDocumentEvaluator{base_context}.evaluate_impl(
+      source, base_context, false);
 }
 
 }  // namespace wpilib::expression

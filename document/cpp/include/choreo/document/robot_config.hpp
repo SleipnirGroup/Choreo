@@ -21,6 +21,7 @@ class RobotConfig {
   Wheels wheels;
   wpi::math::Polygon2d bumpers;
   MotorConfig motor;
+  bool operator==(const RobotConfig& other) const;
   wpi::util::json ToJson() const;
   static RobotConfig FromJson(const wpi::util::json& json);
 };

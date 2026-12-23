@@ -3,6 +3,7 @@
 #pragma once
 
 #include <cstddef>
+#include <memory>
 #include <optional>
 #include <string>
 #include <vector>
@@ -45,6 +46,35 @@ struct VariableDocumentResult {
   std::vector<VariableDocumentDeclaration> declarations;
   std::vector<VariableInfo> definitions;
   EvaluationContext context;
+};
+
+/// Reuses successful initializer results between edits. Structural changes and
+/// failed incremental evaluations fall back to full evaluation. Returned
+/// contexts are independent snapshots. Evaluator copies share immutable cached
+/// state; do not call evaluate concurrently on the same evaluator.
+class VariableDocumentEvaluator {
+ public:
+  explicit VariableDocumentEvaluator(EvaluationContext base_context = {});
+  /// Evaluates against the fixed constructor base.
+  VariableDocumentResult evaluate(std::string_view source);
+  /// Evaluates against the current published base. Reuse requires that it
+  /// shares the exact context snapshot of the previous successful result.
+  VariableDocumentResult evaluate(
+      std::string_view source, const EvaluationContext& current_base_context);
+  /// Number of initializer values reused by the most recent evaluation.
+  std::size_t last_reused_count() const noexcept { return m_last_reused; }
+
+ private:
+  friend VariableDocumentResult evaluate_variable_document(
+      std::string_view source, const EvaluationContext& base_context);
+  VariableDocumentResult evaluate_impl(std::string_view source,
+                                       const EvaluationContext& base_context,
+                                       bool retain);
+  struct Cache;
+  EvaluationContext m_base_context;
+  std::shared_ptr<const Cache> m_cache;
+  std::size_t m_last_reused = 0;
+  bool m_fixed_base_mode = true;
 };
 
 /// Parses and partially evaluates variable declarations.
