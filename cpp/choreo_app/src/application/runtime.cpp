@@ -5,6 +5,7 @@
 #include <atomic>
 #include <deque>
 #include <iostream>
+#include <memory>
 #include <mutex>
 #include <stdexcept>
 #include <thread>

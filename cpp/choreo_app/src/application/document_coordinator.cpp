@@ -3,6 +3,8 @@
 #include "choreo/document/document_coordinator.hpp"
 
 #include <atomic>
+#include <map>
+#include <memory>
 #include <stdexcept>
 #include <utility>
 #include <vector>

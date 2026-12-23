@@ -104,11 +104,7 @@ if(TARGET wpinet OR TARGET wpinet::wpinet)
         add_subdirectory("${CMAKE_CURRENT_SOURCE_DIR}/../../api/cpp" choreo-api)
     endif()
 
-    add_library(
-        choreo_application_runtime
-        STATIC
-        src/application/runtime.cpp
-    )
+    add_library(choreo_application_runtime STATIC src/application/runtime.cpp)
     add_library(choreo::application_runtime ALIAS choreo_application_runtime)
     target_compile_features(choreo_application_runtime PUBLIC cxx_std_23)
     target_include_directories(
