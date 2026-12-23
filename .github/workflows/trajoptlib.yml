@@ -94,3 +94,54 @@ jobs:
         with:
           name: ${{ matrix.artifact-name }}
           path: trajoptlib/pkg
+
+  rust:
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - artifact-name: Linux x86_64
+            os: ubuntu-26.04
+
+    name: Rust - ${{ matrix.artifact-name }}
+    runs-on: ${{ matrix.os }}
+
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+          token: ${{secrets.GITHUB_TOKEN}}
+
+      - name: Set up sccache
+        uses: mozilla-actions/sccache-action@v0.0.11
+
+      - name: Install Rust nightly
+        run: rustup toolchain install nightly --profile minimal --component clippy,rustfmt
+
+      - run: cargo build
+        working-directory: trajoptlib
+        env:
+          CMAKE_C_COMPILER_LAUNCHER: sccache
+          CMAKE_CXX_COMPILER_LAUNCHER: sccache
+          CMAKE_GENERATOR: Ninja
+          RUSTC_WRAPPER: sccache
+          SCCACHE_GHA_ENABLED: true
+
+      - run: cargo build --example differential
+        working-directory: trajoptlib
+        env:
+          CMAKE_C_COMPILER_LAUNCHER: sccache
+          CMAKE_CXX_COMPILER_LAUNCHER: sccache
+          CMAKE_GENERATOR: Ninja
+          RUSTC_WRAPPER: sccache
+          SCCACHE_GHA_ENABLED: true
+
+      - run: cargo build --example swerve
+        working-directory: trajoptlib
+        env:
+          CMAKE_C_COMPILER_LAUNCHER: sccache
+          CMAKE_CXX_COMPILER_LAUNCHER: sccache
+          CMAKE_GENERATOR: Ninja
+          RUSTC_WRAPPER: sccache
+          SCCACHE_GHA_ENABLED: true
