@@ -1,9 +1,9 @@
 # Application tests
 
 The native app tests cover variables/config publication, savable invalid drafts,
-immutable snapshots and undo/redo, active-input validation, project-wide identity,
-separate `.chex` persistence, missing files, path containment, and evaluated
-variable codegen.
+immutable snapshots and undo/redo, active-input validation, project-wide
+identity, separate `.chex` persistence, missing files, path containment,
+evaluated variable codegen, and coordinator serialization and notifications.
 
 The Java renderer tests retain geometry, units, split metadata, generated-file
 ownership, and atomic-write checks. Twist variables are no longer supported.

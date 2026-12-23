@@ -400,7 +400,13 @@ struct ApiServer::Impl : public std::enable_shared_from_this<ApiServer::Impl> {
 
   struct ClientConnection;
 
-  explicit Impl(ServerOptions optionsIn) : options{std::move(optionsIn)} {}
+  explicit Impl(ServerOptions optionsIn)
+      : options{std::move(optionsIn)},
+        ownedRunner{std::make_unique<wpi::net::EventLoopRunner>()},
+        runner{ownedRunner.get()} {}
+
+  Impl(wpi::net::EventLoopRunner& eventLoop, ServerOptions optionsIn)
+      : options{std::move(optionsIn)}, runner{&eventLoop} {}
 
   void RegisterRoute(std::string method, std::string pathTemplate,
                      HttpHandler handler) {
@@ -457,7 +463,7 @@ struct ApiServer::Impl : public std::enable_shared_from_this<ApiServer::Impl> {
     std::string setupError;
     std::uint16_t boundPort = 0;
     std::string boundHost;
-    runner.ExecSync([&](wpi::net::uv::Loop& loop) {
+    runner->ExecSync([&](wpi::net::uv::Loop& loop) {
       listener = wpi::net::uv::Tcp::Create(loop);
       if (!listener) {
         setupError = "failed to create TCP listener";
@@ -512,7 +518,7 @@ struct ApiServer::Impl : public std::enable_shared_from_this<ApiServer::Impl> {
     if (!running) {
       return;
     }
-    runner.ExecSync([this](wpi::net::uv::Loop&) {
+    runner->ExecSync([this](wpi::net::uv::Loop&) {
       if (listener) {
         listener->Close();
         listener.reset();
@@ -696,7 +702,8 @@ struct ApiServer::Impl : public std::enable_shared_from_this<ApiServer::Impl> {
   }
 
   ServerOptions options;
-  wpi::net::EventLoopRunner runner;
+  std::unique_ptr<wpi::net::EventLoopRunner> ownedRunner;
+  wpi::net::EventLoopRunner* runner;
   std::shared_ptr<wpi::net::uv::Tcp> listener;
   std::vector<std::weak_ptr<ClientConnection>> connections;
   std::vector<Route> routes;
@@ -916,6 +923,10 @@ struct ApiServer::Impl : public std::enable_shared_from_this<ApiServer::Impl> {
 ApiServer::ApiServer(ServerOptions options)
     : m_impl{std::make_shared<Impl>(std::move(options))} {}
 
+ApiServer::ApiServer(wpi::net::EventLoopRunner& eventLoop,
+                     ServerOptions options)
+    : m_impl{std::make_shared<Impl>(eventLoop, std::move(options))} {}
+
 ApiServer::~ApiServer() {
   if (m_impl) {
     m_impl->Stop();
@@ -959,18 +970,19 @@ std::uint16_t ApiServer::Port() const noexcept {
 
 void ApiServer::SendText(WebSocketId connection, std::string message) {
   std::weak_ptr<Impl> weakImpl = m_impl;
-  m_impl->runner.ExecAsync([weakImpl, connection, message = std::move(message)](
-                               wpi::net::uv::Loop&) mutable {
-    if (auto impl = weakImpl.lock()) {
-      impl->SendText(connection, std::move(message));
-    }
-  });
+  m_impl->runner->ExecAsync(
+      [weakImpl, connection,
+       message = std::move(message)](wpi::net::uv::Loop&) mutable {
+        if (auto impl = weakImpl.lock()) {
+          impl->SendText(connection, std::move(message));
+        }
+      });
 }
 
 void ApiServer::BroadcastText(std::string_view path, std::string message) {
   std::weak_ptr<Impl> weakImpl = m_impl;
   std::string route{path};
-  m_impl->runner.ExecAsync(
+  m_impl->runner->ExecAsync(
       [weakImpl, route = std::move(route),
        message = std::move(message)](wpi::net::uv::Loop&) mutable {
         if (auto impl = weakImpl.lock()) {

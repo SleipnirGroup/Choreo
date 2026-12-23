@@ -7,6 +7,75 @@ file replacement. It links `choreo::expression_evaluation`.
 This document layer manages the editable inputs and accepted results; it is
 not itself the trajectory generator.
 
+## Application coordinator
+
+`application::DocumentCoordinator` composes the existing document session and
+persistence state behind a host-provided `application::SerializedExecutor`.
+Coordinator methods are synchronous and must be called from that executor's
+serialized context; calling them elsewhere throws `std::logic_error`. Callers
+from other threads or contexts post their work to the executor. Its `Post`
+method must be thread-safe, queue tasks without running them inline, and execute
+them serially in submission order. The executor must outlive the coordinator.
+
+`GetView` returns the immutable snapshot, its matching revision, undo/redo
+availability, a project token, and file dirty state as one value. Ordinary
+edits must include the revision they were based on; stale edits return a
+structured `stale_revision` error. Generated trajectories must include the
+project token captured when generation started, in addition to the session's
+revision-free input validation.
+
+Document subscriptions return an initial view and then ordered publication
+events with a document-event sequence. Service statuses use a separate
+subscription and sequence so progress and save outcomes do not advance the
+document revision. A status snapshot contains the latest status per service and
+operation ID; all queued/running statuses and the 100 most recently updated
+terminal statuses are retained per project. Optional progress is normalized to
+`[0, 1]`. Status updates must include the project token they belong to.
+`OpenProject`, `ReplaceProject`, and `CloseProject` advance the token and clear
+statuses, invalidating pending work from the previous project. Opening and
+replacement accept already prepared document content and its serialized saved
+baseline; filesystem reads and parsing remain the caller's responsibility.
+`OpenProject` requires that no project is open, `ReplaceProject` requires an
+open project, and `CloseProject` makes document operations return
+`project_closed`.
+Subscribers receive an explicit status reset for the new token. Store callbacks
+only enqueue notifications; listeners run later on the serialized context and
+should remain short.
+
+Shutdown stops accepting work, invalidates the project token, removes
+subscriptions, and suppresses queued late notifications. Dependent workers and
+child processes must be stopped or cancelled before the task executor and event
+loop are torn down. The coordinator does not enqueue every document operation
+or move commit work off the serialized context.
+
+This coordinator does not resolve project paths or perform filesystem reads,
+save scheduling, generation jobs, or HTTP/WebSocket handling; those services
+build on these contracts in later application phases.
+
+## Application runtime
+
+When `wpinet` is available, `choreo::application_runtime` provides the
+application composition root. `ApplicationRuntime` owns one WPILib
+`EventLoopRunner`, injects it into `ApiServer`, and supplies a serialized task
+executor to `DocumentCoordinator`. This keeps the server and document
+coordinator independent while ensuring their callbacks and document operations
+share the same owner context.
+
+Register server routes through `Server()` before calling `Start()`. Route and
+WebSocket callbacks already run on the runtime loop and can call `Documents()`
+synchronously. Other threads should post work through `Executor()`. Posted
+tasks are always deferred, including posts made from the loop itself. The
+runtime reports task exceptions through its optional error handler (stderr by
+default). Use `Server()` to configure routes and send messages; start and stop
+the server through the runtime so its lifecycle stays coordinated.
+
+Call `Stop()` from outside the event loop. It stops API ingress, shuts down the
+coordinator and task executor on the loop, then stops the loop. Stop external
+task producers before stopping the runtime; any tasks still queued at shutdown
+are discarded. The runtime cannot be restarted after it is stopped.
+Destroy the runtime off the event loop as well. Explicit `Stop()` reports
+shutdown errors; destructor cleanup reports them to stderr instead of throwing.
+
 ## Concepts and terminology
 
 - **Document content:** The editable project, trajectories, and `.chex`

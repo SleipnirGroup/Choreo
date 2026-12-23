@@ -22,7 +22,7 @@ add_library(choreo_api_server STATIC src/server.cpp)
 add_library(choreo::api_server ALIAS choreo_api_server)
 target_compile_features(choreo_api_server PUBLIC cxx_std_23)
 target_include_directories(choreo_api_server PUBLIC include)
-target_link_libraries(choreo_api_server PRIVATE wpinet)
+target_link_libraries(choreo_api_server PUBLIC wpinet)
 
 if(BUILD_TESTING)
     add_executable(choreo_api_server_test tests/server_test.cpp)
