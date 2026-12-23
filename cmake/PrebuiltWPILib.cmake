@@ -19,7 +19,7 @@ function(choreo_fetch_prebuilt_wpilib)
         endif()
     endforeach()
 
-    set(version 2027.0.0-alpha-8)
+    set(version 2027.1-1.0-beta)
     include("${CMAKE_CURRENT_FUNCTION_LIST_DIR}/PrebuiltWPILibHashes.cmake")
 
     if(CMAKE_SYSTEM_NAME STREQUAL "Darwin")
