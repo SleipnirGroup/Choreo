@@ -4,6 +4,7 @@
 
 #include <atomic>
 #include <deque>
+#include <future>
 #include <iostream>
 #include <memory>
 #include <mutex>
@@ -17,7 +18,7 @@
 namespace choreo::application {
 namespace {
 
-using SerializedExecutor = document::application::SerializedExecutor;
+using SequentialExecutor = document::application::SequentialExecutor;
 using TaskErrorHandler = ApplicationRuntime::TaskErrorHandler;
 
 void ReportTaskError(std::exception_ptr error) {
@@ -33,7 +34,7 @@ void ReportTaskError(std::exception_ptr error) {
   }
 }
 
-class WpiLoopExecutor final : public SerializedExecutor {
+class WpiLoopExecutor final : public SequentialExecutor {
  public:
   WpiLoopExecutor(wpi::net::EventLoopRunner& eventLoop,
                   TaskErrorHandler taskErrorHandler)
@@ -147,16 +148,86 @@ class WpiLoopExecutor final : public SerializedExecutor {
 struct ApplicationRuntime::Impl {
   Impl(document::DocumentContent initialDocument,
        api::ServerOptions serverOptions, TaskErrorHandler taskErrorHandler)
-      : executor{eventLoop, std::move(taskErrorHandler)},
+      : errorHandler{taskErrorHandler ? std::move(taskErrorHandler)
+                                      : TaskErrorHandler{ReportTaskError}},
+        executor{eventLoop, errorHandler},
         server{eventLoop, std::move(serverOptions)},
-        documents{std::move(initialDocument), executor} {}
+        documents{std::move(initialDocument), executor} {
+    std::exception_ptr error;
+    eventLoop.ExecSync([&](wpi::net::uv::Loop&) {
+      try {
+        filesystemQueue =
+            std::make_unique<document::filesystem::FilesystemQueue>(executor);
+        persistence =
+            std::make_unique<document::persistence::PersistenceService>(
+                documents, executor, *filesystemQueue);
+        workspace = std::make_unique<document::workspace::WorkspaceService>(
+            documents, executor, *filesystemQueue);
+      } catch (...) {
+        error = std::current_exception();
+        if (filesystemQueue) {
+          filesystemQueue->Shutdown();
+        }
+      }
+    });
+    if (error) {
+      if (filesystemQueue) {
+        filesystemQueue->WaitForWorker();
+      }
+      std::rethrow_exception(error);
+    }
+  }
+
+  void CleanupFilesystem() {
+    if (filesystemStopped) {
+      return;
+    }
+    std::promise<void> drained;
+    auto drainedFuture = drained.get_future();
+    std::exception_ptr error;
+    eventLoop.ExecSync([&](wpi::net::uv::Loop&) {
+      try {
+        if (persistence) {
+          persistence->Quiesce();
+        }
+        if (workspace) {
+          const auto result = workspace->Shutdown();
+          if (const auto* workspaceError =
+                  std::get_if<document::workspace::WorkspaceError>(&result);
+              workspaceError &&
+              workspaceError->code !=
+                  document::workspace::WorkspaceErrorCode::workspace_stopped) {
+            throw std::runtime_error(workspaceError->message);
+          }
+        }
+        filesystemQueue->Enqueue([&drained] { drained.set_value(); });
+      } catch (...) {
+        error = std::current_exception();
+      }
+    });
+    if (error) {
+      std::rethrow_exception(error);
+    }
+    drainedFuture.get();
+    eventLoop.ExecSync(
+        [&](wpi::net::uv::Loop&) { filesystemQueue->Shutdown(); });
+    filesystemQueue->WaitForWorker();
+    filesystemStopped = true;
+  }
 
   wpi::net::EventLoopRunner eventLoop;
+  TaskErrorHandler errorHandler;
   WpiLoopExecutor executor;
   api::ApiServer server;
+  std::unique_ptr<document::filesystem::FilesystemQueue> filesystemQueue;
   document::application::DocumentCoordinator documents;
+  std::unique_ptr<document::persistence::PersistenceService> persistence;
+  std::unique_ptr<document::workspace::WorkspaceService> workspace;
   std::mutex lifecycleMutex;
   std::atomic_bool running{false};
+  bool stopping = false;
+  bool servicesQuiesced = false;
+  bool filesystemStopped = false;
   bool stopped = false;
 };
 
@@ -175,7 +246,24 @@ ApplicationRuntime::~ApplicationRuntime() noexcept {
   try {
     Stop();
   } catch (...) {
-    ReportTaskError(std::current_exception());
+    const auto error = std::current_exception();
+    std::cerr << "application runtime destroyed without a successful stop; "
+                 "unsaved work may be lost\n";
+    try {
+      impl_->errorHandler(error);
+    } catch (...) {
+      ReportTaskError(std::current_exception());
+    }
+    try {
+      Stop(true);
+    } catch (...) {
+      ReportTaskError(std::current_exception());
+      try {
+        impl_->CleanupFilesystem();
+      } catch (...) {
+        ReportTaskError(std::current_exception());
+      }
+    }
   }
 }
 
@@ -188,14 +276,24 @@ ApplicationRuntime::Documents() noexcept {
   return impl_->documents;
 }
 
-document::application::SerializedExecutor&
+document::workspace::WorkspaceService&
+ApplicationRuntime::Workspace() noexcept {
+  return *impl_->workspace;
+}
+
+document::persistence::PersistenceService&
+ApplicationRuntime::Persistence() noexcept {
+  return *impl_->persistence;
+}
+
+document::application::SequentialExecutor&
 ApplicationRuntime::Executor() noexcept {
   return impl_->executor;
 }
 
 void ApplicationRuntime::Start() {
   std::scoped_lock lock{impl_->lifecycleMutex};
-  if (impl_->stopped) {
+  if (impl_->stopped || impl_->stopping) {
     throw std::logic_error("application runtime cannot restart after stop");
   }
   if (impl_->running) {
@@ -205,7 +303,7 @@ void ApplicationRuntime::Start() {
   impl_->running = true;
 }
 
-void ApplicationRuntime::Stop() {
+void ApplicationRuntime::Stop(bool discardInMemoryProject) {
   if (impl_->executor.IsCurrent()) {
     throw std::logic_error("application runtime must stop off its event loop");
   }
@@ -215,13 +313,115 @@ void ApplicationRuntime::Stop() {
     return;
   }
 
-  impl_->server.Stop();
+  const auto requireSavedOrDiscarded = [&] {
+    if (discardInMemoryProject) {
+      return;
+    }
+    const auto files = impl_->documents.GetProjectFiles();
+    if (const auto* error =
+            std::get_if<document::application::CoordinatorError>(&files)) {
+      if (error->code !=
+          document::application::CoordinatorErrorCode::project_closed) {
+        throw std::runtime_error(error->message);
+      }
+    } else if (!std::get<std::optional<document::persistence::DocumentFiles>>(
+                   files)) {
+      throw std::runtime_error(
+          "in-memory project must be saved or explicitly discarded "
+          "before shutdown");
+    }
+  };
   std::exception_ptr shutdownException;
+  if (!impl_->servicesQuiesced) {
+    impl_->eventLoop.ExecSync([&](wpi::net::uv::Loop&) {
+      try {
+        requireSavedOrDiscarded();
+        impl_->persistence->Quiesce();
+        const auto result = impl_->workspace->Shutdown();
+        if (const auto* error =
+                std::get_if<document::workspace::WorkspaceError>(&result)) {
+          throw std::runtime_error(error->message);
+        }
+      } catch (...) {
+        shutdownException = std::current_exception();
+      }
+    });
+    if (shutdownException) {
+      std::rethrow_exception(shutdownException);
+    }
+    impl_->servicesQuiesced = true;
+  }
+  impl_->server.Stop();
+  impl_->running = false;
+  impl_->stopping = true;
+  impl_->workspace->WaitForWorkers();
+  std::promise<void> drained;
+  auto drainedFuture = drained.get_future();
+  impl_->executor.Post([&drained] { drained.set_value(); });
+  drainedFuture.get();
   impl_->eventLoop.ExecSync([&](wpi::net::uv::Loop&) {
     try {
-      impl_->documents.Shutdown();
+      requireSavedOrDiscarded();
+      const auto result = impl_->documents.QuiesceChanges();
+      if (const auto* error =
+              std::get_if<document::application::CoordinatorError>(&result)) {
+        throw std::runtime_error(error->message);
+      }
     } catch (...) {
       shutdownException = std::current_exception();
+    }
+  });
+  if (shutdownException) {
+    std::rethrow_exception(shutdownException);
+  }
+  using FlushResult = document::application::OperationResult<std::monostate>;
+  std::promise<FlushResult> flushed;
+  auto flushedFuture = flushed.get_future();
+  impl_->executor.Post([&] {
+    try {
+      impl_->persistence->Flush([&flushed](FlushResult result) {
+        flushed.set_value(std::move(result));
+      });
+    } catch (...) {
+      flushed.set_exception(std::current_exception());
+    }
+  });
+  const auto flushResult = flushedFuture.get();
+  if (const auto* error =
+          std::get_if<document::application::CoordinatorError>(&flushResult)) {
+    throw std::runtime_error(error->message);
+  }
+  impl_->eventLoop.ExecSync([&](wpi::net::uv::Loop&) {
+    try {
+      const auto persistenceResult = impl_->persistence->Shutdown();
+      if (const auto* error =
+              std::get_if<document::application::CoordinatorError>(
+                  &persistenceResult)) {
+        throw std::runtime_error(error->message);
+      }
+    } catch (...) {
+      shutdownException = std::current_exception();
+    }
+  });
+  if (shutdownException) {
+    std::rethrow_exception(shutdownException);
+  }
+  impl_->eventLoop.ExecSync(
+      [&](wpi::net::uv::Loop&) { impl_->filesystemQueue->Shutdown(); });
+  impl_->filesystemQueue->WaitForWorker();
+  impl_->filesystemStopped = true;
+  impl_->eventLoop.ExecSync([&](wpi::net::uv::Loop&) {
+    try {
+      const auto result = impl_->documents.Shutdown();
+      if (const auto* error =
+              std::get_if<document::application::CoordinatorError>(&result)) {
+        throw std::runtime_error(error->message);
+      }
+    } catch (...) {
+      shutdownException = std::current_exception();
+    }
+    if (shutdownException) {
+      return;
     }
     try {
       impl_->executor.ShutdownOnLoop();
@@ -231,12 +431,12 @@ void ApplicationRuntime::Stop() {
       }
     }
   });
-  impl_->eventLoop.Stop();
-  impl_->running = false;
-  impl_->stopped = true;
   if (shutdownException) {
     std::rethrow_exception(shutdownException);
   }
+  impl_->workspace.reset();
+  impl_->eventLoop.Stop();
+  impl_->stopped = true;
 }
 
 bool ApplicationRuntime::IsRunning() const noexcept {

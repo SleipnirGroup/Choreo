@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <array>
+#include <cctype>
 #include <cstdint>
 #include <fstream>
 #include <iterator>
@@ -175,7 +176,36 @@ bool AlreadyContains(const std::filesystem::path& path,
   return input.peek() == std::char_traits<char>::eof() && !input.bad();
 }
 
+void ValidateSaveSet(const SerializedDocument& serialized,
+                     const SaveSet& saveSet) {
+  for (const auto& id : saveSet.trajectories) {
+    if (!serialized.trajectories.contains(id)) {
+      throw std::invalid_argument("missing serialized trajectory: " + id);
+    }
+  }
+  for (const auto& id : saveSet.newTrajectories) {
+    if (!saveSet.trajectories.contains(id)) {
+      throw std::invalid_argument("new trajectory is not selected: " + id);
+    }
+  }
+}
+
 }  // namespace
+
+bool CompatibleDocumentFiles(const DocumentFiles& current,
+                             const DocumentFiles& updated) {
+  if (current.project != updated.project ||
+      current.variables != updated.variables) {
+    return false;
+  }
+  for (const auto& [id, path] : current.trajectories) {
+    const auto found = updated.trajectories.find(id);
+    if (found != updated.trajectories.end() && found->second != path) {
+      return false;
+    }
+  }
+  return true;
+}
 
 std::filesystem::path ResolveVariablesFile(
     const std::filesystem::path& projectFile, const std::string& relativePath) {
@@ -332,23 +362,59 @@ bool DocumentPersistence::IsTrajectoryFileDirty(
 
 void DocumentPersistence::MarkSaved(SerializedDocument serialized,
                                     const SaveResult& result) {
-  projectDirty_.reset();
-  if (result.projectError) {
-    savedProject_.reset();
-  } else {
-    savedProject_.emplace(std::move(serialized.project));
+  SaveSet saveSet;
+  saveSet.project = true;
+  saveSet.variables = true;
+  for (const auto& [id, content] : serialized.trajectories) {
+    saveSet.trajectories.insert(id);
   }
-  if (result.variablesError) {
-    savedVariables_.reset();
-  } else {
-    savedVariables_ = std::move(serialized.variables);
+  MarkSaved(std::move(serialized), saveSet, result);
+}
+
+void DocumentPersistence::MarkSaved(SerializedDocument serialized,
+                                    const SaveSet& saveSet,
+                                    const SaveResult& result) {
+  ValidateSaveSet(serialized, saveSet);
+  if ((!saveSet.project && result.projectError) ||
+      (!saveSet.variables && result.variablesError)) {
+    throw std::invalid_argument("save result includes an unselected file");
   }
-  for (auto& [id, content] : serialized.trajectories) {
+  for (const auto& [id, error] : result.trajectoryErrors) {
+    if (!saveSet.trajectories.contains(id)) {
+      throw std::invalid_argument(
+          "save result includes an unselected trajectory: " + id);
+    }
+  }
+  for (const auto& id : result.trajectoriesNotAttempted) {
+    if (!result.trajectoryErrors.contains(id)) {
+      throw std::invalid_argument(
+          "unattempted trajectory must have a save error: " + id);
+    }
+  }
+  if (saveSet.project) {
+    projectDirty_.reset();
+    if (result.projectError) {
+      savedProject_.reset();
+    } else {
+      savedProject_.emplace(std::move(serialized.project));
+    }
+  }
+  if (saveSet.variables) {
+    if (result.variablesError) {
+      savedVariables_.reset();
+    } else {
+      savedVariables_ = std::move(serialized.variables);
+    }
+  }
+  for (const auto& id : saveSet.trajectories) {
     trajectoryDirty_.erase(id);
-    if (result.trajectoryErrors.contains(id)) {
+    if (result.trajectoriesNotAttempted.contains(id)) {
+      continue;
+    } else if (result.trajectoryErrors.contains(id)) {
       savedTrajectories_.erase(id);
     } else {
-      savedTrajectories_.insert_or_assign(id, SavedFile{std::move(content)});
+      savedTrajectories_.insert_or_assign(
+          id, SavedFile{std::move(serialized.trajectories.at(id))});
     }
   }
 }
@@ -367,9 +433,41 @@ void DocumentPersistence::ResetSaved(const SerializedDocument& serialized) {
   trajectoryDirty_.clear();
 }
 
+void DocumentPersistence::ClearSaved() {
+  savedProject_.reset();
+  savedVariables_.reset();
+  savedTrajectories_.clear();
+  serializedSnapshot_.reset();
+  serializedSnapshotFiles_.reset();
+  dirtySnapshot_.reset();
+  projectDirty_.reset();
+  trajectoryDirty_.clear();
+}
+
+void DocumentPersistence::ForgetSavedTrajectory(
+    const std::string& id) noexcept {
+  savedTrajectories_.erase(id);
+  trajectoryDirty_.erase(id);
+}
+
 SaveResult SaveSerializedFiles(const DocumentFiles& files,
                                const SerializedDocument& serialized,
                                const std::set<std::string>& newTrajectories) {
+  SaveSet saveSet;
+  saveSet.project = true;
+  saveSet.variables = true;
+  saveSet.newTrajectories = newTrajectories;
+  for (const auto& [id, content] : serialized.trajectories) {
+    saveSet.trajectories.insert(id);
+  }
+  return SaveSerializedSet(files, serialized, saveSet);
+}
+
+namespace {
+
+void ValidateSerializedSet(const DocumentFiles& files,
+                           const SerializedDocument& serialized,
+                           const SaveSet& saveSet) {
   ValidatePaths(files);
   const auto project =
       wpi::util::json::parse_or_throw(serialized.project).get<Project>();
@@ -387,35 +485,87 @@ SaveResult SaveSerializedFiles(const DocumentFiles& files,
       throw std::invalid_argument("missing trajectory path: " + id);
     }
   }
+  ValidateSaveSet(serialized, saveSet);
+}
+
+SaveResult WriteSerializedSet(const DocumentFiles& files,
+                              const SerializedDocument& serialized,
+                              const SaveSet& saveSet) {
   SaveResult result;
-  try {
-    if (!std::filesystem::exists(files.variables)) {
-      throw std::runtime_error("variables file is missing: " +
-                               files.variables.string());
+  if (saveSet.variables) {
+    try {
+      if (!std::filesystem::exists(files.variables)) {
+        throw std::runtime_error("variables file is missing: " +
+                                 files.variables.string());
+      }
+      if (!AlreadyContains(files.variables, serialized.variables)) {
+        choreo::util::WriteFileAtomically(files.variables,
+                                          serialized.variables);
+      }
+    } catch (const std::exception& error) {
+      result.variablesError = error.what();
     }
-    if (!AlreadyContains(files.variables, serialized.variables)) {
-      choreo::util::WriteFileAtomically(files.variables, serialized.variables);
-    }
-  } catch (const std::exception& error) {
-    result.variablesError = error.what();
   }
-  try {
-    if (!AlreadyContains(files.project, serialized.project)) {
-      choreo::util::WriteFileAtomically(files.project, serialized.project);
+  if (saveSet.project) {
+    try {
+      if (!AlreadyContains(files.project, serialized.project)) {
+        choreo::util::WriteFileAtomically(files.project, serialized.project);
+      }
+    } catch (const std::exception& error) {
+      result.projectError = error.what();
     }
-  } catch (const std::exception& error) {
-    result.projectError = error.what();
   }
-  for (const auto& [id, content] : serialized.trajectories) {
+  for (const auto& id : saveSet.trajectories) {
     try {
       const auto& path = files.trajectories.at(id);
-      const bool isNew = newTrajectories.contains(id);
+      const auto& content = serialized.trajectories.at(id);
+      const bool isNew = saveSet.newTrajectories.contains(id);
       if (isNew || !AlreadyContains(path, content)) {
         choreo::util::WriteFileAtomically(path, content, !isNew);
       }
     } catch (const std::exception& error) {
       result.trajectoryErrors.emplace(id, error.what());
     }
+  }
+  return result;
+}
+
+}  // namespace
+
+SaveResult SaveSerializedSet(const DocumentFiles& files,
+                             const SerializedDocument& serialized,
+                             const SaveSet& saveSet) {
+  ValidateSerializedSet(files, serialized, saveSet);
+  return WriteSerializedSet(files, serialized, saveSet);
+}
+
+SaveResult SaveRelatedSet(const DocumentFiles& files,
+                          const SerializedDocument& serialized,
+                          const SaveSet& saveSet) {
+  if (!saveSet.trajectories.empty() &&
+      (!saveSet.project || !saveSet.variables)) {
+    throw std::invalid_argument(
+        "trajectory save requires project and variables in the save set");
+  }
+  ValidateSerializedSet(files, serialized, saveSet);
+  SaveSet inputs;
+  inputs.project = saveSet.project;
+  inputs.variables = saveSet.variables;
+  auto result = WriteSerializedSet(files, serialized, inputs);
+  if (result.projectError || result.variablesError) {
+    for (const auto& id : saveSet.trajectories) {
+      result.trajectoryErrors.emplace(
+          id, "trajectory not saved because an input save failed");
+      result.trajectoriesNotAttempted.insert(id);
+    }
+    return result;
+  }
+  if (!saveSet.trajectories.empty()) {
+    SaveSet trajectories;
+    trajectories.trajectories = saveSet.trajectories;
+    trajectories.newTrajectories = saveSet.newTrajectories;
+    auto trajectoryResult = WriteSerializedSet(files, serialized, trajectories);
+    result.trajectoryErrors = std::move(trajectoryResult.trajectoryErrors);
   }
   return result;
 }
@@ -455,6 +605,44 @@ SaveResult DocumentPersistence::SaveFiles(
   auto result = SaveSerializedFiles(files, serialized, newTrajectories);
   MarkSaved(std::move(serialized), result);
   return result;
+}
+
+void ValidateDocumentFiles(const DocumentFiles& files) {
+  ValidatePaths(files);
+}
+
+bool HasTrajectoryExtension(const std::filesystem::path& path) {
+  auto extension = path.extension().string();
+  std::transform(
+      extension.begin(), extension.end(), extension.begin(),
+      [](unsigned char ch) { return static_cast<char>(std::tolower(ch)); });
+  return extension == ".traj";
+}
+
+DocumentFiles DiscoverDocumentFiles(const std::filesystem::path& projectFile) {
+  const auto project =
+      wpi::util::json::parse_or_throw(ReadFile(projectFile)).get<Project>();
+  DocumentFiles files;
+  files.project = projectFile;
+  files.variables = ResolveVariablesFile(projectFile, project.variablesFile);
+  const auto directory = projectFile.parent_path().empty()
+                             ? std::filesystem::path{"."}
+                             : projectFile.parent_path();
+  for (const auto& entry : std::filesystem::directory_iterator{directory}) {
+    if (!HasTrajectoryExtension(entry.path())) {
+      continue;
+    }
+    const auto trajectory =
+        wpi::util::json::parse_or_throw(ReadFile(entry.path()))
+            .get<Trajectory>();
+    if (trajectory.uuid.empty() ||
+        !files.trajectories.emplace(trajectory.uuid, entry.path()).second) {
+      throw std::invalid_argument("trajectory UUID is empty or duplicated: " +
+                                  entry.path().string());
+    }
+  }
+  ValidatePaths(files);
+  return files;
 }
 
 SerializedDocument ReadDocumentFiles(const DocumentFiles& files) {

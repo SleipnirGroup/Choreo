@@ -78,10 +78,13 @@ add_library(
     src/evaluation/variable_dependencies.cpp
     src/history/history.cpp
     src/persistence/document_files.cpp
+    src/persistence/persistence_service.cpp
+    src/persistence/persistence_worker.cpp
     src/session/document_store.cpp
     src/session/detail/generated_trajectory_validation.cpp
     src/queries/generation_eligibility.cpp
     src/workspace/document_workspace.cpp
+    src/workspace/filesystem_queue.cpp
 )
 add_library(choreo::document_app ALIAS choreo_document_app)
 target_compile_features(choreo_document_app PUBLIC cxx_std_23)

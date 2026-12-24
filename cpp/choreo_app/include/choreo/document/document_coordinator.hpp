@@ -2,6 +2,7 @@
 
 #pragma once
 
+#include <atomic>
 #include <cstddef>
 #include <cstdint>
 #include <functional>
@@ -14,18 +15,24 @@
 
 #include "choreo/document/document_persistence.hpp"
 #include "choreo/document/document_store.hpp"
+#include "choreo/document/filesystem_queue.hpp"
+
+namespace choreo::document::workspace {
+class WorkspaceService;
+}
 
 namespace choreo::document::application {
 
-class SerializedExecutor {
+class SequentialExecutor {
  public:
   using Task = std::function<void()>;
 
-  virtual ~SerializedExecutor() = default;
+  virtual ~SequentialExecutor() = default;
 
   // Post is thread-safe, queues tasks without running them inline, and executes
-  // them serially in submission order. The host must report task exceptions.
-  // The executor must outlive coordinators.
+  // them sequentially in submission order. Task exceptions must be reported.
+  // The executor must outlive coordinators. In the application
+  // runtime, its execution context is the event-loop thread.
   virtual void Post(Task task) = 0;
   virtual bool IsCurrent() const noexcept = 0;
 };
@@ -37,6 +44,7 @@ enum class CoordinatorErrorCode {
   project_closed,
   project_already_open,
   subscription_not_found,
+  file_work_in_progress,
   invalid_status,
   operation_failed
 };
@@ -88,7 +96,14 @@ struct DocumentView {
   ProjectToken projectToken;
   bool canUndo = false;
   bool canRedo = false;
+  bool canChangeTrajectorySet = true;
+  bool canEdit = true;
   PersistenceDirtyState dirty;
+};
+
+struct GeneratedTrajectorySubmission {
+  DocumentView view;
+  bool pending = false;
 };
 
 struct DocumentEvent {
@@ -96,6 +111,11 @@ struct DocumentEvent {
   std::shared_ptr<const Document> snapshot;
   std::uint64_t revision = 0;
   ProjectToken projectToken;
+};
+
+struct ProjectFilesEvent {
+  ProjectToken projectToken;
+  std::optional<persistence::DocumentFiles> files;
 };
 
 struct DocumentSubscription {
@@ -127,9 +147,10 @@ class DocumentCoordinator {
  public:
   using Listener = std::function<void(const DocumentEvent&)>;
   using StatusListener = std::function<void(const ServiceStatusEvent&)>;
+  using ProjectFilesListener = std::function<void(const ProjectFilesEvent&)>;
 
   DocumentCoordinator(DocumentContent initialDocument,
-                      SerializedExecutor& executor,
+                      SequentialExecutor& executor,
                       std::size_t historyLimit = 100);
   ~DocumentCoordinator();
 
@@ -139,17 +160,40 @@ class DocumentCoordinator {
   DocumentCoordinator& operator=(DocumentCoordinator&&) = delete;
 
   OperationResult<DocumentView> GetView() const;
+  OperationResult<ProjectToken> GetProjectToken() const;
   OperationResult<DocumentView> Commit(DocumentContent document,
                                        std::uint64_t expectedRevision);
-  OperationResult<DocumentView> CommitGeneratedTrajectory(
+  OperationResult<GeneratedTrajectorySubmission> CommitGeneratedTrajectory(
       Trajectory trajectory, ProjectToken expectedProjectToken);
   OperationResult<DocumentView> Undo();
   OperationResult<DocumentView> Redo();
+
+  // Apply outcomes in physical write order. The serialized content must be
+  // the exact content written, not the current snapshot.
+  OperationResult<DocumentView> RecordSavedFiles(
+      persistence::SerializedDocument serialized,
+      const persistence::SaveSet& saveSet,
+      const persistence::SaveResult& result, ProjectToken expectedProjectToken);
+
+  // The queue and executor must outlive the coordinator and attached services.
+  void AttachFilesystemQueue(filesystem::FilesystemQueue& queue);
+  // Reject new edits and project changes while allowing pending saves to
+  // finish.
+  OperationResult<std::monostate> QuiesceChanges();
+  OperationResult<std::monostate> SetProjectFiles(
+      persistence::DocumentFiles files, ProjectToken expectedProjectToken);
+  OperationResult<std::optional<persistence::DocumentFiles>> GetProjectFiles()
+      const;
+  std::uint64_t SubscribeProjectFiles(ProjectFilesListener listener);
+  OperationResult<std::monostate> UnsubscribeProjectFiles(std::uint64_t id);
 
   // The caller supplies parsed content and the matching serialized baseline.
   OperationResult<DocumentView> OpenProject(
       DocumentContent document, persistence::SerializedDocument savedFiles,
       ProjectToken expectedProjectToken);
+  // Open a new project with no saved files or filesystem bindings.
+  OperationResult<DocumentView> OpenInMemoryProject(
+      DocumentContent document, ProjectToken expectedProjectToken);
   OperationResult<DocumentView> ReplaceProject(
       DocumentContent document, persistence::SerializedDocument savedFiles,
       ProjectToken expectedProjectToken);
@@ -171,12 +215,34 @@ class DocumentCoordinator {
   OperationResult<std::monostate> Shutdown();
 
  private:
+  friend class workspace::WorkspaceService;
   struct State;
-  void RequireOwnerContext() const;
-  void QueueStatusEvent(ServiceStatusEvent event);
+  OperationResult<std::shared_ptr<const Document>> PreviewHistory(bool redo);
+  OperationResult<DocumentView> CompleteWorkspaceEdit(
+      DocumentContent document, persistence::DocumentFiles files,
+      std::uint64_t expectedRevision, ProjectToken expectedProjectToken);
+  OperationResult<DocumentView> CompleteWorkspaceHistory(
+      bool redo, persistence::DocumentFiles files,
+      std::uint64_t expectedRevision, ProjectToken expectedProjectToken);
+  std::uint64_t WorkspaceRevision() const;
+  void RequireExecutorContext() const;
+  static void QueueStatusEvent(const std::shared_ptr<State>& state,
+                               ServiceStatusEvent event);
+  static OperationResult<std::monostate> PublishStatusForState(
+      const std::shared_ptr<State>& state, ServiceStatus status);
+  void QueueProjectFilesEvent(
+      ProjectFilesEvent event,
+      std::optional<std::uint64_t> recipient = std::nullopt);
+  static void ProcessPendingGeneratedTrajectories(
+      const std::shared_ptr<State>& state);
   OperationResult<DocumentView> LoadProject(
-      DocumentContent document, persistence::SerializedDocument savedFiles,
+      DocumentContent document,
+      std::optional<persistence::SerializedDocument> savedFiles,
       ProjectToken expectedProjectToken, bool opening);
+  OperationResult<std::monostate> ValidateWorkspaceCompletion(
+      const DocumentContent& document, const persistence::DocumentFiles& files,
+      std::uint64_t expectedRevision, ProjectToken expectedProjectToken);
+  void ApplyWorkspaceBindings(persistence::DocumentFiles& files) noexcept;
 
   std::shared_ptr<State> state_;
 };
