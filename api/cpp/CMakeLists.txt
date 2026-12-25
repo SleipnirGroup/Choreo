@@ -18,11 +18,15 @@ if(NOT TARGET wpinet)
     message(FATAL_ERROR "choreo_api_server requires the wpinet target")
 endif()
 
+if(NOT TARGET choreo::wpilib_executor)
+    add_subdirectory("${CMAKE_CURRENT_SOURCE_DIR}/../../cpp/choreo_wpilib" choreo-wpilib)
+endif()
+
 add_library(choreo_api_server STATIC src/server.cpp)
 add_library(choreo::api_server ALIAS choreo_api_server)
 target_compile_features(choreo_api_server PUBLIC cxx_std_23)
 target_include_directories(choreo_api_server PUBLIC include)
-target_link_libraries(choreo_api_server PUBLIC wpinet)
+target_link_libraries(choreo_api_server PUBLIC wpinet choreo::wpilib_executor)
 
 if(BUILD_TESTING)
     add_executable(choreo_api_server_test tests/server_test.cpp)

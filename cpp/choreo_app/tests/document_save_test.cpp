@@ -13,9 +13,11 @@
 #include <system_error>
 #include <thread>
 #include <utility>
+#include <vector>
 
 #include "choreo/document/document_persistence.hpp"
 #include "choreo/document/document_store.hpp"
+#include "choreo/document/evaluation.hpp"
 #include "document_test_fixture.hpp"
 
 namespace {
@@ -303,12 +305,161 @@ void TestIndependentPersistence(const fs::path& root) {
   persistence.MarkSaved(SerializeDocument(*current), failed);
   Require(!persistence.IsProjectDirty(current) &&
               !persistence.IsVariablesDirty(current) &&
-              persistence.IsTrajectoryFileDirty(current, kTestTrajectoryUuid),
-          "independent persistence did not track partial save failures");
+              persistence.IsTrajectoryFileDirty(current, kTestTrajectoryUuid) &&
+              persistence.IsProjectDirty(original) &&
+              persistence.IsVariablesDirty(original) &&
+              persistence.IsTrajectoryFileDirty(original, kTestTrajectoryUuid),
+          "partial failure did not record per-file outcomes");
   persistence.ResetSaved(SerializeDocument(*current));
   Require(!persistence.IsTrajectoryFileDirty(current, kTestTrajectoryUuid) &&
               persistence.IsTrajectoryFileDirty(original, kTestTrajectoryUuid),
           "reset saved baselines retained a stale dirty result");
+}
+
+void TestRelatedSaveSets(const fs::path& root) {
+  DocumentFiles files{root / "project.chor",
+                      {{kTestTrajectoryUuid, root / "route.traj"}},
+                      root / "variables.chex"};
+  DocumentStore store{MakeTestDocument()};
+  DocumentPersistence persistence;
+  WriteDocumentFileAtomically(files.variables, kConfigSource);
+  Require(persistence.SaveFiles(store.Snapshot(), files).Success(),
+          "save-set setup failed");
+  const auto original = store.Snapshot();
+
+  auto edit = *store.Snapshot();
+  edit.project.name = "Changed project";
+  edit.variablesSource += "\nchanged: Number = 1;";
+  auto trajectory = edit.trajectories.at(kTestTrajectoryUuid);
+  trajectory.name = "Changed trajectory";
+  edit.trajectories = edit.trajectories.set(kTestTrajectoryUuid, trajectory);
+  store.Commit(edit);
+  const auto older = store.Snapshot();
+  const auto serialized = SerializeDocument(*older);
+  auto generated = serialized;
+  auto generatedTrajectory =
+      evaluation::MaterializeTrajectory(*older, kTestTrajectoryUuid);
+  generatedTrajectory.snapshot = generatedTrajectory.params;
+  generatedTrajectory.config = older->evaluation.config;
+  wpi::math::DifferentialSample start;
+  auto end = start;
+  end.time = wpi::units::second_t{1};
+  TrajectoryOutput output;
+  output.waypoints = {wpi::units::second_t{0}, wpi::units::second_t{1}};
+  output.intervals = {1};
+  output.splits = {0};
+  output.trajectory = std::optional<wpi::math::DifferentialTrajectory>{
+      wpi::math::DifferentialTrajectory{std::vector{start, end}}};
+  generatedTrajectory.output = std::move(output);
+  generated.trajectories.at(kTestTrajectoryUuid) =
+      wpi::util::json{generatedTrajectory}.to_string();
+
+  fs::remove(files.variables);
+  SaveSet related;
+  related.project = true;
+  related.variables = true;
+  related.trajectories.insert(kTestTrajectoryUuid);
+  auto partial = SaveSerializedSet(files, generated, related);
+  Require(
+      partial.variablesError && partial.trajectoryErrors.empty() &&
+          Read(files.trajectories.at(kTestTrajectoryUuid)) ==
+              generated.trajectories.at(kTestTrajectoryUuid),
+      "failed input save blocked an independent trajectory output");
+  persistence.MarkSaved(generated, related, partial);
+  DocumentStore generatedStore{DeserializeDocument(generated)};
+  Require(!persistence.IsTrajectoryFileDirty(generatedStore.Snapshot(),
+                                              kTestTrajectoryUuid) &&
+              persistence.IsTrajectoryFileDirty(original, kTestTrajectoryUuid) &&
+              persistence.IsTrajectoryFileDirty(older, kTestTrajectoryUuid),
+          "partial save recorded an incorrect trajectory baseline");
+
+  const auto projectBackup = root / "project.backup";
+  fs::rename(files.project, projectBackup);
+  fs::create_directory(files.project);
+  SaveSet projectAndTrajectory;
+  projectAndTrajectory.project = true;
+  projectAndTrajectory.trajectories.insert(kTestTrajectoryUuid);
+  const auto projectFailure =
+      SaveSerializedSet(files, serialized, projectAndTrajectory);
+  Require(projectFailure.projectError &&
+              projectFailure.trajectoryErrors.empty() &&
+              Read(files.trajectories.at(kTestTrajectoryUuid)) ==
+                  serialized.trajectories.at(kTestTrajectoryUuid),
+          "failed project save blocked an independent trajectory output");
+  fs::remove(files.project);
+  fs::rename(projectBackup, files.project);
+
+  SaveSet selected;
+  selected.project = true;
+  selected.variables = true;
+  auto result = SaveSerializedSet(files, serialized, selected);
+  Require(!result.projectError && result.variablesError &&
+              result.trajectoryErrors.empty(),
+          "save set did not report its partial failure");
+  persistence.MarkSaved(serialized, selected, result);
+  Require(!persistence.IsProjectDirty(older) &&
+              persistence.IsVariablesDirty(older) &&
+              persistence.IsTrajectoryFileDirty(older, kTestTrajectoryUuid),
+          "save set changed the baseline of an unselected file");
+
+  WriteDocumentFileAtomically(files.variables, kConfigSource);
+  SaveSet retry;
+  retry.variables = true;
+  result = SaveSerializedSet(files, serialized, retry);
+  Require(result.Success(), "retrying variables save failed");
+  persistence.MarkSaved(serialized, retry, result);
+  Require(!persistence.IsVariablesDirty(older) &&
+              persistence.IsTrajectoryFileDirty(older, kTestTrajectoryUuid),
+          "retry modified an unrelated baseline");
+  const auto retried = SaveSerializedSet(files, generated, related);
+  Require(
+      retried.Success() && Read(files.trajectories.at(kTestTrajectoryUuid)) ==
+                               generated.trajectories.at(kTestTrajectoryUuid),
+      "save did not resume after input retry");
+
+  auto newerEdit = *older;
+  auto newerTrajectory = newerEdit.trajectories.at(kTestTrajectoryUuid);
+  newerTrajectory.name = "Newer trajectory";
+  newerEdit.trajectories =
+      newerEdit.trajectories.set(kTestTrajectoryUuid, newerTrajectory);
+  store.Commit(newerEdit);
+  SaveSet trajectorySet;
+  trajectorySet.trajectories.insert(kTestTrajectoryUuid);
+  result = SaveSerializedSet(files, serialized, trajectorySet);
+  Require(result.Success(), "saving older trajectory failed");
+  persistence.MarkSaved(serialized, trajectorySet, result);
+  Require(!persistence.IsTrajectoryFileDirty(older, kTestTrajectoryUuid) &&
+              persistence.IsTrajectoryFileDirty(store.Snapshot(),
+                                                kTestTrajectoryUuid),
+          "older completion marked newer trajectory content saved");
+
+  trajectorySet.newTrajectories.insert(kTestTrajectoryUuid);
+  result = SaveSerializedSet(files, serialized, trajectorySet);
+  Require(result.trajectoryErrors.contains(kTestTrajectoryUuid),
+          "new trajectory collision was not reported");
+  persistence.MarkSaved(serialized, trajectorySet, result);
+  Require(persistence.IsTrajectoryFileDirty(older, kTestTrajectoryUuid),
+          "failed new trajectory was marked saved");
+  fs::remove(files.trajectories.at(kTestTrajectoryUuid));
+  result = SaveSerializedSet(files, serialized, trajectorySet);
+  Require(result.Success(), "new trajectory retry failed");
+  persistence.MarkSaved(serialized, trajectorySet, result);
+  Require(!persistence.IsTrajectoryFileDirty(older, kTestTrajectoryUuid) &&
+              persistence.IsTrajectoryFileDirty(store.Snapshot(),
+                                                kTestTrajectoryUuid),
+          "new trajectory retry recorded the wrong snapshot");
+
+  trajectorySet.newTrajectories.insert("unknown");
+  Reject([&] { SaveSerializedSet(files, serialized, trajectorySet); });
+  const auto discovered = DiscoverDocumentFiles(files.project);
+  Require(discovered.trajectories == files.trajectories &&
+              fs::equivalent(discovered.variables, files.variables),
+          "project discovery missed a trajectory or variables file");
+  const auto duplicate = root / "duplicate.TRAJ";
+  Require(fs::copy_file(files.trajectories.at(kTestTrajectoryUuid), duplicate),
+          "could not create duplicate trajectory fixture");
+  Reject([&] { DiscoverDocumentFiles(files.project); });
+  fs::remove(duplicate);
 }
 
 void BenchmarkSave(const fs::path& root) {
@@ -387,6 +538,9 @@ int main(int argc, char** argv) {
       Require(fs::create_directory(root / "independent"),
               "could not create independent persistence test directory");
       TestIndependentPersistence(root / "independent");
+      Require(fs::create_directory(root / "save-sets"),
+              "could not create save-set test directory");
+      TestRelatedSaveSets(root / "save-sets");
     }
     fs::remove_all(root);
   } catch (const std::exception& error) {

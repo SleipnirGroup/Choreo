@@ -71,6 +71,7 @@ add_library(
     src/codegen/document_adapter.cpp
     src/codegen/java/document_adapter.cpp
     src/application/document_coordinator.cpp
+    src/application/service_operations.cpp
     src/evaluation/config_evaluation.cpp
     src/evaluation/document_evaluation.cpp
     src/evaluation/robot_metrics.cpp
@@ -78,10 +79,12 @@ add_library(
     src/evaluation/variable_dependencies.cpp
     src/history/history.cpp
     src/persistence/document_files.cpp
+    src/persistence/persistence_service.cpp
     src/session/document_store.cpp
     src/session/detail/generated_trajectory_validation.cpp
     src/queries/generation_eligibility.cpp
     src/workspace/document_workspace.cpp
+    src/workspace/filesystem_queue.cpp
 )
 add_library(choreo::document_app ALIAS choreo_document_app)
 target_compile_features(choreo_document_app PUBLIC cxx_std_23)
@@ -94,8 +97,9 @@ target_include_directories(
 )
 target_link_libraries(
     choreo_document_app
-    PUBLIC choreo::document_core choreo::expression_evaluation choreo::codegen
-    PRIVATE choreo::utils
+    PUBLIC
+        choreo::document_core choreo::expression_evaluation choreo::codegen
+        choreo::utils choreo::async
 )
 set_target_properties(choreo_document_app PROPERTIES EXPORT_NAME document_app)
 

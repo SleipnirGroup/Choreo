@@ -8,6 +8,9 @@
 
 #include "choreo/api/server.hpp"
 #include "choreo/document/document_coordinator.hpp"
+#include "choreo/document/document_workspace.hpp"
+#include "choreo/document/persistence_service.hpp"
+#include "choreo/document/service_operations.hpp"
 
 namespace choreo::application {
 
@@ -28,10 +31,16 @@ class ApplicationRuntime {
   // Configure routes before Start(); the runtime owns server lifecycle.
   api::ApiServer& Server() noexcept;
   document::application::DocumentCoordinator& Documents() noexcept;
-  document::application::SerializedExecutor& Executor() noexcept;
+  document::workspace::WorkspaceService& Workspace() noexcept;
+  document::persistence::PersistenceService& Persistence() noexcept;
+  document::application::ServiceOperations& Operations() noexcept;
+  document::application::SequentialExecutor& Executor() noexcept;
 
   void Start();
-  void Stop();
+  // The application must successfully Stop before destruction. A project
+  // without file paths requires an explicit save or discard. After a reported
+  // save failure, passing true permits shutdown even if a retry fails.
+  void Stop(bool discardUnsaved = false);
   bool IsRunning() const noexcept;
 
  private:

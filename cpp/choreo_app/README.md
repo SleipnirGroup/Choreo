@@ -10,56 +10,91 @@ not itself the trajectory generator.
 ## Application coordinator
 
 `application::DocumentCoordinator` composes the existing document session and
-persistence state behind a host-provided `application::SerializedExecutor`.
-Coordinator methods are synchronous and must be called from that executor's
-serialized context; calling them elsewhere throws `std::logic_error`. Callers
-from other threads or contexts post their work to the executor. Its `Post`
-method must be thread-safe, queue tasks without running them inline, and execute
-them serially in submission order. The executor must outlive the coordinator.
+persistence state behind an `application::SequentialExecutor` supplied by the
+application runtime. The document name is an alias for the shared
+`choreo::util::SequentialExecutor` contract.
+Coordinator methods are synchronous and must be called in the executor's
+context; calling them elsewhere throws `std::logic_error`. This is the
+application's event-loop thread. Code running on other threads posts work to
+the executor.
+Its `Post` method must be thread-safe, queue tasks without running them inline,
+and execute them sequentially in submission order. The executor must outlive
+the coordinator. Accepted asynchronous work reserves its completion before
+starting; committing a reservation is allocation-free and ordered with ordinary
+posts. The executor must remain alive and accepting until reservations drain.
+The WPILib executor rejects shutdown while a reservation remains outstanding.
 
 `GetView` returns the immutable snapshot, its matching revision, undo/redo
 availability, a project token, and file dirty state as one value. Ordinary
 edits must include the revision they were based on; stale edits return a
 structured `stale_revision` error. Generated trajectories must include the
-project token captured when generation started, in addition to the session's
-revision-free input validation.
+project token captured when generation started. `CommitGeneratedTrajectory`
+returns a view after validating the result against current effective inputs.
+Valid results are accepted immediately, even when input files are unsaved or
+their saves fail.
+Ordinary coordinator commits cannot change generated config, snapshot, or
+output; submit those through the generated-result operation instead.
 
 Document subscriptions return an initial view and then ordered publication
 events with a document-event sequence. Service statuses use a separate
 subscription and sequence so progress and save outcomes do not advance the
 document revision. A status snapshot contains the latest status per service and
-operation ID; all queued/running statuses and the 100 most recently updated
-terminal statuses are retained per project. Optional progress is normalized to
+operation ID; statuses are retained for the project lifetime so a result cannot
+be evicted before its acknowledgement is received. Memory use therefore grows
+with the number of distinct operations. Optional progress is normalized to
 `[0, 1]`. Status updates must include the project token they belong to.
-`OpenProject`, `ReplaceProject`, and `CloseProject` advance the token and clear
-statuses, invalidating pending work from the previous project. Opening and
+Treat notifications as hints and call `GetStatusSnapshot()` to resynchronize.
+A newly registered listener may receive an already-queued, older notification;
+the snapshot remains authoritative.
+`OpenProject`, `OpenInMemoryProject`, `ReplaceProject`, and `CloseProject`
+advance the token and clear statuses, invalidating pending work from the previous project. Opening and
 replacement accept already prepared document content and its serialized saved
 baseline; filesystem reads and parsing remain the caller's responsibility.
 `OpenProject` requires that no project is open, `ReplaceProject` requires an
 open project, and `CloseProject` makes document operations return
 `project_closed`.
 Subscribers receive an explicit status reset for the new token. Store callbacks
-only enqueue notifications; listeners run later on the serialized context and
+only enqueue notifications; listeners run later in the executor context and
 should remain short.
+
+Application-owned filesystem operations share one FIFO and one background
+worker. An operation retains its place across worker phases and executor
+continuations; even unrelated file operations wait for earlier work. Autosave
+requests are coalesced and capture the latest snapshot when their turn starts.
+Operations revalidate their project and file paths, perform filesystem work and
+serialization on the worker, and apply outcomes in the executor context.
+The event loop remains responsive while filesystem work is blocked.
+The FIFO has no fixed admission limit; autosaves are coalesced, but accepted
+workspace operations can accumulate while a filesystem operation is blocked.
+Project lifetime changes and coordinator shutdown
+reject outstanding work. File-path changes are published separately and
+existing file paths cannot be reassigned in the same project lifetime. The queue
+and executor must outlive the coordinator and services attached to them.
 
 Shutdown stops accepting work, invalidates the project token, removes
 subscriptions, and suppresses queued late notifications. Dependent workers and
 child processes must be stopped or cancelled before the task executor and event
 loop are torn down. The coordinator does not enqueue every document operation
-or move commit work off the serialized context.
+or move commit work outside the executor context.
 
 This coordinator does not resolve project paths or perform filesystem reads,
-save scheduling, generation jobs, or HTTP/WebSocket handling; those services
-build on these contracts in later application phases.
+save scheduling, generation jobs, or HTTP/WebSocket handling; adjacent services
+build on these contracts.
 
 ## Application runtime
 
 When `wpinet` is available, `choreo::application_runtime` provides the
 application composition root. `ApplicationRuntime` owns one WPILib
-`EventLoopRunner`, injects it into `ApiServer`, and supplies a serialized task
-executor to `DocumentCoordinator`. This keeps the server and document
-coordinator independent while ensuring their callbacks and document operations
-share the same owner context.
+`EventLoopRunner`, injects it into `ApiServer`, and supplies a sequential task
+executor to the coordinator, workspace service, and persistence service.
+The separately built `choreo::wpilib_executor` target supplies
+`choreo::wpi_async::LoopExecutor`; the server and document services share its
+WPILib loop. Reusable worker and coroutine utilities live in `choreo::async`,
+separate from the atomic-file utilities in `choreo::utils`.
+The runtime owns a filesystem queue and its single worker, shared by workspace and
+persistence. Workspace file paths are
+published through the coordinator; the persistence service subscribes rather
+than being called directly by the workspace service.
 
 Register server routes through `Server()` before calling `Start()`. Route and
 WebSocket callbacks already run on the runtime loop and can call `Documents()`
@@ -69,12 +104,38 @@ runtime reports task exceptions through its optional error handler (stderr by
 default). Use `Server()` to configure routes and send messages; start and stop
 the server through the runtime so its lifecycle stays coordinated.
 
-Call `Stop()` from outside the event loop. It stops API ingress, shuts down the
-coordinator and task executor on the loop, then stops the loop. Stop external
-task producers before stopping the runtime; any tasks still queued at shutdown
-are discarded. The runtime cannot be restarted after it is stopped.
-Destroy the runtime off the event loop as well. Explicit `Stop()` reports
-shutdown errors; destructor cleanup reports them to stderr instead of throwing.
+`Operations()` provides bounded, service-owned coroutine work independent of an
+HTTP connection. Call `Start()` on the executor with owned task inputs and the
+captured project token; it returns an operation ID only after admission, or a
+structured stopped, overload, invalid-operation, or status error. Accepted
+tasks continue after disconnect. The work factory receives the operation ID
+before execution so it can publish progress with the captured project token.
+Completion publishes success, failure, or
+`ServiceOperationCancelled` to the coordinator's status stream. Infrastructure
+errors that prevent status publication reach the runtime error handler. Work
+must revalidate its captured project token and must not retain request-owned
+references. A status may become terminal before the acknowledgement arrives:
+clients subscribe and use the sequenced snapshot to resynchronize. Snapshots
+are bounded and are not durable across restart.
+
+Call runtime `Start()` and `Stop()` from outside the event loop. An in-memory project must first be
+saved, closed with explicit discard, or discarded using `Stop(true)`; otherwise
+shutdown is rejected without stopping the runtime. It stops API ingress, drains
+accepted service-owned operations while document services are still available,
+shuts down the workspace for new requests, waits for accepted workspace work,
+quiesces document changes, and flushes the latest snapshot with file paths before
+stopping the worker, coordinator, and event loop. `Stop(true)` still attempts
+to flush a disk-backed project. Stop other application task producers first.
+After a failed flush is reported, correct the problem and call `Stop()` again,
+or call `Stop(true)` to explicitly discard remaining unsaved work if the retry
+also fails. The runtime cannot be restarted after stopping begins.
+The application must negotiate and successfully complete `Stop()` before
+destroying the runtime, off the event loop. A destructor cannot reject
+destruction or preserve an unsaved in-memory project. If shutdown was not
+completed, destructor cleanup attempts it and reports a failure to stderr and
+the configured error handler; unsaved work is then lost. The handler may run on
+the destroying thread as well as the event loop and must tolerate concurrent
+calls.
 
 ## Concepts and terminology
 
@@ -102,15 +163,15 @@ shutdown errors; destructor cleanup reports them to stderr instead of throwing.
 - **Evaluation projection:** The evaluation state associated with a
   document snapshot, including cached values, config, context, validity, and
   diagnostics. It is called a projection because it provides a derived view
-  for consumers of evaluated information, not a second independently edited
-  document. Previous last-valid values may be retained when current
-  expressions are invalid; check validity and diagnostics too.
+  for application components, not a second independently edited document.
+  Previous last-valid values may be retained when current expressions are
+  invalid; check validity and diagnostics too.
 - **Generation snapshot:** The frozen trajectory parameters used for an
   accepted generated result. It is distinct from a document snapshot and its
   evaluation projection; the associated robot config and output are also
   retained with the trajectory.
 - **Materialize:** Combine content with the evaluation projection to produce
-  a v4 model containing the cached values expected by a consumer or file.
+  a v4 model containing cached values used for persistence and generation.
 - **Session:** The in-memory owner of the current document snapshot, its
   revision, and undo/redo history. A **commit** proposes replacement content;
   it is neither a Git commit nor a file save. The session validates and
@@ -120,8 +181,8 @@ shutdown errors; destructor cleanup reports them to stderr instead of throwing.
 - **Revision:** A session-local counter for publications, not a file version.
   An expected-revision check rejects a stale ordinary commit; generation
   results use the input comparison described below instead. Not every edit is
-  guarded. Callers must also serialize session mutations with other access,
-  including reads.
+  guarded. Callers must also ensure session mutations do not overlap other
+  access, including reads.
 - **Evaluation and diagnostics:** Evaluation resolves string expressions
   to dimensioned or geometry values. A diagnostic describes a problem associated with a
   document object and field. Full evaluation starts with a fresh context or a
@@ -157,7 +218,7 @@ shutdown errors; destructor cleanup reports them to stderr instead of throwing.
   fresh or that event timing is valid.
 - **Code generation versus trajectory generation:** Code generation writes
   programming-language source for a robot project, including variables and
-  trajectory metadata. An application can invoke it automatically when saving,
+  trajectory metadata. Choreo can invoke it automatically when saving,
   but this document layer's save and code-generation calls are separate.
   Trajectory generation produces timed motion output and is a separate action.
 - **Native server composition:** Connecting application functionality to the
@@ -359,8 +420,8 @@ For example:
   already match. It still replaces externally modified files, symlinks, and
   hard links. Skipped writes cannot report replacement-permission errors, and
   saves do not lock out concurrent external edits.
-- Persistence mutations must be serialized with other access; dirty queries can
-  run concurrently.
+- Persistence mutations must not overlap other access; dirty queries can run
+  concurrently.
 
 ### Save and reload recovery
 
@@ -368,16 +429,41 @@ For example:
   variables path before saving. Save and reload report a missing variables
   file rather than creating it implicitly.
 - External edits do not update the in-memory baseline and can be overwritten
-  by a save. An application must detect or coordinate external changes itself
-  and decide whether to keep the current snapshot, preserve and reconcile
-  both versions, or reload the files. Workspace reload replaces session state
+  by a save. Choreo does not automatically detect or merge them. Workspace
+  reload replaces session state
   and history, so preserve any unsaved work first. Neither reload nor save
   locks out concurrent external writers.
 - A save can succeed for some files and fail for others. Check `SaveResult`
-  for project, variables, and per-trajectory errors; successful files update
-  their baselines and failed files remain dirty. Correct the reported problem
-  and retry the desired snapshot. Validation before file writes can also throw
-  instead of returning per-file errors.
+  for project, variables, and per-trajectory errors. On partial failure,
+  successful files update their baselines, failed files are conservatively
+  marked dirty, and unattempted trajectory baselines are retained. Correct the
+  reported problem and retry the desired
+  snapshot. Validation before file writes can also throw instead of returning
+  per-file errors.
+- `SaveSerializedSet` writes only the selected files from a serialized
+  snapshot. Pass the same `SaveSet`, result, and exact serialized snapshot to
+  `DocumentPersistence::MarkSaved`, or to the coordinator's
+  `RecordSavedFiles` in its executor context. Unselected baselines are unchanged.
+  The coordinator rejects results from another project token; callers must
+  serialize writes and apply outcomes in physical write order.
+- A trajectory save is not blocked by a project or variables save failure.
+  Files can reflect different revisions after a partial save.
+- `PersistenceService` uses project file paths, observes document changes, and
+  coalesces save requests into batches on the shared FIFO. Each batch captures
+  the latest snapshot when it starts and attempts selected files independently.
+  A failed file remains dirty or pending; it is retried after a new snapshot
+  or an explicit retry, rather than repeatedly retrying the same failure.
+  Lifecycle barriers drain accepted work. New trajectory creates wait for
+  pending deletions to prevent conflicting identities from racing on a path.
+  It posts per-file running, success, and failure statuses and applies exact
+  serialized outcomes in the executor context. A newer edit is saved after an
+  older completion; a failure remains visible and can be retried with
+  `Retry()`. New-trajectory exclusive creation remains selected until it
+  succeeds. The runtime supplies file paths through workspace events;
+  an explicit `UseProjectFiles()` must match the coordinator's existing paths.
+  After quiescing, `FlushAsync()` awaits the latest snapshot with paths; critical
+  flushes are not cancelled.
+  The queue must outlive the service and accepted save completions.
 - When retrying after partial success, update the `newTrajectories` set to
   include only files that still need exclusive creation. A trajectory already
   created by the earlier attempt must not be submitted as new again.
@@ -398,6 +484,65 @@ For example:
 - `workspace::Reload` and `workspace::ReloadFiles` prepare and validate a
   replacement before updating saved baselines, then publish it through the
   session. Listeners therefore observe the new baselines during notification.
+- `WorkspaceService::ReloadProject` reads and parses on the filesystem worker,
+  then rechecks the project token and revision before applying the result.
+- `workspace::CreateProjectFiles` creates a new `.chor` project, `.chex`
+  variables file, and mapped `.traj` files. It refuses existing or symlinked
+  targets and validates the variables path and trajectory UUID mappings.
+- `workspace::CreateTrajectoryFile` creates one new trajectory without
+  overwriting an existing file or embedding generated data.
+  `workspace::DeleteTrajectoryFile` permanently
+  removes a regular trajectory file and reports missing, symlinked, or other
+  deletion failures.
+- `workspace::WorkspaceService` composes open, replacement, reload, close,
+  create, and trajectory file operations with `DocumentCoordinator`. Reads and
+  preparation, creates, saves, and deletes use the same filesystem worker.
+  Completion is posted back to the executor context.
+  Filesystem operations and close return tasks; in-memory
+  project creation returns its result synchronously. An accepted first save or
+  trajectory change continues and publishes its terminal status if its caller
+  stops waiting. Project tokens and document revisions are rechecked
+  before applying reloads or replacement results. Reload and replacement refuse
+  unsaved document changes; close also refuses them unless `discardUnsaved` is
+  explicitly set. Close and replacement wait for accepted filesystem work,
+  including follow-up saves, before checking for unsaved changes. Queued
+  reloads revalidate the project and revision before applying results.
+  The project-path `OpenProject` overload discovers adjacent `.traj` files and
+  the variables file on the worker; duplicate trajectory UUIDs are errors.
+  Explicit file maps must also include every adjacent trajectory found during
+  discovery.
+  Trajectory creation and deletion first update the document and file
+  paths and return after that in-memory commit. Workspace status events
+  report the later file outcome; edits remain disabled until the initial file
+  attempt completes, including when it fails. File failures are retained for
+  persistence retry; failed new-file creation never overwrites an existing
+  file. New creates wait for all pending trajectory deletions. Undo cancels a
+  pending deletion if it restores that trajectory before the file is removed.
+  Use `WorkspaceService::Undo()` and `Redo()` for disk-backed projects so
+  structural history changes also restore or delete files. A trajectory with a
+  previous path reuses it; one removed before first save uses its name in
+  the project directory, with collisions reported instead of overwritten.
+  Structural undo and redo follow the same completion and edit-freeze
+  contract. Project transitions wait for accepted work and reject new
+  workspace requests until the transition ends. Accepted close and replacement
+  retries continue if their caller stops waiting; shutdown drains them before
+  the workspace and executor are destroyed. Failures after an abandoned wait
+  are reported to stderr. First save and disk-backed
+  project creation still report their file-creation result directly. The queue
+  does not lock out external editors or Git.
+  `Shutdown()` stops new requests without stopping the shared coordinator; call
+  `WaitForWorkers()` outside the executor context, keeping the executor running
+  until its queued work is drained, before destroying the service or executor.
+- `CreateInMemoryProject()` opens an unsaved project without filesystem paths
+  after the previous project is closed. Edit its trajectories through the
+  coordinator; no trajectory files are needed.
+  `SaveInMemoryProject()` explicitly creates the first project, variables, and
+  trajectory files without replacing existing files. It records the exact saved
+  snapshot and file paths, and autosave persists any newer edits. During that
+  first save, trajectory additions and removals and undo/redo are rejected
+  until the file mappings are established; other edits remain available.
+  `DocumentView` exposes these restrictions, and the workspace `first-save`
+  status reports when they start and finish.
 
 ## Queries
 
@@ -465,10 +610,8 @@ snapshot:
   declared namespace. Inputs have stable ordering: variables by namespace,
   name, and ID; trajectories by name and UUID. Codegen does not rely on
   container iteration order.
-- The installed `choreo-document-app` package requires the separately
-  installed `choreo-codegen` and `choreo-utils` packages. Codegen also depends
-  on document-core and expression-evaluation for its typed inputs, but not on
-  the application document library.
+- Codegen depends on document-core and expression-evaluation for its typed
+  inputs, but not on the application document library.
 
 ## Build and test
 
@@ -478,6 +621,19 @@ cmake --build build/app --config Release
 ctest --test-dir build/app -C Release --output-on-failure
 ```
 
+- Workspace and persistence workflows use coroutine tasks. The queue retains
+  each operation across worker phases, deferred executor continuations, and
+  the internal one-shot callback adapter. Worker phases resume on the existing
+  WPILib event loop. The adapter can cancel the wait, but does not cancel the
+  underlying operation. Arbitrary awaitables are not yet supported; networking
+  remains synchronous.
+- The shared utilities package supplies the pinned libcoro `task` header,
+  scoped task ownership, a bounded Asio-backed worker pool, executor dispatch, and
+  one-shot callback adapters. The WPILib loop executor provides timers.
+  Task scopes and the executor must outlive their suspended tasks. Callback
+  completion must be delivered while the executor is accepting work. Cancelling
+  a worker wait does not interrupt the worker function; its inputs must remain
+  independently owned.
 - For a local 101-trajectory commit benchmark, run
   `build/app/Release/choreo_document_app_test --benchmark` (adjust the
   executable path for the build generator).

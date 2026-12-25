@@ -12,6 +12,8 @@
 #include <string_view>
 #include <vector>
 
+#include "choreo/api/loop_executor.hpp"
+
 namespace wpi::net {
 class EventLoopRunner;
 }  // namespace wpi::net
@@ -56,6 +58,11 @@ struct ServerOptions {
   std::string bindAddress = "127.0.0.1";
   std::uint16_t port = 0;
   std::size_t maxBodyBytes = 1024 * 1024;
+  std::size_t maxPendingRequests = 16;
+  std::size_t maxBufferedResponseBytes = 64 * 1024 * 1024;
+  std::size_t maxWebSocketMessageBytes = 128 * 1024;
+  std::size_t maxBufferedWebSocketBytes = 1024 * 1024;
+  std::size_t maxPendingWebSocketMessages = 64;
   std::vector<std::string> allowedOrigins;
 };
 
@@ -73,6 +80,9 @@ class ApiServer {
   explicit ApiServer(ServerOptions options = {});
   // Uses a caller-owned event loop, which must outlive the server.
   ApiServer(wpi::net::EventLoopRunner& eventLoop, ServerOptions options = {});
+  // The loop and executor must outlive the server and share the same loop.
+  ApiServer(wpi::net::EventLoopRunner& eventLoop, LoopExecutor& executor,
+            ServerOptions options = {});
   ~ApiServer();
 
   ApiServer(const ApiServer&) = delete;

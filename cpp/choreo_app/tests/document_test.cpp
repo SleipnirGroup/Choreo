@@ -8,7 +8,9 @@
 #include <cstdint>
 #include <filesystem>
 #include <format>
+#include <fstream>
 #include <iostream>
+#include <iterator>
 #include <memory>
 #include <numbers>
 #include <optional>
@@ -1912,6 +1914,55 @@ void TestFiles(const std::filesystem::path& buildDirectory) {
   std::filesystem::remove(trajectory);
   std::filesystem::remove(root);
   std::filesystem::remove(outside);
+
+  const auto lifecycleRoot = buildDirectory / "v4-workspace-lifecycle";
+  std::filesystem::create_directories(lifecycleRoot);
+  const auto lifecycleProject = lifecycleRoot / "new-project.chor";
+  const auto lifecycleVariables = lifecycleRoot / "variables.chex";
+  const auto lifecycleTrajectory = lifecycleRoot / "route.traj";
+  const auto readFile = [](const std::filesystem::path& path) {
+    std::ifstream input{path, std::ios::binary};
+    return std::string{std::istreambuf_iterator<char>{input},
+                       std::istreambuf_iterator<char>{}};
+  };
+  DocumentFiles lifecycleFiles{lifecycleProject,
+                               {{kTestTrajectoryUuid, lifecycleTrajectory}},
+                               lifecycleVariables};
+  auto lifecycleDocument = MakeTestDocument();
+  lifecycleDocument.project.variablesFile = "variables.chex";
+  const auto lifecycleSerialized = SerializeDocument(lifecycleDocument);
+
+  workspace::CreateProjectFiles(lifecycleFiles, lifecycleSerialized);
+  Require(
+      std::filesystem::exists(lifecycleProject) &&
+          std::filesystem::exists(lifecycleVariables) &&
+          std::filesystem::exists(lifecycleTrajectory),
+      "new project did not create project, variables, and trajectory files");
+  Require(readFile(lifecycleVariables) == lifecycleDocument.variablesSource &&
+              readFile(lifecycleProject) == lifecycleSerialized.project &&
+              readFile(lifecycleTrajectory) ==
+                  lifecycleSerialized.trajectories.at(kTestTrajectoryUuid),
+          "new project files contain incorrect serialized content");
+  Reject([&] {
+    workspace::CreateProjectFiles(lifecycleFiles, lifecycleSerialized);
+  });
+
+  workspace::DeleteTrajectoryFile(lifecycleFiles, kTestTrajectoryUuid);
+  Require(!std::filesystem::exists(lifecycleTrajectory),
+          "trajectory deletion did not permanently delete the file");
+  Reject([&] {
+    workspace::DeleteTrajectoryFile(lifecycleFiles, kTestTrajectoryUuid);
+  });
+  workspace::CreateTrajectoryFile(
+      lifecycleFiles, kTestTrajectoryUuid,
+      lifecycleSerialized.trajectories.at(kTestTrajectoryUuid));
+  Require(std::filesystem::exists(lifecycleTrajectory),
+          "trajectory creation did not restore the deleted file");
+
+  std::filesystem::remove(lifecycleTrajectory);
+  std::filesystem::remove(lifecycleVariables);
+  std::filesystem::remove(lifecycleProject);
+  std::filesystem::remove_all(lifecycleRoot);
 }
 
 void TestCodegen(const std::filesystem::path& buildDirectory) {

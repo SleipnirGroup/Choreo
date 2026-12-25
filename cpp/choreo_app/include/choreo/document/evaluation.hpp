@@ -38,7 +38,7 @@ Document EvaluateDocument(const DocumentContent& document);
 Document EvaluateDocumentIncremental(const DocumentContent& document,
                                      const Document& previous);
 
-// Materialize the persisted caches for consumers of the v4 document models.
+// Materialize evaluated caches into v4 document models.
 Project MaterializeProject(const Document& document);
 Trajectory MaterializeTrajectory(const Document& document,
                                  const std::string& trajectoryId);
