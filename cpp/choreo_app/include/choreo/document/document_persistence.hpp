@@ -74,13 +74,9 @@ SaveResult SaveSerializedFiles(
 SaveResult SaveSerializedSet(const DocumentFiles& files,
                              const SerializedDocument& serialized,
                              const SaveSet& saveSet);
-// Trajectory writes are deferred when either selected input file fails.
-// Both project and variables must be selected when saving trajectories.
-SaveResult SaveRelatedSet(const DocumentFiles& files,
-                          const SerializedDocument& serialized,
-                          const SaveSet& saveSet);
 void SaveNewTrajectoryFile(const std::filesystem::path& path,
                            const std::string& content);
+void DeleteTrajectoryFileIfPresent(const std::filesystem::path& path);
 void WriteDocumentFileAtomically(const std::filesystem::path& path,
                                  const std::string& content);
 

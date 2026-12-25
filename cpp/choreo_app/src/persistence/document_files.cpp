@@ -22,6 +22,7 @@
 #include "choreo/document/evaluation.hpp"
 #include "choreo/document/store.hpp"
 #include "choreo/util/atomic_file.hpp"
+#include "file_save.hpp"
 
 #if defined(_WIN32)
 #define NOMINMAX
@@ -83,7 +84,7 @@ std::optional<FileIdentity> Identity(const std::filesystem::path& path) {
   return FileIdentity{info.dwVolumeSerialNumber, info.nFileIndexHigh,
                       info.nFileIndexLow};
 #else
-  struct stat info{};
+  struct stat info {};
   if (stat(path.c_str(), &info) != 0) {
     return std::nullopt;
   }
@@ -227,6 +228,28 @@ std::filesystem::path ResolveVariablesFile(
 void SaveNewTrajectoryFile(const std::filesystem::path& path,
                            const std::string& content) {
   choreo::util::WriteFileAtomically(path, content, false);
+}
+
+void DeleteTrajectoryFileIfPresent(const std::filesystem::path& path) {
+  if (path.empty() || !HasTrajectoryExtension(path)) {
+    throw std::invalid_argument("trajectory file must use a .traj extension");
+  }
+  std::error_code error;
+  const auto status = std::filesystem::symlink_status(path, error);
+  if (error == std::errc::no_such_file_or_directory ||
+      status.type() == std::filesystem::file_type::not_found) {
+    return;
+  }
+  if (error) {
+    throw std::system_error(error, "cannot inspect trajectory file");
+  }
+  if (!std::filesystem::is_regular_file(status)) {
+    throw std::invalid_argument("trajectory path is not a regular file");
+  }
+  std::filesystem::remove(path, error);
+  if (error && error != std::errc::no_such_file_or_directory) {
+    throw std::system_error(error, "cannot delete trajectory file");
+  }
 }
 
 void WriteDocumentFileAtomically(const std::filesystem::path& path,
@@ -463,7 +486,7 @@ SaveResult SaveSerializedFiles(const DocumentFiles& files,
   return SaveSerializedSet(files, serialized, saveSet);
 }
 
-namespace {
+namespace detail {
 
 void ValidateSerializedSet(const DocumentFiles& files,
                            const SerializedDocument& serialized,
@@ -488,29 +511,38 @@ void ValidateSerializedSet(const DocumentFiles& files,
   ValidateSaveSet(serialized, saveSet);
 }
 
+void SaveFile(const std::filesystem::path& path, const std::string& content,
+              FileSaveMode mode) {
+  if (mode == FileSaveMode::require_existing &&
+      !std::filesystem::exists(path)) {
+    throw std::runtime_error("variables file is missing: " + path.string());
+  }
+  const bool exclusive = mode == FileSaveMode::exclusive_create;
+  if (exclusive || !AlreadyContains(path, content)) {
+    choreo::util::WriteFileAtomically(path, content, !exclusive);
+  }
+}
+
+}  // namespace detail
+
+namespace {
+
 SaveResult WriteSerializedSet(const DocumentFiles& files,
                               const SerializedDocument& serialized,
                               const SaveSet& saveSet) {
   SaveResult result;
   if (saveSet.variables) {
     try {
-      if (!std::filesystem::exists(files.variables)) {
-        throw std::runtime_error("variables file is missing: " +
-                                 files.variables.string());
-      }
-      if (!AlreadyContains(files.variables, serialized.variables)) {
-        choreo::util::WriteFileAtomically(files.variables,
-                                          serialized.variables);
-      }
+      detail::SaveFile(files.variables, serialized.variables,
+                       detail::FileSaveMode::require_existing);
     } catch (const std::exception& error) {
       result.variablesError = error.what();
     }
   }
   if (saveSet.project) {
     try {
-      if (!AlreadyContains(files.project, serialized.project)) {
-        choreo::util::WriteFileAtomically(files.project, serialized.project);
-      }
+      detail::SaveFile(files.project, serialized.project,
+                       detail::FileSaveMode::replace);
     } catch (const std::exception& error) {
       result.projectError = error.what();
     }
@@ -520,9 +552,9 @@ SaveResult WriteSerializedSet(const DocumentFiles& files,
       const auto& path = files.trajectories.at(id);
       const auto& content = serialized.trajectories.at(id);
       const bool isNew = saveSet.newTrajectories.contains(id);
-      if (isNew || !AlreadyContains(path, content)) {
-        choreo::util::WriteFileAtomically(path, content, !isNew);
-      }
+      detail::SaveFile(path, content,
+                       isNew ? detail::FileSaveMode::exclusive_create
+                             : detail::FileSaveMode::replace);
     } catch (const std::exception& error) {
       result.trajectoryErrors.emplace(id, error.what());
     }
@@ -535,39 +567,8 @@ SaveResult WriteSerializedSet(const DocumentFiles& files,
 SaveResult SaveSerializedSet(const DocumentFiles& files,
                              const SerializedDocument& serialized,
                              const SaveSet& saveSet) {
-  ValidateSerializedSet(files, serialized, saveSet);
+  detail::ValidateSerializedSet(files, serialized, saveSet);
   return WriteSerializedSet(files, serialized, saveSet);
-}
-
-SaveResult SaveRelatedSet(const DocumentFiles& files,
-                          const SerializedDocument& serialized,
-                          const SaveSet& saveSet) {
-  if (!saveSet.trajectories.empty() &&
-      (!saveSet.project || !saveSet.variables)) {
-    throw std::invalid_argument(
-        "trajectory save requires project and variables in the save set");
-  }
-  ValidateSerializedSet(files, serialized, saveSet);
-  SaveSet inputs;
-  inputs.project = saveSet.project;
-  inputs.variables = saveSet.variables;
-  auto result = WriteSerializedSet(files, serialized, inputs);
-  if (result.projectError || result.variablesError) {
-    for (const auto& id : saveSet.trajectories) {
-      result.trajectoryErrors.emplace(
-          id, "trajectory not saved because an input save failed");
-      result.trajectoriesNotAttempted.insert(id);
-    }
-    return result;
-  }
-  if (!saveSet.trajectories.empty()) {
-    SaveSet trajectories;
-    trajectories.trajectories = saveSet.trajectories;
-    trajectories.newTrajectories = saveSet.newTrajectories;
-    auto trajectoryResult = WriteSerializedSet(files, serialized, trajectories);
-    result.trajectoryErrors = std::move(trajectoryResult.trajectoryErrors);
-  }
-  return result;
 }
 
 SaveResult DocumentPersistence::SaveFiles(

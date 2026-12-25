@@ -18,7 +18,6 @@
 #include "choreo/document/document_persistence.hpp"
 #include "choreo/document/document_store.hpp"
 #include "choreo/document/evaluation.hpp"
-#include "choreo/document/persistence_worker.hpp"
 #include "document_test_fixture.hpp"
 
 namespace {
@@ -306,8 +305,11 @@ void TestIndependentPersistence(const fs::path& root) {
   persistence.MarkSaved(SerializeDocument(*current), failed);
   Require(!persistence.IsProjectDirty(current) &&
               !persistence.IsVariablesDirty(current) &&
-              persistence.IsTrajectoryFileDirty(current, kTestTrajectoryUuid),
-          "independent persistence did not track partial save failures");
+              persistence.IsTrajectoryFileDirty(current, kTestTrajectoryUuid) &&
+              persistence.IsProjectDirty(original) &&
+              persistence.IsVariablesDirty(original) &&
+              persistence.IsTrajectoryFileDirty(original, kTestTrajectoryUuid),
+          "partial failure did not record per-file outcomes");
   persistence.ResetSaved(SerializeDocument(*current));
   Require(!persistence.IsTrajectoryFileDirty(current, kTestTrajectoryUuid) &&
               persistence.IsTrajectoryFileDirty(original, kTestTrajectoryUuid),
@@ -352,26 +354,40 @@ void TestRelatedSaveSets(const fs::path& root) {
   generated.trajectories.at(kTestTrajectoryUuid) =
       wpi::util::json{generatedTrajectory}.to_string();
 
-  const auto savedTrajectory = Read(files.trajectories.at(kTestTrajectoryUuid));
   fs::remove(files.variables);
   SaveSet related;
   related.project = true;
   related.variables = true;
   related.trajectories.insert(kTestTrajectoryUuid);
-  auto blocked = SaveRelatedSet(files, generated, related);
+  auto partial = SaveSerializedSet(files, generated, related);
   Require(
-      blocked.variablesError &&
-          blocked.trajectoryErrors.contains(kTestTrajectoryUuid) &&
-          blocked.trajectoriesNotAttempted.contains(kTestTrajectoryUuid) &&
-          Read(files.trajectories.at(kTestTrajectoryUuid)) == savedTrajectory,
-      "failed input save did not block related trajectory output");
-  persistence.MarkSaved(generated, related, blocked);
-  Require(!persistence.IsTrajectoryFileDirty(original, kTestTrajectoryUuid) &&
+      partial.variablesError && partial.trajectoryErrors.empty() &&
+          Read(files.trajectories.at(kTestTrajectoryUuid)) ==
+              generated.trajectories.at(kTestTrajectoryUuid),
+      "failed input save blocked an independent trajectory output");
+  persistence.MarkSaved(generated, related, partial);
+  DocumentStore generatedStore{DeserializeDocument(generated)};
+  Require(!persistence.IsTrajectoryFileDirty(generatedStore.Snapshot(),
+                                              kTestTrajectoryUuid) &&
+              persistence.IsTrajectoryFileDirty(original, kTestTrajectoryUuid) &&
               persistence.IsTrajectoryFileDirty(older, kTestTrajectoryUuid),
-          "blocked trajectory write lost its known saved baseline");
-  auto invalidRelated = related;
-  invalidRelated.variables = false;
-  Reject([&] { SaveRelatedSet(files, serialized, invalidRelated); });
+          "partial save recorded an incorrect trajectory baseline");
+
+  const auto projectBackup = root / "project.backup";
+  fs::rename(files.project, projectBackup);
+  fs::create_directory(files.project);
+  SaveSet projectAndTrajectory;
+  projectAndTrajectory.project = true;
+  projectAndTrajectory.trajectories.insert(kTestTrajectoryUuid);
+  const auto projectFailure =
+      SaveSerializedSet(files, serialized, projectAndTrajectory);
+  Require(projectFailure.projectError &&
+              projectFailure.trajectoryErrors.empty() &&
+              Read(files.trajectories.at(kTestTrajectoryUuid)) ==
+                  serialized.trajectories.at(kTestTrajectoryUuid),
+          "failed project save blocked an independent trajectory output");
+  fs::remove(files.project);
+  fs::rename(projectBackup, files.project);
 
   SaveSet selected;
   selected.project = true;
@@ -395,11 +411,11 @@ void TestRelatedSaveSets(const fs::path& root) {
   Require(!persistence.IsVariablesDirty(older) &&
               persistence.IsTrajectoryFileDirty(older, kTestTrajectoryUuid),
           "retry modified an unrelated baseline");
-  const auto retried = SaveRelatedSet(files, generated, related);
+  const auto retried = SaveSerializedSet(files, generated, related);
   Require(
       retried.Success() && Read(files.trajectories.at(kTestTrajectoryUuid)) ==
                                generated.trajectories.at(kTestTrajectoryUuid),
-      "related save did not resume after input retry");
+      "save did not resume after input retry");
 
   auto newerEdit = *older;
   auto newerTrajectory = newerEdit.trajectories.at(kTestTrajectoryUuid);
@@ -444,80 +460,6 @@ void TestRelatedSaveSets(const fs::path& root) {
           "could not create duplicate trajectory fixture");
   Reject([&] { DiscoverDocumentFiles(files.project); });
   fs::remove(duplicate);
-}
-
-void TestPersistenceWorker(const fs::path& root) {
-  DocumentFiles files{root / "project.chor",
-                      {{kTestTrajectoryUuid, root / "route.traj"}},
-                      root / "variables.chex"};
-  DocumentStore store{MakeTestDocument()};
-  DocumentPersistence persistence;
-  WriteDocumentFileAtomically(files.variables, kConfigSource);
-  Require(persistence.SaveFiles(store.Snapshot(), files).Success(),
-          "worker test setup failed");
-  const auto older = store.Snapshot();
-  auto edit = *older;
-  edit.project.name = "Newer worker snapshot";
-  auto trajectory = edit.trajectories.at(kTestTrajectoryUuid);
-  trajectory.name = "Newer worker trajectory";
-  edit.trajectories = edit.trajectories.set(kTestTrajectoryUuid, trajectory);
-  store.Commit(edit);
-  const auto newer = store.Snapshot();
-
-  SaveSet saveSet;
-  saveSet.project = true;
-  saveSet.variables = true;
-  saveSet.trajectories.insert(kTestTrajectoryUuid);
-  PersistenceWorker worker;
-  std::vector<SaveCompletion> completions;
-  std::thread::id completionThread;
-  const auto complete = [&](SaveCompletion completion) {
-    completionThread = std::this_thread::get_id();
-    completions.push_back(std::move(completion));
-  };
-  worker.Submit({older, files, saveSet}, complete);
-  worker.Submit({newer, files, saveSet}, complete);
-  worker.Stop();
-
-  Require(completions.size() == 2 &&
-              completionThread != std::this_thread::get_id() &&
-              completions[0].request.snapshot == older &&
-              completions[1].request.snapshot == newer &&
-              !completions[0].error && !completions[1].error &&
-              completions[0].result && completions[0].result->Success() &&
-              completions[1].result && completions[1].result->Success(),
-          "worker did not drain saves in submission order off-thread");
-  Require(
-      completions[1].serialized &&
-          Read(files.project) == completions[1].serialized->project &&
-          Read(files.trajectories.at(kTestTrajectoryUuid)) ==
-              completions[1].serialized->trajectories.at(kTestTrajectoryUuid),
-      "older worker save overwrote newer content");
-  bool stopped = false;
-  try {
-    worker.Submit({newer, files, saveSet}, complete);
-  } catch (const std::logic_error&) {
-    stopped = true;
-  }
-  Require(stopped, "stopped worker accepted a new save");
-
-  fs::remove(files.variables);
-  PersistenceWorker failureWorker;
-  std::vector<SaveCompletion> failures;
-  auto badFiles = files;
-  badFiles.trajectories.clear();
-  const auto collectFailure = [&](SaveCompletion completion) {
-    failures.push_back(std::move(completion));
-  };
-  failureWorker.Submit({newer, files, saveSet}, collectFailure);
-  failureWorker.Submit({newer, badFiles, saveSet}, collectFailure);
-  failureWorker.Stop();
-  Require(
-      failures.size() == 2 && !failures[0].error && failures[0].result &&
-          failures[0].result->variablesError &&
-          failures[0].result->trajectoryErrors.contains(kTestTrajectoryUuid) &&
-          failures[1].error && !failures[1].result,
-      "worker did not report per-file and validation failures");
 }
 
 void BenchmarkSave(const fs::path& root) {
@@ -599,9 +541,6 @@ int main(int argc, char** argv) {
       Require(fs::create_directory(root / "save-sets"),
               "could not create save-set test directory");
       TestRelatedSaveSets(root / "save-sets");
-      Require(fs::create_directory(root / "worker"),
-              "could not create worker test directory");
-      TestPersistenceWorker(root / "worker");
     }
     fs::remove_all(root);
   } catch (const std::exception& error) {

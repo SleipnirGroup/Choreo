@@ -7,11 +7,14 @@
 #include <atomic>
 #include <cctype>
 #include <cstdint>
+#include <deque>
 #include <exception>
 #include <filesystem>
 #include <format>
 #include <fstream>
 #include <functional>
+#include <future>
+#include <iostream>
 #include <iterator>
 #include <map>
 #include <memory>
@@ -33,8 +36,12 @@
 
 #include <llhttp.h>
 
+#include "choreo/api/loop_executor.hpp"
+#include "choreo/async/task_scope.hpp"
+#include "choreo/async/worker_pool.hpp"
 #include "wpi/net/EventLoopRunner.hpp"
-#include "wpi/net/HttpWebSocketServerConnection.hpp"
+#include "wpi/net/HttpServerConnection.hpp"
+#include "wpi/net/WebSocket.hpp"
 #include "wpi/net/uv/Buffer.hpp"
 #include "wpi/net/uv/Tcp.hpp"
 #include "wpi/util/fmt/raw_ostream.hpp"
@@ -336,9 +343,10 @@ HttpResponse ServeStaticFile(const std::filesystem::path& root,
   if (!input) {
     return ErrorResponse(404, "RESOURCE_NOT_FOUND", "File was not found");
   }
-  std::string body{std::istreambuf_iterator<char>{input},
-                   std::istreambuf_iterator<char>{}};
-  if (input.bad() || body.size() != size) {
+  std::string body(static_cast<std::size_t>(size), '\0');
+  input.read(body.data(), static_cast<std::streamsize>(body.size()));
+  if (input.bad() || static_cast<std::uintmax_t>(input.gcount()) != size ||
+      input.peek() != std::char_traits<char>::eof() || input.bad()) {
     return ErrorResponse(500, "FILE_READ_FAILED", "Could not read UI asset");
   }
   return HttpResponse{200, ContentType(candidate), std::move(body), {}};
@@ -369,7 +377,7 @@ struct ApiServer::Impl : public std::enable_shared_from_this<ApiServer::Impl> {
     if (!handler) {
       throw std::invalid_argument("not-found handler must not be empty");
     }
-    if (notFoundHandler) {
+    if (notFoundHandler || staticRoot) {
       throw std::invalid_argument("not-found handler is already registered");
     }
     notFoundHandler = std::move(handler);
@@ -381,10 +389,14 @@ struct ApiServer::Impl : public std::enable_shared_from_this<ApiServer::Impl> {
     if (error || !std::filesystem::is_directory(root, error) || error) {
       throw std::invalid_argument("static root must be an existing directory");
     }
-    RegisterNotFoundHandler(
-        [root = std::move(root)](const HttpRequest& request) {
-          return ServeStaticFile(root, request);
-        });
+    std::scoped_lock lock{registrationMutex};
+    if (running) {
+      throw std::logic_error("routes must be registered before server start");
+    }
+    if (notFoundHandler || staticRoot) {
+      throw std::invalid_argument("not-found handler is already registered");
+    }
+    staticRoot = std::move(root);
   }
 
   struct WebSocketRoute {
@@ -396,6 +408,25 @@ struct ApiServer::Impl : public std::enable_shared_from_this<ApiServer::Impl> {
     std::string path;
     std::shared_ptr<wpi::net::WebSocket> socket;
     WebSocketCallbacks callbacks;
+    std::size_t bufferedBytes = 0;
+    std::size_t pendingMessages = 0;
+  };
+
+  struct SendBudget {
+    std::mutex mutex;
+    std::size_t bytes = 0;
+    std::size_t messages = 0;
+  };
+
+  struct SendReservation {
+    std::shared_ptr<SendBudget> budget;
+    std::size_t bytes;
+
+    ~SendReservation() {
+      std::scoped_lock lock{budget->mutex};
+      budget->bytes -= bytes;
+      --budget->messages;
+    }
   };
 
   struct ClientConnection;
@@ -403,10 +434,21 @@ struct ApiServer::Impl : public std::enable_shared_from_this<ApiServer::Impl> {
   explicit Impl(ServerOptions optionsIn)
       : options{std::move(optionsIn)},
         ownedRunner{std::make_unique<wpi::net::EventLoopRunner>()},
-        runner{ownedRunner.get()} {}
+        runner{ownedRunner.get()},
+        ownedExecutor{std::make_unique<LoopExecutor>(*runner)},
+        executor{ownedExecutor.get()} {}
 
   Impl(wpi::net::EventLoopRunner& eventLoop, ServerOptions optionsIn)
-      : options{std::move(optionsIn)}, runner{&eventLoop} {}
+      : options{std::move(optionsIn)},
+        runner{&eventLoop},
+        ownedExecutor{std::make_unique<LoopExecutor>(eventLoop)},
+        executor{ownedExecutor.get()} {}
+
+  Impl(wpi::net::EventLoopRunner& eventLoop, LoopExecutor& suppliedExecutor,
+       ServerOptions optionsIn)
+      : options{std::move(optionsIn)},
+        runner{&eventLoop},
+        executor{&suppliedExecutor} {}
 
   void RegisterRoute(std::string method, std::string pathTemplate,
                      HttpHandler handler) {
@@ -448,10 +490,19 @@ struct ApiServer::Impl : public std::enable_shared_from_this<ApiServer::Impl> {
   }
 
   void Start() {
+    if (executor->IsCurrent()) {
+      throw std::logic_error("API server must start off its event loop");
+    }
     std::scoped_lock lifecycleLock{lifecycleMutex};
     std::scoped_lock registrationLock{registrationMutex};
     if (running) {
       throw std::logic_error("API server is already running");
+    }
+    if (options.maxPendingRequests == 0) {
+      throw std::invalid_argument("pending request limit must be nonzero");
+    }
+    if (options.maxPendingWebSocketMessages == 0) {
+      throw std::invalid_argument("pending WebSocket limit must be nonzero");
     }
     in_addr requestedAddress{};
     if (!ParseIPv4Address(options.bindAddress, requestedAddress) ||
@@ -460,51 +511,80 @@ struct ApiServer::Impl : public std::enable_shared_from_this<ApiServer::Impl> {
           "API server must bind to an IPv4 loopback address");
     }
 
+    workers = std::make_unique<choreo::async::WorkerPool>(2, 64);
     std::string setupError;
+    std::exception_ptr initializationError;
     std::uint16_t boundPort = 0;
     std::string boundHost;
     runner->ExecSync([&](wpi::net::uv::Loop& loop) {
-      listener = wpi::net::uv::Tcp::Create(loop);
-      if (!listener) {
-        setupError = "failed to create TCP listener";
-        return;
+      try {
+        requestScope = std::make_unique<choreo::async::AsyncTaskScope>(
+            *executor, [](std::exception_ptr error) {
+              try {
+                std::rethrow_exception(error);
+              } catch (const std::exception& exception) {
+                std::cerr << "API task failed: " << exception.what() << '\n';
+              } catch (...) {
+                std::cerr << "API task failed with an unknown exception\n";
+              }
+            });
+        listener = wpi::net::uv::Tcp::Create(loop);
+        if (!listener) {
+          setupError = "failed to create TCP listener";
+          return;
+        }
+        auto errorConnection = listener->error.connect_connection(
+            [&](wpi::net::uv::Error error) { setupError = error.str(); });
+        listener->Bind(options.bindAddress, options.port);
+        if (setupError.empty()) {
+          listener->connection.connect([this] { AcceptConnection(); });
+          listener->Listen();
+        }
+        if (!setupError.empty()) {
+          listener->Close();
+          listener.reset();
+          return;
+        }
+        auto address = listener->GetSock();
+        if (address.ss_family != AF_INET) {
+          setupError = "API server must bind an IPv4 loopback address";
+          listener->Close();
+          listener.reset();
+          return;
+        }
+        const auto* ipv4Address =
+            reinterpret_cast<const sockaddr_in*>(&address);
+        if (!IsLoopbackAddress(ipv4Address->sin_addr) ||
+            ipv4Address->sin_addr.s_addr != requestedAddress.s_addr) {
+          setupError = "API server must bind its configured loopback address";
+          listener->Close();
+          listener.reset();
+          return;
+        }
+        boundPort = ntohs(ipv4Address->sin_port);
+        if (boundPort == 0) {
+          setupError = "failed to determine bound API port";
+          listener->Close();
+          listener.reset();
+          return;
+        }
+        boundHost = options.bindAddress + ":" + std::to_string(boundPort);
+      } catch (...) {
+        initializationError = std::current_exception();
+        if (listener) {
+          listener->Close();
+          listener.reset();
+        }
       }
-      auto errorConnection = listener->error.connect_connection(
-          [&](wpi::net::uv::Error error) { setupError = error.str(); });
-      listener->Bind(options.bindAddress, options.port);
-      if (setupError.empty()) {
-        listener->connection.connect([this] { AcceptConnection(); });
-        listener->Listen();
-      }
-      if (!setupError.empty()) {
-        listener->Close();
-        listener.reset();
-        return;
-      }
-      auto address = listener->GetSock();
-      if (address.ss_family != AF_INET) {
-        setupError = "API server must bind an IPv4 loopback address";
-        listener->Close();
-        listener.reset();
-        return;
-      }
-      const auto* ipv4Address = reinterpret_cast<const sockaddr_in*>(&address);
-      if (!IsLoopbackAddress(ipv4Address->sin_addr) ||
-          ipv4Address->sin_addr.s_addr != requestedAddress.s_addr) {
-        setupError = "API server must bind its configured loopback address";
-        listener->Close();
-        listener.reset();
-        return;
-      }
-      boundPort = ntohs(ipv4Address->sin_port);
-      if (boundPort == 0) {
-        setupError = "failed to determine bound API port";
-        listener->Close();
-        listener.reset();
-        return;
-      }
-      boundHost = options.bindAddress + ":" + std::to_string(boundPort);
     });
+    if (initializationError || !setupError.empty()) {
+      requestScope.reset();
+      workers->Join();
+      workers.reset();
+    }
+    if (initializationError) {
+      std::rethrow_exception(initializationError);
+    }
     if (!setupError.empty()) {
       throw std::runtime_error("failed to start API server: " + setupError);
     }
@@ -514,11 +594,17 @@ struct ApiServer::Impl : public std::enable_shared_from_this<ApiServer::Impl> {
   }
 
   void Stop() {
+    if (executor->IsCurrent()) {
+      throw std::logic_error("API server must stop off its event loop");
+    }
     std::scoped_lock lifecycleLock{lifecycleMutex};
     if (!running) {
       return;
     }
-    runner->ExecSync([this](wpi::net::uv::Loop&) {
+    std::promise<void> drained;
+    auto drainedFuture = drained.get_future();
+    std::optional<coro::task<void>> join;
+    runner->ExecSync([this, &drained, &join](wpi::net::uv::Loop&) {
       if (listener) {
         listener->Close();
         listener.reset();
@@ -538,9 +624,29 @@ struct ApiServer::Impl : public std::enable_shared_from_this<ApiServer::Impl> {
         }
       }
       connections.clear();
+      requestScope->Close(true);
+      join.emplace(JoinRequests(*requestScope, drained));
+      join->resume();
     });
+    drainedFuture.get();
+    runner->ExecSync([this, &join](wpi::net::uv::Loop&) {
+      join.reset();
+      requestScope.reset();
+    });
+    workers->Join();
+    workers.reset();
     port = 0;
     running = false;
+  }
+
+  static coro::task<void> JoinRequests(choreo::async::AsyncTaskScope& scope,
+                                       std::promise<void>& drained) {
+    try {
+      co_await scope.Join();
+      drained.set_value();
+    } catch (...) {
+      drained.set_exception(std::current_exception());
+    }
   }
 
   void AcceptConnection() {
@@ -553,21 +659,23 @@ struct ApiServer::Impl : public std::enable_shared_from_this<ApiServer::Impl> {
     }
     stream->error.connect([stream](wpi::net::uv::Error) { stream->Close(); });
     auto connection = std::make_shared<ClientConnection>(
-        stream, weak_from_this(), options.maxBodyBytes);
+        stream, weak_from_this(), options.maxBodyBytes,
+        options.maxPendingRequests);
     stream->SetData(connection);
     connections.emplace_back(connection);
     std::erase_if(connections, [](const auto& weak) { return weak.expired(); });
   }
 
-  HttpResponse Dispatch(HttpRequest request) {
+  coro::task<HttpResponse> Dispatch(HttpRequest request, std::stop_token stop) {
     const auto host = request.Header("host");
     if (!IsHostAllowed(host)) {
-      return ErrorResponse(403, "HOST_NOT_ALLOWED",
-                           "Host does not match the bound loopback address");
+      co_return ErrorResponse(403, "HOST_NOT_ALLOWED",
+                              "Host does not match the bound loopback address");
     }
     const auto origin = request.Header("origin");
     if (!origin.empty() && !IsOriginAllowed(origin, host)) {
-      return ErrorResponse(403, "ORIGIN_NOT_ALLOWED", "Origin is not allowed");
+      co_return ErrorResponse(403, "ORIGIN_NOT_ALLOWED",
+                              "Origin is not allowed");
     }
 
     if (request.method == "OPTIONS") {
@@ -578,7 +686,7 @@ struct ApiServer::Impl : public std::enable_shared_from_this<ApiServer::Impl> {
                                "GET, POST, PATCH, DELETE, OPTIONS");
       response.headers.emplace("Access-Control-Allow-Headers",
                                "Content-Type, If-Match, Idempotency-Key");
-      return response;
+      co_return response;
     }
 
     const Route* pathMatch = nullptr;
@@ -591,11 +699,15 @@ struct ApiServer::Impl : public std::enable_shared_from_this<ApiServer::Impl> {
       if (route.method == request.method) {
         request.pathParameters = std::move(parameters);
         try {
-          return route.handler(request);
-        } catch (const std::exception&) {
-          return ErrorResponse(500, "INTERNAL_ERROR", "Request handler failed");
+          co_return route.handler(request);
+        } catch (const std::exception& error) {
+          std::cerr << "HTTP request handler failed: " << error.what() << '\n';
+          co_return ErrorResponse(500, "INTERNAL_ERROR",
+                                  "Request handler failed");
         } catch (...) {
-          return ErrorResponse(500, "INTERNAL_ERROR", "Request handler failed");
+          std::cerr << "HTTP request handler failed\n";
+          co_return ErrorResponse(500, "INTERNAL_ERROR",
+                                  "Request handler failed");
         }
       }
     }
@@ -617,18 +729,51 @@ struct ApiServer::Impl : public std::enable_shared_from_this<ApiServer::Impl> {
         allow += method;
       }
       response.headers.emplace("Allow", std::move(allow));
-      return response;
+      co_return response;
     }
     if (notFoundHandler) {
       try {
-        return notFoundHandler(request);
-      } catch (const std::exception&) {
-        return ErrorResponse(500, "INTERNAL_ERROR", "Not-found handler failed");
+        co_return notFoundHandler(request);
+      } catch (const std::exception& error) {
+        std::cerr << "HTTP not-found handler failed: " << error.what() << '\n';
+        co_return ErrorResponse(500, "INTERNAL_ERROR",
+                                "Not-found handler failed");
       } catch (...) {
-        return ErrorResponse(500, "INTERNAL_ERROR", "Not-found handler failed");
+        std::cerr << "HTTP not-found handler failed\n";
+        co_return ErrorResponse(500, "INTERNAL_ERROR",
+                                "Not-found handler failed");
       }
     }
-    return ErrorResponse(404, "RESOURCE_NOT_FOUND", "Route was not found");
+    if (staticRoot) {
+      try {
+        auto outcome = co_await workers->Execute(
+            *executor, stop,
+            [root = *staticRoot, request = std::move(request)] {
+              return std::make_shared<HttpResponse>(
+                  ServeStaticFile(root, request));
+            });
+        if (const auto* failure =
+                std::get_if<choreo::async::CallbackFailure>(&outcome)) {
+          std::rethrow_exception(failure->Error());
+        }
+        if (std::holds_alternative<choreo::async::CallbackCancelled>(outcome)) {
+          co_return ErrorResponse(503, "SERVER_STOPPING",
+                                  "API server is stopping");
+        }
+        co_return std::move(*std::get<std::shared_ptr<HttpResponse>>(outcome));
+      } catch (const choreo::async::WorkerQueueFull&) {
+        co_return ErrorResponse(503, "SERVER_BUSY",
+                                "Static file worker is busy");
+      } catch (const choreo::async::WorkerPoolClosed&) {
+        co_return ErrorResponse(503, "SERVER_STOPPING",
+                                "API server is stopping");
+      } catch (const std::exception& error) {
+        std::cerr << "Static file read failed: " << error.what() << '\n';
+        co_return ErrorResponse(500, "INTERNAL_ERROR",
+                                "Static file read failed");
+      }
+    }
+    co_return ErrorResponse(404, "RESOURCE_NOT_FOUND", "Route was not found");
   }
 
   bool IsHostAllowed(std::string_view host) const {
@@ -674,17 +819,51 @@ struct ApiServer::Impl : public std::enable_shared_from_this<ApiServer::Impl> {
 
   void RemoveWebSocket(WebSocketId id) { websocketSessions.erase(id); }
 
+  std::shared_ptr<SendReservation> ReserveSend(std::size_t bytes) {
+    std::scoped_lock lock{sendBudget->mutex};
+    if (bytes > options.maxBufferedWebSocketBytes ||
+        sendBudget->bytes > options.maxBufferedWebSocketBytes - bytes ||
+        sendBudget->messages >= options.maxPendingWebSocketMessages) {
+      throw std::length_error("WebSocket send admission limit exceeded");
+    }
+    auto reservation = std::make_shared<SendReservation>(sendBudget, bytes);
+    sendBudget->bytes += bytes;
+    ++sendBudget->messages;
+    return reservation;
+  }
+
   void SendText(WebSocketId id, std::string message) {
     auto it = websocketSessions.find(id);
     if (it == websocketSessions.end() || !it->second.socket->IsOpen()) {
       return;
     }
-    std::array<wpi::net::uv::Buffer, 1> buffers{
-        wpi::net::uv::Buffer::Dup(message)};
+    auto& session = it->second;
+    if (message.size() > options.maxBufferedWebSocketBytes ||
+        session.bufferedBytes >
+            options.maxBufferedWebSocketBytes - message.size() ||
+        session.pendingMessages >= options.maxPendingWebSocketMessages) {
+      std::cerr << "WebSocket send buffer limit exceeded\n";
+      session.socket->Close(1013, "send buffer limit exceeded");
+      return;
+    }
+    auto payload = std::make_shared<std::string>(std::move(message));
+    session.bufferedBytes += payload->size();
+    ++session.pendingMessages;
+    std::array<wpi::net::uv::Buffer, 1> buffers{wpi::net::uv::Buffer{*payload}};
+    std::weak_ptr<Impl> weak = weak_from_this();
     it->second.socket->SendText(
-        buffers, [](std::span<wpi::net::uv::Buffer> sent, wpi::net::uv::Error) {
-          for (auto& buffer : sent) {
-            buffer.Deallocate();
+        buffers, [weak, id, payload](std::span<wpi::net::uv::Buffer>,
+                                     wpi::net::uv::Error error) {
+          if (auto owner = weak.lock()) {
+            auto session = owner->websocketSessions.find(id);
+            if (session != owner->websocketSessions.end()) {
+              session->second.bufferedBytes -= payload->size();
+              --session->second.pendingMessages;
+              if (error) {
+                std::cerr << "WebSocket send failed: " << error.str() << '\n';
+                session->second.socket->Terminate(1011, "send failed");
+              }
+            }
           }
         });
   }
@@ -704,10 +883,15 @@ struct ApiServer::Impl : public std::enable_shared_from_this<ApiServer::Impl> {
   ServerOptions options;
   std::unique_ptr<wpi::net::EventLoopRunner> ownedRunner;
   wpi::net::EventLoopRunner* runner;
+  std::unique_ptr<LoopExecutor> ownedExecutor;
+  LoopExecutor* executor;
   std::shared_ptr<wpi::net::uv::Tcp> listener;
   std::vector<std::weak_ptr<ClientConnection>> connections;
   std::vector<Route> routes;
   HttpHandler notFoundHandler;
+  std::optional<std::filesystem::path> staticRoot;
+  std::unique_ptr<choreo::async::WorkerPool> workers;
+  std::unique_ptr<choreo::async::AsyncTaskScope> requestScope;
   std::vector<WebSocketRoute> websocketRoutes;
   std::map<WebSocketId, WebSocketSession> websocketSessions;
   std::string expectedHost;
@@ -716,16 +900,18 @@ struct ApiServer::Impl : public std::enable_shared_from_this<ApiServer::Impl> {
   std::atomic<bool> running{false};
   std::atomic<std::uint16_t> port{0};
   std::atomic<WebSocketId> nextWebSocketId{1};
+  std::shared_ptr<SendBudget> sendBudget = std::make_shared<SendBudget>();
 
   struct ClientConnection final
-      : wpi::net::HttpWebSocketServerConnection<ClientConnection> {
+      : wpi::net::HttpServerConnection,
+        std::enable_shared_from_this<ClientConnection> {
     ClientConnection(std::shared_ptr<wpi::net::uv::Stream> stream,
-                     std::weak_ptr<Impl> owner, std::size_t maxBodyBytes)
-        : HttpWebSocketServerConnection{
-              std::move(stream), std::initializer_list<std::string_view>{},
-              wpi::net::uv::Timer::Time{10}},
+                     std::weak_ptr<Impl> owner, std::size_t maxBodyBytes,
+                     std::size_t maxPendingRequests)
+        : HttpServerConnection{stream, wpi::net::uv::Timer::Time{10}},
           impl{std::move(owner)},
-          bodyLimit{maxBodyBytes} {
+          bodyLimit{maxBodyBytes},
+          pendingLimit{maxPendingRequests} {
       m_request.messageBegin.connect([this] {
         requestHeaders.clear();
         requestBody.clear();
@@ -748,46 +934,150 @@ struct ApiServer::Impl : public std::enable_shared_from_this<ApiServer::Impl> {
         }
         requestBody.append(chunk);
       });
+      m_request.headersComplete.connect(
+          [this](bool) { HandleUpgradeHeaders(); });
+      m_dataConn.disconnect();
+      m_dataConn = stream->data.connect_connection(
+          [this](wpi::net::uv::Buffer& buffer, std::size_t size) {
+            HandleData({buffer.base, size});
+          });
     }
 
     void Close() { m_stream.Close(); }
 
    protected:
     void ProcessRequest() override {
-      auto owner = impl.lock();
-      if (!owner) {
-        SendResponse(503, "Service Unavailable", "text/plain",
-                     "API server is stopping");
+      if (upgrading || ignoringRequests) {
         return;
       }
-      if (bodyTooLarge) {
-        auto response =
-            ErrorResponse(413, "PAYLOAD_TOO_LARGE",
-                          "Request body exceeds the configured limit");
-        Send(response);
-        return;
+      try {
+        auto owner = impl.lock();
+        if (!owner || !owner->requestScope) {
+          Close();
+          return;
+        }
+        const auto header = [this](std::string_view name) {
+          auto it = requestHeaders.find(name);
+          return it == requestHeaders.end() ? std::string{} : it->second;
+        };
+        Reply reply{nextReply++,  m_request.GetMajor(), m_request.GetMinor(),
+                    m_keepAlive,  header("origin"),     header("host"),
+                    std::nullopt, std::nullopt};
+        if (replies.size() >= pendingLimit) {
+          reply.keepAlive = false;
+          reply.response =
+              ErrorResponse(503, "SERVER_BUSY", "Too many pending requests");
+          bufferedResponseBytes += reply.response->body.size();
+          replies.push_back(std::move(reply));
+          ignoringRequests = true;
+          m_stream.StopRead();
+          SendNext();
+          return;
+        }
+        if (!reply.keepAlive) {
+          ignoringRequests = true;
+          m_stream.StopRead();
+        }
+        if (bodyTooLarge) {
+          reply.response =
+              ErrorResponse(413, "PAYLOAD_TOO_LARGE",
+                            "Request body exceeds the configured limit");
+          bufferedResponseBytes += reply.response->body.size();
+          replies.push_back(std::move(reply));
+          SendNext();
+          return;
+        }
+        HttpRequest request;
+        request.method = llhttp_method_name(m_request.GetMethod());
+        request.target = m_request.GetUrl();
+        auto queryPosition = request.target.find('?');
+        if (queryPosition == std::string::npos) {
+          request.path = request.target;
+        } else {
+          request.path = request.target.substr(0, queryPosition);
+          request.query = request.target.substr(queryPosition + 1);
+        }
+        request.body = requestBody;
+        request.headers = requestHeaders;
+        reply.request = std::move(request);
+        replies.push_back(std::move(reply));
+        SendNext();
+      } catch (const std::exception& error) {
+        std::cerr << "HTTP request admission failed: " << error.what() << '\n';
+        Close();
+      } catch (...) {
+        std::cerr << "HTTP request admission failed\n";
+        Close();
       }
-
-      HttpRequest request;
-      request.method = llhttp_method_name(m_request.GetMethod());
-      request.target = m_request.GetUrl();
-      auto queryPosition = request.target.find('?');
-      if (queryPosition == std::string::npos) {
-        request.path = request.target;
-      } else {
-        request.path = request.target.substr(0, queryPosition);
-        request.query = request.target.substr(queryPosition + 1);
-      }
-      request.body = requestBody;
-      request.headers = requestHeaders;
-      Send(owner->Dispatch(std::move(request)));
     }
 
-    bool IsValidWsUpgrade(std::string_view protocol) override {
+   private:
+    struct Reply {
+      std::uint64_t id;
+      unsigned int major;
+      unsigned int minor;
+      bool keepAlive;
+      std::string origin;
+      std::string host;
+      std::optional<HttpResponse> response;
+      std::optional<HttpRequest> request;
+    };
+
+    static coro::task<void> Respond(std::shared_ptr<Impl> owner,
+                                    std::weak_ptr<ClientConnection> connection,
+                                    std::uint64_t id, HttpRequest request,
+                                    std::stop_token stop) {
+      try {
+        auto response = co_await owner->Dispatch(std::move(request), stop);
+        if (auto client = connection.lock()) {
+          client->Complete(id, std::move(response));
+        }
+      } catch (const std::exception& error) {
+        std::cerr << "HTTP response failed: " << error.what() << '\n';
+        if (auto client = connection.lock()) {
+          client->Close();
+        }
+      } catch (...) {
+        std::cerr << "HTTP response failed\n";
+        if (auto client = connection.lock()) {
+          client->Close();
+        }
+      }
+    }
+
+    void HandleData(std::string_view data) {
+      if (ignoringRequests) {
+        return;
+      }
+      try {
+        auto remaining = m_request.Execute(data);
+        if (upgrading) {
+          if (remaining.size() > kMaxUpgradeBytes - upgradeBytes.size()) {
+            Close();
+            return;
+          }
+          upgradeBytes.append(remaining);
+          TryUpgrade();
+        } else if (m_request.HasError()) {
+          Close();
+        }
+      } catch (const std::exception& error) {
+        std::cerr << "HTTP input failed: " << error.what() << '\n';
+        Close();
+      } catch (...) {
+        std::cerr << "HTTP input failed\n";
+        Close();
+      }
+    }
+
+    void HandleUpgradeHeaders() {
+      if (!m_request.IsUpgrade() || ignoringRequests) {
+        return;
+      }
       auto owner = impl.lock();
       if (!owner) {
-        m_stream.Close();
-        return false;
+        Close();
+        return;
       }
       websocketPath = std::string{PathOnly(m_request.GetUrl())};
       websocketTarget = std::string{m_request.GetUrl()};
@@ -800,39 +1090,75 @@ struct ApiServer::Impl : public std::enable_shared_from_this<ApiServer::Impl> {
       auto hostValue = host == requestHeaders.end()
                            ? std::string_view{}
                            : std::string_view{host->second};
-      if (!route || !owner->IsHostAllowed(hostValue) ||
+      auto upgrade = requestHeaders.find("upgrade");
+      auto key = requestHeaders.find("sec-websocket-key");
+      auto version = requestHeaders.find("sec-websocket-version");
+      if (upgrade == requestHeaders.end() ||
+          Lower(upgrade->second) != "websocket" ||
+          key == requestHeaders.end() || version == requestHeaders.end() ||
+          !route || !owner->IsHostAllowed(hostValue) ||
           !owner->IsOriginAllowed(originValue, hostValue)) {
-        m_stream.Close();
-        return false;
-      }
-      websocketCallbacks = route->callbacks;
-      return true;
-    }
-
-    void ProcessWsUpgrade() override {
-      auto owner = impl.lock();
-      if (!owner || !m_websocket) {
-        m_stream.Close();
+        ignoringRequests = true;
+        Close();
         return;
       }
-      auto socket = m_websocket->shared_from_this();
+      websocketKey = key->second;
+      websocketVersion = version->second;
+      websocketCallbacks = route->callbacks;
+      upgrading = true;
+      CancelRequestTimeout();
+      m_stream.StopRead();
+    }
+
+    void TryUpgrade() {
+      if (!upgrading || writing || !replies.empty() || m_stream.IsClosing()) {
+        return;
+      }
+      auto owner = impl.lock();
+      if (!owner) {
+        Close();
+        return;
+      }
+      m_dataConn.disconnect();
+      m_endConn.disconnect();
+      m_messageCompleteConn.disconnect();
+      auto self = shared_from_this();
+      auto socket = wpi::net::WebSocket::CreateServer(m_stream, websocketKey,
+                                                      websocketVersion);
+      socket->SetMaxMessageSize(owner->options.maxWebSocketMessageBytes);
+      m_stream.StopRead();
+      socket->SetData(std::move(self));
       auto id = owner->AddWebSocket(websocketPath, socket, websocketCallbacks);
       auto callbacks = websocketCallbacks;
       std::weak_ptr<Impl> weakOwner = owner;
+      auto weakClient = weak_from_this();
       auto target = websocketTarget;
-      socket->open.connect([callbacks, id, target](std::string_view) {
-        if (callbacks.onOpen) {
-          try {
-            callbacks.onOpen(id, target);
-          } catch (...) {
-          }
-        }
-      });
+      socket->open.connect(
+          [callbacks, id, target, weakClient](std::string_view) {
+            if (callbacks.onOpen) {
+              try {
+                callbacks.onOpen(id, target);
+              } catch (...) {
+                std::cerr << "WebSocket open handler failed\n";
+              }
+            }
+            if (auto client = weakClient.lock()) {
+              if (!client->m_stream.IsClosing()) {
+                if (!client->upgradeBytes.empty()) {
+                  wpi::net::uv::Buffer bytes{client->upgradeBytes};
+                  client->m_stream.data(bytes, client->upgradeBytes.size());
+                  client->upgradeBytes.clear();
+                }
+                client->m_stream.StartRead();
+              }
+            }
+          });
       socket->text.connect([callbacks, id](std::string_view text, bool final) {
         if (final && callbacks.onText) {
           try {
             callbacks.onText(id, text);
           } catch (...) {
+            std::cerr << "WebSocket text handler failed\n";
           }
         }
       });
@@ -845,78 +1171,144 @@ struct ApiServer::Impl : public std::enable_shared_from_this<ApiServer::Impl> {
           try {
             callbacks.onClose(id, code, reason);
           } catch (...) {
+            std::cerr << "WebSocket close handler failed\n";
           }
         }
       });
     }
 
-    void BuildHeader(wpi::util::raw_ostream& os, int code,
-                     std::string_view codeText, std::string_view contentType,
-                     std::uint64_t contentLength,
-                     std::string_view extra = {}) override {
-      wpi::util::print(os, "HTTP/{}.{} {} {}\r\n", m_request.GetMajor(),
-                       m_request.GetMinor(), code, codeText);
-      if (contentLength == 0) {
-        m_keepAlive = false;
+    void Complete(std::uint64_t id, HttpResponse response) {
+      if (m_stream.IsClosing()) {
+        return;
       }
-      if (!m_keepAlive) {
+      auto it =
+          std::find_if(replies.begin(), replies.end(),
+                       [id](const Reply& reply) { return reply.id == id; });
+      if (it == replies.end()) {
+        return;
+      }
+      auto owner = impl.lock();
+      if (!owner) {
+        Close();
+        return;
+      }
+      if (response.status < 100 || response.status > 599 ||
+          HasHeaderInjection(response.contentType) ||
+          std::any_of(response.headers.begin(), response.headers.end(),
+                      [](const auto& header) {
+                        auto name = Lower(header.first);
+                        return !IsToken(header.first) ||
+                               HasHeaderInjection(header.second) ||
+                               name == "content-length" || name == "connection";
+                      })) {
+        response = ErrorResponse(500, "INVALID_RESPONSE",
+                                 "Handler returned an invalid response");
+      }
+      const auto limit = owner->options.maxBufferedResponseBytes;
+      if (response.body.size() > limit ||
+          bufferedResponseBytes > limit - response.body.size()) {
+        response =
+            ErrorResponse(503, "SERVER_BUSY", "Response buffer limit exceeded");
+      }
+      bufferedResponseBytes += response.body.size();
+      it->response = std::move(response);
+      SendNext();
+    }
+
+    void SendNext() {
+      if (writing || m_stream.IsClosing()) {
+        return;
+      }
+      if (replies.empty()) {
+        TryUpgrade();
+        return;
+      }
+      auto& reply = replies.front();
+      if (!reply.response) {
+        if (reply.request) {
+          auto owner = impl.lock();
+          if (!owner || !owner->requestScope) {
+            Close();
+            return;
+          }
+          auto request = std::move(*reply.request);
+          reply.request.reset();
+          try {
+            owner->requestScope->Start(
+                Respond(owner, weak_from_this(), reply.id, std::move(request),
+                        owner->requestScope->StopToken()));
+          } catch (const std::exception& error) {
+            std::cerr << "HTTP request admission failed: " << error.what()
+                      << '\n';
+            Close();
+          }
+        }
+        return;
+      }
+      const auto& response = *reply.response;
+      auto output = std::make_shared<std::string>();
+      wpi::util::raw_string_ostream os{*output};
+      wpi::util::print(os, "HTTP/{}.{} {} {}\r\n", reply.major, reply.minor,
+                       response.status, ReasonPhrase(response.status));
+      if (!reply.keepAlive) {
         os << "Connection: close\r\n";
       }
       BuildCommonHeaders(os);
-      os << "Content-Type: " << contentType << "\r\n";
-      if (contentLength != 0) {
-        wpi::util::print(os, "Content-Length: {}\r\n", contentLength);
+      os << "Content-Type: " << response.contentType << "\r\n";
+      wpi::util::print(os, "Content-Length: {}\r\n", response.body.size());
+      if (auto owner = impl.lock();
+          owner && !reply.origin.empty() &&
+          owner->IsOriginAllowed(reply.origin, reply.host)) {
+        os << "Access-Control-Allow-Origin: " << reply.origin
+           << "\r\nVary: Origin\r\n";
       }
-      auto origin = requestHeaders.find("origin");
-      auto host = requestHeaders.find("host");
-      auto owner = impl.lock();
-      if (owner && origin != requestHeaders.end() &&
-          owner->IsOriginAllowed(origin->second,
-                                 host == requestHeaders.end()
-                                     ? std::string_view{}
-                                     : std::string_view{host->second})) {
-        os << "Access-Control-Allow-Origin: " << origin->second << "\r\n"
-           << "Vary: Origin\r\n";
-      }
-      if (!extra.empty()) {
-        os << extra;
-      }
-      os << "\r\n";
-    }
-
-   private:
-    void Send(const HttpResponse& response) {
-      if (response.status < 100 || response.status > 599 ||
-          HasHeaderInjection(response.contentType)) {
-        SendResponse(500, "Internal Server Error", "text/plain",
-                     "Handler returned an invalid response");
-        return;
-      }
-      std::string extraHeaders;
       for (const auto& [name, value] : response.headers) {
-        if (!IsToken(name) || HasHeaderInjection(value) ||
-            Lower(name) == "content-length" || Lower(name) == "connection") {
-          SendResponse(500, "Internal Server Error", "text/plain",
-                       "Handler returned an invalid response header");
-          return;
-        }
-        extraHeaders += name;
-        extraHeaders += ": ";
-        extraHeaders += value;
-        extraHeaders += "\r\n";
+        os << name << ": " << value << "\r\n";
       }
-      SendResponse(response.status, ReasonPhrase(response.status),
-                   response.contentType, response.body, extraHeaders);
+      os << "\r\n" << response.body;
+      os.flush();
+      writing = true;
+      wpi::net::uv::Buffer buffer{*output};
+      m_stream.Write(
+          {&buffer, 1}, [weak = weak_from_this(), output](auto, auto error) {
+            if (auto self = weak.lock()) {
+              self->writing = false;
+              if (error || self->replies.empty()) {
+                self->Close();
+                return;
+              }
+              auto& sent = self->replies.front();
+              auto keepAlive = sent.keepAlive;
+              self->bufferedResponseBytes -= sent.response->body.size();
+              self->replies.pop_front();
+              if (!keepAlive) {
+                self->Close();
+              } else {
+                self->SendNext();
+              }
+            }
+          });
     }
 
     std::weak_ptr<Impl> impl;
     std::size_t bodyLimit;
+    std::size_t pendingLimit;
+    static constexpr std::size_t kMaxUpgradeBytes = 1024 * 1024;
+    std::deque<Reply> replies;
+    std::uint64_t nextReply = 0;
+    std::size_t bufferedResponseBytes = 0;
     std::map<std::string, std::string, std::less<>> requestHeaders;
     std::string requestBody;
     std::string websocketPath;
     std::string websocketTarget;
+    std::string websocketKey;
+    std::string websocketVersion;
+    std::string upgradeBytes;
     WebSocketCallbacks websocketCallbacks;
     bool bodyTooLarge = false;
+    bool ignoringRequests = false;
+    bool upgrading = false;
+    bool writing = false;
   };
 };
 
@@ -926,6 +1318,10 @@ ApiServer::ApiServer(ServerOptions options)
 ApiServer::ApiServer(wpi::net::EventLoopRunner& eventLoop,
                      ServerOptions options)
     : m_impl{std::make_shared<Impl>(eventLoop, std::move(options))} {}
+
+ApiServer::ApiServer(wpi::net::EventLoopRunner& eventLoop,
+                     LoopExecutor& executor, ServerOptions options)
+    : m_impl{std::make_shared<Impl>(eventLoop, executor, std::move(options))} {}
 
 ApiServer::~ApiServer() {
   if (m_impl) {
@@ -970,25 +1366,33 @@ std::uint16_t ApiServer::Port() const noexcept {
 
 void ApiServer::SendText(WebSocketId connection, std::string message) {
   std::weak_ptr<Impl> weakImpl = m_impl;
-  m_impl->runner->ExecAsync(
-      [weakImpl, connection,
-       message = std::move(message)](wpi::net::uv::Loop&) mutable {
-        if (auto impl = weakImpl.lock()) {
-          impl->SendText(connection, std::move(message));
-        }
-      });
+  auto reservation = m_impl->ReserveSend(message.size());
+  m_impl->executor->Post([weakImpl, connection, message = std::move(message),
+                          reservation = std::move(reservation)]() mutable {
+    reservation.reset();
+    if (auto impl = weakImpl.lock()) {
+      impl->SendText(connection, std::move(message));
+    }
+  });
 }
 
 void ApiServer::BroadcastText(std::string_view path, std::string message) {
   std::weak_ptr<Impl> weakImpl = m_impl;
   std::string route{path};
-  m_impl->runner->ExecAsync(
-      [weakImpl, route = std::move(route),
-       message = std::move(message)](wpi::net::uv::Loop&) mutable {
-        if (auto impl = weakImpl.lock()) {
-          impl->BroadcastText(route, std::move(message));
-        }
-      });
+  if (route.size() > m_impl->options.maxBufferedWebSocketBytes ||
+      message.size() >
+          m_impl->options.maxBufferedWebSocketBytes - route.size()) {
+    throw std::length_error("WebSocket send admission limit exceeded");
+  }
+  auto reservation = m_impl->ReserveSend(route.size() + message.size());
+  m_impl->executor->Post([weakImpl, route = std::move(route),
+                          message = std::move(message),
+                          reservation = std::move(reservation)]() mutable {
+    reservation.reset();
+    if (auto impl = weakImpl.lock()) {
+      impl->BroadcastText(route, std::move(message));
+    }
+  });
 }
 
 }  // namespace choreo::api

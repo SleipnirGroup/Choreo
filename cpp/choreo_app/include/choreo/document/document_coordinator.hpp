@@ -5,6 +5,7 @@
 #include <atomic>
 #include <cstddef>
 #include <cstdint>
+#include <filesystem>
 #include <functional>
 #include <map>
 #include <memory>
@@ -16,26 +17,13 @@
 #include "choreo/document/document_persistence.hpp"
 #include "choreo/document/document_store.hpp"
 #include "choreo/document/filesystem_queue.hpp"
+#include "choreo/document/sequential_executor.hpp"
 
 namespace choreo::document::workspace {
 class WorkspaceService;
 }
 
 namespace choreo::document::application {
-
-class SequentialExecutor {
- public:
-  using Task = std::function<void()>;
-
-  virtual ~SequentialExecutor() = default;
-
-  // Post is thread-safe, queues tasks without running them inline, and executes
-  // them sequentially in submission order. Task exceptions must be reported.
-  // The executor must outlive coordinators. In the application
-  // runtime, its execution context is the event-loop thread.
-  virtual void Post(Task task) = 0;
-  virtual bool IsCurrent() const noexcept = 0;
-};
 
 enum class CoordinatorErrorCode {
   stale_revision,
@@ -101,11 +89,6 @@ struct DocumentView {
   PersistenceDirtyState dirty;
 };
 
-struct GeneratedTrajectorySubmission {
-  DocumentView view;
-  bool pending = false;
-};
-
 struct DocumentEvent {
   std::uint64_t sequence = 0;
   std::shared_ptr<const Document> snapshot;
@@ -116,6 +99,11 @@ struct DocumentEvent {
 struct ProjectFilesEvent {
   ProjectToken projectToken;
   std::optional<persistence::DocumentFiles> files;
+};
+
+struct PendingTrajectoryFiles {
+  std::map<std::string, std::filesystem::path> create;
+  std::map<std::string, std::filesystem::path> remove;
 };
 
 struct DocumentSubscription {
@@ -163,7 +151,7 @@ class DocumentCoordinator {
   OperationResult<ProjectToken> GetProjectToken() const;
   OperationResult<DocumentView> Commit(DocumentContent document,
                                        std::uint64_t expectedRevision);
-  OperationResult<GeneratedTrajectorySubmission> CommitGeneratedTrajectory(
+  OperationResult<DocumentView> CommitGeneratedTrajectory(
       Trajectory trajectory, ProjectToken expectedProjectToken);
   OperationResult<DocumentView> Undo();
   OperationResult<DocumentView> Redo();
@@ -184,6 +172,11 @@ class DocumentCoordinator {
       persistence::DocumentFiles files, ProjectToken expectedProjectToken);
   OperationResult<std::optional<persistence::DocumentFiles>> GetProjectFiles()
       const;
+  OperationResult<PendingTrajectoryFiles> GetPendingTrajectoryFiles(
+      ProjectToken expectedProjectToken) const;
+  OperationResult<std::monostate> CompleteTrajectoryFiles(
+      const PendingTrajectoryFiles& completed,
+      ProjectToken expectedProjectToken);
   std::uint64_t SubscribeProjectFiles(ProjectFilesListener listener);
   OperationResult<std::monostate> UnsubscribeProjectFiles(std::uint64_t id);
 
@@ -210,6 +203,7 @@ class DocumentCoordinator {
 
   DocumentSubscription Subscribe(Listener listener);
   OperationResult<std::monostate> Unsubscribe(std::uint64_t id);
+  ServiceStatusSnapshot GetStatusSnapshot() const;
   ServiceStatusSubscription SubscribeStatus(StatusListener listener);
   OperationResult<std::monostate> UnsubscribeStatus(std::uint64_t id);
   OperationResult<std::monostate> Shutdown();
@@ -228,13 +222,16 @@ class DocumentCoordinator {
   void RequireExecutorContext() const;
   static void QueueStatusEvent(const std::shared_ptr<State>& state,
                                ServiceStatusEvent event);
+  static SequentialExecutor::Task MakeStatusEventTask(
+      const std::shared_ptr<State>& state, ServiceStatusEvent event);
   static OperationResult<std::monostate> PublishStatusForState(
       const std::shared_ptr<State>& state, ServiceStatus status);
   void QueueProjectFilesEvent(
       ProjectFilesEvent event,
       std::optional<std::uint64_t> recipient = std::nullopt);
-  static void ProcessPendingGeneratedTrajectories(
-      const std::shared_ptr<State>& state);
+  SequentialExecutor::Task MakeProjectFilesEventTask(
+      ProjectFilesEvent event, std::uint64_t sequence,
+      std::optional<std::uint64_t> recipient = std::nullopt);
   OperationResult<DocumentView> LoadProject(
       DocumentContent document,
       std::optional<persistence::SerializedDocument> savedFiles,
@@ -242,7 +239,10 @@ class DocumentCoordinator {
   OperationResult<std::monostate> ValidateWorkspaceCompletion(
       const DocumentContent& document, const persistence::DocumentFiles& files,
       std::uint64_t expectedRevision, ProjectToken expectedProjectToken);
-  void ApplyWorkspaceBindings(persistence::DocumentFiles& files) noexcept;
+  PendingTrajectoryFiles PrepareTrajectoryFiles(
+      const persistence::DocumentFiles& files) const;
+  void ApplyWorkspaceBindings(persistence::DocumentFiles& files,
+                              PendingTrajectoryFiles& pending) noexcept;
 
   std::shared_ptr<State> state_;
 };

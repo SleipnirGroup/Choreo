@@ -2,11 +2,14 @@
 
 #pragma once
 
+#include <exception>
 #include <filesystem>
-#include <functional>
 #include <memory>
+#include <optional>
 #include <string>
 #include <variant>
+
+#include <coro/task.hpp>
 
 #include "choreo/document/document_coordinator.hpp"
 #include "choreo/document/document_persistence.hpp"
@@ -15,19 +18,13 @@
 
 namespace choreo::document::workspace {
 
-struct PreparedProjectReload {
-  const session::DocumentStore* owner;
-  std::uint64_t revision;
-  persistence::SerializedDocument serialized;
-  persistence::DocumentFiles files;
-};
-
 enum class WorkspaceErrorCode {
   invalid_operation,
   stale_revision,
   stale_project,
   unsaved_changes,
   io_error,
+  project_transition_in_progress,
   workspace_stopped
 };
 
@@ -41,11 +38,6 @@ using WorkspaceOperationResult = std::variant<T, WorkspaceError>;
 
 class WorkspaceService {
  public:
-  using ViewResult =
-      std::function<void(WorkspaceOperationResult<application::DocumentView>)>;
-  using CompletionResult =
-      std::function<void(WorkspaceOperationResult<std::monostate>)>;
-
   WorkspaceService(application::DocumentCoordinator& coordinator,
                    application::SequentialExecutor& executor,
                    filesystem::FilesystemQueue& filesystemQueue);
@@ -54,30 +46,37 @@ class WorkspaceService {
   WorkspaceService(const WorkspaceService&) = delete;
   WorkspaceService& operator=(const WorkspaceService&) = delete;
 
-  void OpenProject(const persistence::DocumentFiles& files, ViewResult result);
+  coro::task<WorkspaceOperationResult<application::DocumentView>> OpenProject(
+      persistence::DocumentFiles files);
   // Discover the variables file and adjacent trajectory files on the worker.
-  void OpenProject(const std::filesystem::path& project, ViewResult result);
-  void ReplaceProject(const persistence::DocumentFiles& files,
-                      ViewResult result);
-  void ReloadProject(const persistence::DocumentFiles& files,
-                     ViewResult result);
-  void CloseProject(CompletionResult result, bool discardUnsaved = false);
+  coro::task<WorkspaceOperationResult<application::DocumentView>> OpenProject(
+      std::filesystem::path project);
+  coro::task<WorkspaceOperationResult<application::DocumentView>>
+  ReplaceProject(persistence::DocumentFiles files);
+  coro::task<WorkspaceOperationResult<application::DocumentView>> ReloadProject(
+      persistence::DocumentFiles files);
+  coro::task<WorkspaceOperationResult<std::monostate>> CloseProject(
+      bool discardUnsaved = false);
   // Open a new unsaved project after the previous project is closed.
-  void CreateInMemoryProject(DocumentContent document, ViewResult result);
+  WorkspaceOperationResult<application::DocumentView> CreateInMemoryProject(
+      DocumentContent document);
   // Create and bind files for an unbound project without replacing files.
-  void SaveInMemoryProject(const persistence::DocumentFiles& files,
-                           ViewResult result);
-  void CreateProject(const persistence::DocumentFiles& files,
-                     const persistence::SerializedDocument& serialized,
-                     ViewResult result);
-  void CreateTrajectory(const persistence::DocumentFiles& files,
-                        const std::string& id,
-                        const std::string& serializedTrajectory,
-                        CompletionResult result);
-  void DeleteTrajectory(const persistence::DocumentFiles& files,
-                        const std::string& id, CompletionResult result);
-  void Undo(ViewResult result);
-  void Redo(ViewResult result);
+  coro::task<WorkspaceOperationResult<application::DocumentView>>
+  SaveInMemoryProject(persistence::DocumentFiles files);
+  coro::task<WorkspaceOperationResult<application::DocumentView>> CreateProject(
+      persistence::DocumentFiles files,
+      persistence::SerializedDocument serialized);
+  // Structural changes return after the in-memory commit. Disk outcomes are
+  // reported through workspace status events; edits remain frozen until the
+  // initial file attempt finishes.
+  coro::task<WorkspaceOperationResult<std::monostate>> CreateTrajectory(
+      persistence::DocumentFiles files, std::string id,
+      std::string serializedTrajectory);
+  coro::task<WorkspaceOperationResult<std::monostate>> DeleteTrajectory(
+      persistence::DocumentFiles files, std::string id);
+  // Structural undo and redo have the same completion contract.
+  coro::task<WorkspaceOperationResult<application::DocumentView>> Undo();
+  coro::task<WorkspaceOperationResult<application::DocumentView>> Redo();
   WorkspaceOperationResult<std::monostate> Shutdown();
   // Call off the executor context after Shutdown, before destroying the
   // executor.
@@ -88,20 +87,18 @@ class WorkspaceService {
   void RequireExecutorContext() const;
   using ProjectSource =
       std::variant<persistence::DocumentFiles, std::filesystem::path>;
-  void OpenProjectSource(ProjectSource source, ViewResult result);
-  void StartReadOperation(ProjectSource source, application::ProjectToken token,
-                          std::uint64_t revision, bool replacing,
-                          ViewResult result);
+  coro::task<WorkspaceOperationResult<application::DocumentView>>
+  OpenProjectSource(ProjectSource source);
   enum class TrajectoryChange { create, remove, undo, redo };
-  void ChangeHistory(bool redo, ViewResult result);
-  void RunTrajectoryChange(TrajectoryChange change,
-                           persistence::DocumentFiles current,
-                           persistence::DocumentFiles target, std::string id,
-                           std::string serializedTrajectory,
-                           std::shared_ptr<const Document> historyTarget,
-                           application::ProjectToken token,
-                           std::uint64_t revision, ViewResult result);
-
+  coro::task<WorkspaceOperationResult<application::DocumentView>> ChangeHistory(
+      bool redo);
+  coro::task<WorkspaceOperationResult<application::DocumentView>>
+  RunTrajectoryChange(TrajectoryChange change,
+                      persistence::DocumentFiles current,
+                      persistence::DocumentFiles target, std::string id,
+                      std::string serializedTrajectory,
+                      std::shared_ptr<const Document> historyTarget,
+                      application::ProjectToken token, std::uint64_t revision);
   std::shared_ptr<State> state_;
 };
 
@@ -111,13 +108,6 @@ void Reload(session::DocumentStore& session,
 void ReloadFiles(session::DocumentStore& session,
                  persistence::DocumentPersistence& state,
                  const persistence::DocumentFiles& files);
-
-PreparedProjectReload PrepareProjectReload(
-    const session::DocumentStore& session,
-    const persistence::DocumentFiles& files);
-void ApplyProjectReload(session::DocumentStore& session,
-                        persistence::DocumentPersistence& state,
-                        const PreparedProjectReload& prepared);
 
 void CreateProjectFiles(const persistence::DocumentFiles& files,
                         const persistence::SerializedDocument& serialized);

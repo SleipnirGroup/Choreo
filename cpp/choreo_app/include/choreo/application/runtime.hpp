@@ -10,6 +10,7 @@
 #include "choreo/document/document_coordinator.hpp"
 #include "choreo/document/document_workspace.hpp"
 #include "choreo/document/persistence_service.hpp"
+#include "choreo/document/service_operations.hpp"
 
 namespace choreo::application {
 
@@ -32,13 +33,14 @@ class ApplicationRuntime {
   document::application::DocumentCoordinator& Documents() noexcept;
   document::workspace::WorkspaceService& Workspace() noexcept;
   document::persistence::PersistenceService& Persistence() noexcept;
+  document::application::ServiceOperations& Operations() noexcept;
   document::application::SequentialExecutor& Executor() noexcept;
 
   void Start();
   // The application must successfully Stop before destruction. An unbound
-  // project requires an explicit save or discard. Destruction cannot cancel
-  // shutdown.
-  void Stop(bool discardInMemoryProject = false);
+  // project requires an explicit save or discard. After a reported save
+  // failure, passing true permits shutdown even if a retry fails.
+  void Stop(bool discardUnsaved = false);
   bool IsRunning() const noexcept;
 
  private:

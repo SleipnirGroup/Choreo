@@ -5,7 +5,6 @@
 #include <algorithm>
 #include <atomic>
 #include <cmath>
-#include <deque>
 #include <iostream>
 #include <limits>
 #include <map>
@@ -15,12 +14,8 @@
 #include <utility>
 #include <vector>
 
-#include "../session/detail/generated_trajectory_validation.hpp"
-
 namespace choreo::document::application {
 namespace {
-
-constexpr std::size_t kMaxRetainedCompletedStatuses = 100;
 
 class WorkspaceChangeGuard {
  public:
@@ -50,7 +45,8 @@ DocumentView MakeView(const StateType& state) {
       !state.filesystemQueue->PreservesTrajectorySet();
   view.canUndo = view.canChangeTrajectorySet && state.session.CanUndo();
   view.canRedo = view.canChangeTrajectorySet && state.session.CanRedo();
-  view.dirty.project = state.persistence.IsProjectDirty(snapshot);
+  view.dirty.project = state.persistence.IsProjectDirty(snapshot) ||
+                       !state.pendingTrajectoryFiles.remove.empty();
   view.dirty.variables = state.persistence.IsVariablesDirty(snapshot);
   for (const auto& trajectory : snapshot->trajectories) {
     const auto& id = trajectory.first;
@@ -62,12 +58,6 @@ DocumentView MakeView(const StateType& state) {
 
 CoordinatorError ToOperationError(const std::exception& error) {
   return {CoordinatorErrorCode::operation_failed, error.what()};
-}
-
-bool IsTerminal(ServiceStatusState state) {
-  return state == ServiceStatusState::succeeded ||
-         state == ServiceStatusState::failed ||
-         state == ServiceStatusState::cancelled;
 }
 
 template <typename T>
@@ -120,15 +110,6 @@ struct DocumentCoordinator::State {
     Listener listener;
     std::uint64_t initialRevision;
   };
-  struct StatusListenerRegistration {
-    StatusListener listener;
-    std::uint64_t initialSequence;
-  };
-  struct StatusEntry {
-    ServiceStatus status;
-    std::uint64_t sequence;
-  };
-
   State(DocumentContent initialDocument, SequentialExecutor& executor,
         std::size_t historyLimit)
       : executor{executor}, session{std::move(initialDocument), historyLimit} {}
@@ -151,11 +132,11 @@ struct DocumentCoordinator::State {
   std::uint64_t statusSequence = 0;
   session::DocumentStore::ListenerId storeListenerId = 0;
   std::map<std::uint64_t, ListenerRegistration> listeners;
-  std::map<std::uint64_t, StatusListenerRegistration> statusListeners;
+  std::map<std::uint64_t, StatusListener> statusListeners;
   std::map<std::uint64_t, ProjectFilesListener> projectFilesListeners;
   std::optional<persistence::DocumentFiles> projectFiles;
-  std::vector<StatusEntry> statuses;
-  std::map<std::string, std::deque<Trajectory>> pendingGenerated;
+  PendingTrajectoryFiles pendingTrajectoryFiles;
+  std::vector<ServiceStatus> statuses;
 };
 
 DocumentCoordinator::DocumentCoordinator(DocumentContent initialDocument,
@@ -265,7 +246,6 @@ OperationResult<DocumentView> DocumentCoordinator::Commit(
     }
     RequireUnchangedGeneratedData(*state_->session.Snapshot(), document);
     state_->session.Commit(std::move(document), expectedRevision);
-    ProcessPendingGeneratedTrajectories(state_);
     return MakeView(*state_);
   } catch (const std::invalid_argument& error) {
     if (state_->session.Revision() != expectedRevision) {
@@ -278,8 +258,7 @@ OperationResult<DocumentView> DocumentCoordinator::Commit(
   }
 }
 
-OperationResult<GeneratedTrajectorySubmission>
-DocumentCoordinator::CommitGeneratedTrajectory(
+OperationResult<DocumentView> DocumentCoordinator::CommitGeneratedTrajectory(
     Trajectory trajectory, ProjectToken expectedProjectToken) {
   RequireExecutorContext();
   if (!state_->accepting.load() || !state_->acceptingChanges) {
@@ -299,33 +278,8 @@ DocumentCoordinator::CommitGeneratedTrajectory(
                             "project changed before generation completed"};
   }
   try {
-    static_cast<void>(session::detail::ValidateGeneratedTrajectory(
-        *state_->session.Snapshot(), trajectory));
-    const auto view = MakeView(*state_);
-    const auto id = trajectory.uuid;
-    const auto dirty = view.dirty.trajectories.find(trajectory.uuid);
-    if ((state_->projectFiles &&
-         ((state_->filesystemQueue && state_->filesystemQueue->Busy()) ||
-          view.dirty.project || view.dirty.variables ||
-          (dirty != view.dirty.trajectories.end() && dirty->second))) ||
-        state_->pendingGenerated.count(id) != 0) {
-      auto& pending = state_->pendingGenerated[id];
-      pending.push_back(std::move(trajectory));
-      const auto status = PublishStatus(
-          {ServiceKind::generation, "pending:" + id, ServiceStatusState::queued,
-           std::nullopt, "waiting for input saves"},
-          expectedProjectToken);
-      if (const auto* error = std::get_if<CoordinatorError>(&status)) {
-        pending.pop_back();
-        if (pending.empty()) {
-          state_->pendingGenerated.erase(id);
-        }
-        return *error;
-      }
-      return GeneratedTrajectorySubmission{view, true};
-    }
     state_->session.CommitGeneratedTrajectory(std::move(trajectory));
-    return GeneratedTrajectorySubmission{MakeView(*state_), false};
+    return MakeView(*state_);
   } catch (const std::exception& error) {
     return ToOperationError(error);
   }
@@ -356,7 +310,6 @@ OperationResult<DocumentView> DocumentCoordinator::Undo() {
                               "use workspace undo for trajectory changes"};
     }
     state_->session.Undo();
-    ProcessPendingGeneratedTrajectories(state_);
     return MakeView(*state_);
   } catch (const std::exception& error) {
     return ToOperationError(error);
@@ -388,7 +341,6 @@ OperationResult<DocumentView> DocumentCoordinator::Redo() {
                               "use workspace redo for trajectory changes"};
     }
     state_->session.Redo();
-    ProcessPendingGeneratedTrajectories(state_);
     return MakeView(*state_);
   } catch (const std::exception& error) {
     return ToOperationError(error);
@@ -467,20 +419,24 @@ OperationResult<DocumentView> DocumentCoordinator::CompleteWorkspaceEdit(
   if (const auto* error = std::get_if<CoordinatorError>(&valid)) {
     return *error;
   }
+  auto pending = PrepareTrajectoryFiles(files);
+  auto delivery = state_->executor.Reserve(MakeProjectFilesEventTask(
+      {state_->projectToken, files}, state_->projectFilesSequence + 1));
   WorkspaceChangeGuard guard{state_->applyingWorkspaceChange};
   auto committed = [&] {
     try {
       return Commit(std::move(document), expectedRevision);
     } catch (...) {
       if (state_->session.Revision() != expectedRevision) {
-        ApplyWorkspaceBindings(files);
+        ApplyWorkspaceBindings(files, pending);
+        state_->executor.PostReserved(std::move(delivery));
       }
       throw;
     }
   }();
   if (state_->session.Revision() != expectedRevision) {
-    ApplyWorkspaceBindings(files);
-    QueueProjectFilesEvent({state_->projectToken, state_->projectFiles});
+    ApplyWorkspaceBindings(files, pending);
+    state_->executor.PostReserved(std::move(delivery));
   }
   if (std::holds_alternative<DocumentView>(committed)) {
     committed = MakeView(*state_);
@@ -506,20 +462,24 @@ OperationResult<DocumentView> DocumentCoordinator::CompleteWorkspaceHistory(
   if (const auto* error = std::get_if<CoordinatorError>(&valid)) {
     return *error;
   }
+  auto pending = PrepareTrajectoryFiles(files);
+  auto delivery = state_->executor.Reserve(MakeProjectFilesEventTask(
+      {state_->projectToken, files}, state_->projectFilesSequence + 1));
   WorkspaceChangeGuard guard{state_->applyingWorkspaceChange};
   auto applied = [&] {
     try {
       return redo ? Redo() : Undo();
     } catch (...) {
       if (state_->session.Revision() != expectedRevision) {
-        ApplyWorkspaceBindings(files);
+        ApplyWorkspaceBindings(files, pending);
+        state_->executor.PostReserved(std::move(delivery));
       }
       throw;
     }
   }();
   if (state_->session.Revision() != expectedRevision) {
-    ApplyWorkspaceBindings(files);
-    QueueProjectFilesEvent({state_->projectToken, state_->projectFiles});
+    ApplyWorkspaceBindings(files, pending);
+    state_->executor.PostReserved(std::move(delivery));
   }
   if (std::holds_alternative<DocumentView>(applied)) {
     applied = MakeView(*state_);
@@ -527,8 +487,31 @@ OperationResult<DocumentView> DocumentCoordinator::CompleteWorkspaceHistory(
   return applied;
 }
 
+PendingTrajectoryFiles DocumentCoordinator::PrepareTrajectoryFiles(
+    const persistence::DocumentFiles& files) const {
+  auto pending = state_->pendingTrajectoryFiles;
+  for (const auto& [id, path] : state_->projectFiles->trajectories) {
+    if (!files.trajectories.contains(id) && pending.create.erase(id) == 0) {
+      pending.remove.insert_or_assign(id, path);
+    }
+  }
+  for (const auto& [id, path] : files.trajectories) {
+    if (state_->projectFiles->trajectories.contains(id)) {
+      continue;
+    }
+    const auto removed = pending.remove.find(id);
+    if (removed != pending.remove.end() && removed->second == path) {
+      pending.remove.erase(removed);
+    } else {
+      pending.create.insert_or_assign(id, path);
+    }
+  }
+  return pending;
+}
+
 void DocumentCoordinator::ApplyWorkspaceBindings(
-    persistence::DocumentFiles& files) noexcept {
+    persistence::DocumentFiles& files,
+    PendingTrajectoryFiles& pending) noexcept {
   static_assert(
       noexcept(state_->projectFiles->trajectories.swap(files.trajectories)));
   for (const auto& [id, path] : state_->projectFiles->trajectories) {
@@ -537,6 +520,8 @@ void DocumentCoordinator::ApplyWorkspaceBindings(
     }
   }
   state_->projectFiles->trajectories.swap(files.trajectories);
+  state_->pendingTrajectoryFiles.create.swap(pending.create);
+  state_->pendingTrajectoryFiles.remove.swap(pending.remove);
   ++state_->projectFilesSequence;
 }
 
@@ -564,52 +549,9 @@ OperationResult<DocumentView> DocumentCoordinator::RecordSavedFiles(
   }
   try {
     state_->persistence.MarkSaved(std::move(serialized), saveSet, result);
-    ProcessPendingGeneratedTrajectories(state_);
     return MakeView(*state_);
   } catch (const std::exception& error) {
     return ToOperationError(error);
-  }
-}
-
-void DocumentCoordinator::ProcessPendingGeneratedTrajectories(
-    const std::shared_ptr<State>& state) {
-  if (!state->projectOpen ||
-      (state->filesystemQueue && state->filesystemQueue->Busy())) {
-    return;
-  }
-  for (auto it = state->pendingGenerated.begin();
-       it != state->pendingGenerated.end();) {
-    const auto id = it->first;
-    auto& pending = it->second;
-    while (!pending.empty()) {
-      const auto view = MakeView(*state);
-      const auto dirty = view.dirty.trajectories.find(id);
-      if (view.dirty.project || view.dirty.variables ||
-          (dirty != view.dirty.trajectories.end() && dirty->second)) {
-        break;
-      }
-      auto trajectory = std::move(pending.front());
-      pending.pop_front();
-      try {
-        state->session.CommitGeneratedTrajectory(std::move(trajectory));
-        static_cast<void>(PublishStatusForState(
-            state, {ServiceKind::generation, "pending:" + id,
-                    pending.empty() ? ServiceStatusState::succeeded
-                                    : ServiceStatusState::queued,
-                    std::nullopt,
-                    pending.empty() ? "input saves completed"
-                                    : "waiting for input saves"}));
-      } catch (const std::exception& error) {
-        static_cast<void>(PublishStatusForState(
-            state, {ServiceKind::generation, "pending:" + id,
-                    ServiceStatusState::failed, std::nullopt, error.what()}));
-      }
-    }
-    if (pending.empty()) {
-      it = state->pendingGenerated.erase(it);
-    } else {
-      ++it;
-    }
   }
 }
 
@@ -623,12 +565,6 @@ void DocumentCoordinator::AttachFilesystemQueue(
   if (state_->filesystemQueue) {
     return;
   }
-  std::weak_ptr<State> weakState = state_;
-  queue.SetFinishedCallback([weakState] {
-    if (const auto state = weakState.lock(); state && state->accepting.load()) {
-      ProcessPendingGeneratedTrajectories(state);
-    }
-  });
   state_->filesystemQueue = &queue;
 }
 
@@ -696,6 +632,59 @@ DocumentCoordinator::GetProjectFiles() const {
   return state_->projectFiles;
 }
 
+OperationResult<PendingTrajectoryFiles>
+DocumentCoordinator::GetPendingTrajectoryFiles(
+    ProjectToken expectedProjectToken) const {
+  RequireExecutorContext();
+  if (!state_->accepting.load()) {
+    return CoordinatorError{CoordinatorErrorCode::coordinator_stopped,
+                            "document coordinator is stopped"};
+  }
+  if (!state_->projectOpen) {
+    return CoordinatorError{CoordinatorErrorCode::project_closed,
+                            "no project is open"};
+  }
+  if (state_->projectToken != expectedProjectToken) {
+    return CoordinatorError{CoordinatorErrorCode::stale_project,
+                            "trajectory work belongs to a stale project"};
+  }
+  return state_->pendingTrajectoryFiles;
+}
+
+OperationResult<std::monostate> DocumentCoordinator::CompleteTrajectoryFiles(
+    const PendingTrajectoryFiles& completed,
+    ProjectToken expectedProjectToken) {
+  RequireExecutorContext();
+  if (!state_->accepting.load()) {
+    return CoordinatorError{CoordinatorErrorCode::coordinator_stopped,
+                            "document coordinator is stopped"};
+  }
+  if (!state_->projectOpen) {
+    return CoordinatorError{CoordinatorErrorCode::project_closed,
+                            "no project is open"};
+  }
+  if (state_->projectToken != expectedProjectToken) {
+    return CoordinatorError{CoordinatorErrorCode::stale_project,
+                            "trajectory work belongs to a stale project"};
+  }
+  if (!state_->filesystemQueue ||
+      !state_->filesystemQueue->InOperationCallback()) {
+    return CoordinatorError{CoordinatorErrorCode::file_work_in_progress,
+                            "trajectory completion requires filesystem work"};
+  }
+  const auto clear = [](auto& current, const auto& done) {
+    for (const auto& [id, path] : done) {
+      const auto it = current.find(id);
+      if (it != current.end() && it->second == path) {
+        current.erase(it);
+      }
+    }
+  };
+  clear(state_->pendingTrajectoryFiles.create, completed.create);
+  clear(state_->pendingTrajectoryFiles.remove, completed.remove);
+  return std::monostate{};
+}
+
 std::uint64_t DocumentCoordinator::SubscribeProjectFiles(
     ProjectFilesListener listener) {
   RequireExecutorContext();
@@ -726,16 +715,22 @@ OperationResult<std::monostate> DocumentCoordinator::UnsubscribeProjectFiles(
 
 void DocumentCoordinator::QueueProjectFilesEvent(
     ProjectFilesEvent event, std::optional<std::uint64_t> recipient) {
+  state_->executor.Post(MakeProjectFilesEventTask(
+      std::move(event), state_->projectFilesSequence, recipient));
+}
+
+SequentialExecutor::Task DocumentCoordinator::MakeProjectFilesEventTask(
+    ProjectFilesEvent event, std::uint64_t sequence,
+    std::optional<std::uint64_t> recipient) {
   std::weak_ptr<State> weakState = state_;
-  const auto sequence = state_->projectFilesSequence;
   std::vector<std::uint64_t> recipients;
   for (const auto& [id, listener] : state_->projectFilesListeners) {
     if (!recipient || *recipient == id) {
       recipients.push_back(id);
     }
   }
-  state_->executor.Post([weakState, event = std::move(event), sequence,
-                         recipients = std::move(recipients)] {
+  return [weakState, event = std::move(event), sequence,
+          recipients = std::move(recipients)] {
     const auto state = weakState.lock();
     if (!state || !state->accepting.load() ||
         state->projectToken != event.projectToken ||
@@ -752,7 +747,7 @@ void DocumentCoordinator::QueueProjectFilesEvent(
     for (const auto& listener : listeners) {
       listener(event);
     }
-  });
+  };
 }
 
 OperationResult<DocumentView> DocumentCoordinator::OpenProject(
@@ -861,7 +856,7 @@ OperationResult<ProjectToken> DocumentCoordinator::AdvanceProjectEpoch(
   }
 
   ++state_->projectToken.value_;
-  state_->pendingGenerated.clear();
+  state_->pendingTrajectoryFiles = {};
   state_->projectFiles.reset();
   ++state_->projectFilesSequence;
   QueueProjectFilesEvent({state_->projectToken, std::nullopt});
@@ -900,48 +895,38 @@ OperationResult<std::monostate> DocumentCoordinator::PublishStatusForState(
                             "between zero and one"};
   }
 
+  const auto sequence = state->statusSequence + 1;
+  ServiceStatus entry = status;
+  auto delivery = state->executor.Reserve(MakeStatusEventTask(
+      state, ServiceStatusEvent{sequence, state->projectToken,
+                                ServiceStatusEvent::Kind::updated,
+                                std::move(status)}));
   const auto existing =
       std::find_if(state->statuses.begin(), state->statuses.end(),
-                   [&status](const State::StatusEntry& item) {
-                     return item.status.service == status.service &&
-                            item.status.operationId == status.operationId;
+                   [&entry](const ServiceStatus& item) {
+                     return item.service == entry.service &&
+                            item.operationId == entry.operationId;
                    });
-  const auto sequence = ++state->statusSequence;
   if (existing == state->statuses.end()) {
-    state->statuses.push_back({status, sequence});
+    state->statuses.push_back(std::move(entry));
   } else {
-    *existing = {status, sequence};
+    *existing = std::move(entry);
   }
+  state->statusSequence = sequence;
 
-  auto terminalCount = static_cast<std::size_t>(
-      std::count_if(state->statuses.begin(), state->statuses.end(),
-                    [](const State::StatusEntry& entry) {
-                      return IsTerminal(entry.status.state);
-                    }));
-  while (terminalCount > kMaxRetainedCompletedStatuses) {
-    auto oldestTerminal = state->statuses.end();
-    for (auto iter = state->statuses.begin(); iter != state->statuses.end();
-         ++iter) {
-      if (IsTerminal(iter->status.state) &&
-          (oldestTerminal == state->statuses.end() ||
-           iter->sequence < oldestTerminal->sequence)) {
-        oldestTerminal = iter;
-      }
-    }
-    state->statuses.erase(oldestTerminal);
-    --terminalCount;
-  }
-
-  QueueStatusEvent(state, ServiceStatusEvent{sequence, state->projectToken,
-                                             ServiceStatusEvent::Kind::updated,
-                                             std::move(status)});
+  state->executor.PostReserved(std::move(delivery));
   return std::monostate{};
 }
 
 void DocumentCoordinator::QueueStatusEvent(const std::shared_ptr<State>& state,
                                            ServiceStatusEvent event) {
+  state->executor.Post(MakeStatusEventTask(state, std::move(event)));
+}
+
+SequentialExecutor::Task DocumentCoordinator::MakeStatusEventTask(
+    const std::shared_ptr<State>& state, ServiceStatusEvent event) {
   std::weak_ptr<State> weakState = state;
-  state->executor.Post([weakState, event = std::move(event)] {
+  return [weakState, event = std::move(event)] {
     const auto state = weakState.lock();
     if (!state || !state->accepting.load()) {
       return;
@@ -949,15 +934,13 @@ void DocumentCoordinator::QueueStatusEvent(const std::shared_ptr<State>& state,
 
     std::vector<StatusListener> listeners;
     listeners.reserve(state->statusListeners.size());
-    for (const auto& [id, registration] : state->statusListeners) {
-      if (event.sequence > registration.initialSequence) {
-        listeners.push_back(registration.listener);
-      }
+    for (const auto& [id, listener] : state->statusListeners) {
+      listeners.push_back(listener);
     }
     for (const auto& listener : listeners) {
       listener(event);
     }
-  });
+  };
 }
 
 DocumentSubscription DocumentCoordinator::Subscribe(Listener listener) {
@@ -993,6 +976,14 @@ OperationResult<std::monostate> DocumentCoordinator::Unsubscribe(
   return std::monostate{};
 }
 
+ServiceStatusSnapshot DocumentCoordinator::GetStatusSnapshot() const {
+  RequireExecutorContext();
+  if (!state_->accepting.load()) {
+    throw std::logic_error("document coordinator is stopped");
+  }
+  return {state_->statusSequence, state_->projectToken, state_->statuses};
+}
+
 ServiceStatusSubscription DocumentCoordinator::SubscribeStatus(
     StatusListener listener) {
   RequireExecutorContext();
@@ -1002,18 +993,9 @@ ServiceStatusSubscription DocumentCoordinator::SubscribeStatus(
   if (!listener) {
     throw std::invalid_argument("status listener cannot be empty");
   }
-
   const auto id = state_->nextStatusListenerId++;
-  std::vector<ServiceStatus> statuses;
-  statuses.reserve(state_->statuses.size());
-  for (const auto& entry : state_->statuses) {
-    statuses.push_back(entry.status);
-  }
-  ServiceStatusSnapshot initialStatus{
-      state_->statusSequence, state_->projectToken, std::move(statuses)};
-  state_->statusListeners.emplace(
-      id, State::StatusListenerRegistration{std::move(listener),
-                                            initialStatus.sequence});
+  auto initialStatus = GetStatusSnapshot();
+  state_->statusListeners.emplace(id, std::move(listener));
   return {id, std::move(initialStatus)};
 }
 

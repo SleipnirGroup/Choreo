@@ -30,6 +30,17 @@ const auto port = api.Port();
 
 HTTP route templates use `{name}` path parameters. Request header names are normalized to lower case. HTTP and WebSocket callbacks execute on the server event-loop thread, so they should be short and non-blocking; `SendText` and `BroadcastText` may be called from other threads. Register all routes before `Start()`. The default bind address is loopback and port `0` requests an available ephemeral port. The bind address must be a numeric IPv4 loopback address, and HTTP requests and WebSocket upgrades must send a `Host` header exactly matching the bound address and selected port. A supplied `Origin` must be same-origin or listed in `ServerOptions::allowedOrigins`; this is checked before dispatch for all HTTP requests and WebSocket upgrades. Requests without an `Origin` header are accepted for non-browser clients. Allowed cross-origin HTTP responses include the matching `Access-Control-Allow-Origin` header.
 
+Handlers should acknowledge long-running operations promptly; the owning
+service runs the work and reports its outcome separately. Requests on the
+same connection are dispatched serially, and pending requests and buffered
+response bodies are limited by `ServerOptions`. Static-file reads run on a
+bounded worker pool. WebSocket message size and per-connection incoming and
+outgoing buffering are also limited by `ServerOptions`.
+`SendText` and `BroadcastText` throw `std::length_error` if their pending
+cross-thread send admission limit is exceeded.
+Call `Start()` and `Stop()` off the server event loop; calls on that loop are
+rejected to avoid deadlock.
+
 The loopback integration test is `choreo_api_server.loopback`.
 
 Standalone builds use the pinned source-built WPILib dependency for networking
@@ -50,5 +61,4 @@ directory. It serves only GET requests, rejects traversal and malformed
 percent-encoding, refuses symlinks that resolve outside the root, and serves
 `index.html` for extensionless UI routes. `/api/` remains reserved for API
 routes; an unknown API path is still a 404. Static files are limited to 64 MiB
-and are read on the server event-loop thread, so use this for trusted bundled
-UI assets rather than large or user-controlled files.
+and read on the server's bounded worker pool.

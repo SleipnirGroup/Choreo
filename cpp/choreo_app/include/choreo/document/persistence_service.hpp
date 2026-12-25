@@ -2,13 +2,16 @@
 
 #pragma once
 
+#include <functional>
 #include <memory>
 #include <set>
 #include <string>
 
+#include <coro/task.hpp>
+
 #include "choreo/document/document_coordinator.hpp"
+#include "choreo/document/document_persistence.hpp"
 #include "choreo/document/filesystem_queue.hpp"
-#include "choreo/document/persistence_worker.hpp"
 
 namespace choreo::document::persistence {
 
@@ -31,11 +34,14 @@ class PersistenceService {
   // Stop accepting new saves while allowing an in-flight completion to apply.
   void Quiesce();
   // After quiescing, save the latest bound snapshot and report completion.
-  void Flush(std::function<void(application::OperationResult<std::monostate>)>
-                 completion);
+  // The service and executor must outlive the returned task.
+  coro::task<application::OperationResult<std::monostate>> FlushAsync();
   application::OperationResult<std::monostate> Shutdown();
 
  private:
+  void BeginFlush(
+      std::function<void(application::OperationResult<std::monostate>)>
+          completion);
   struct State;
   std::shared_ptr<State> state_;
 };

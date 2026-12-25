@@ -1,0 +1,13 @@
+@PACKAGE_INIT@
+
+include(CMakeFindDependencyMacro)
+if(NOT TARGET wpinet::wpinet AND NOT TARGET wpinet)
+    find_dependency(wpinet CONFIG REQUIRED)
+endif()
+if(TARGET wpinet AND NOT TARGET wpinet::wpinet)
+    add_library(wpinet::wpinet ALIAS wpinet)
+endif()
+if(NOT TARGET choreo::async)
+    find_dependency(choreo-utils CONFIG REQUIRED)
+endif()
+include("${CMAKE_CURRENT_LIST_DIR}/choreo-wpilib-targets.cmake")

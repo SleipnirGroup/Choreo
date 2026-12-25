@@ -220,25 +220,23 @@ and runtime rules that JSON Schema cannot express.
 
 ## Autosave and concurrent changes
 
-- Autosave coordinated sets of related project, variables, and trajectory
-  changes. An unsaved edit indicates a save failure, not a normal editing mode.
+- Autosave project, variables, and trajectory changes. An unsaved edit
+  indicates a save failure, not a normal editing mode.
   Keep the editor usable, report failures prominently, and retry. Crash recovery
   for partially completed multi-file saves is deferred.
-- Generation may run transiently from valid in-memory inputs while saving
-  fails. Do not persist or code-generate its output until relevant saves
-  succeed. Discard a result if effective generation inputs changed while it
-  was running or awaiting save; equivalent expression edits with equal
-  effective inputs do not invalidate it.
-- Reload non-conflicting external file changes automatically. Attempt a
-  three-way merge when local edits exist: use UUID-aware structural merges for
-  JSON and text merges for the variables document. Pause the related save set
-  and require resolution for conflicting edits or waypoint order changes;
-  unrelated save sets may continue.
+- Accept and persist generation results from valid in-memory inputs even when
+  other file saves fail. Discard a result if effective generation inputs
+  changed while it was running; equivalent expression edits with equal
+  effective inputs do not invalidate it. Files may reflect different revisions
+  after a partial save.
+- While a project is open, its in-memory document is authoritative. Autosave
+  may overwrite external edits; automatic external-change reload, merge, and
+  conflict resolution are not required.
 - Do not open the same project in multiple Choreo instances simultaneously.
   Choreo does not enforce this or provide an in-app warning.
-- Undo history is session-only. Deleting a trajectory moves its file to the
-  operating system's trash when available; if that fails, leave the file in
-  place and report the failure instead of permanently deleting it.
+- Undo history is session-only and includes structural trajectory changes.
+  If a trajectory file cannot be deleted, report the failure and retain it
+  for retry.
 
 ## Deferred decisions
 

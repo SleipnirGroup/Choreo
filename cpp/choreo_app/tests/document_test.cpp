@@ -1947,18 +1947,6 @@ void TestFiles(const std::filesystem::path& buildDirectory) {
     workspace::CreateProjectFiles(lifecycleFiles, lifecycleSerialized);
   });
 
-  DocumentStore lifecycleStore{lifecycleDocument};
-  DocumentPersistence lifecyclePersistence;
-  const auto prepared =
-      workspace::PrepareProjectReload(lifecycleStore, lifecycleFiles);
-  auto changed = *lifecycleStore.Snapshot();
-  changed.project.name = "Changed before reload";
-  lifecycleStore.Commit(changed);
-  Reject([&] {
-    workspace::ApplyProjectReload(lifecycleStore, lifecyclePersistence,
-                                  prepared);
-  });
-
   workspace::DeleteTrajectoryFile(lifecycleFiles, kTestTrajectoryUuid);
   Require(!std::filesystem::exists(lifecycleTrajectory),
           "trajectory deletion did not permanently delete the file");
