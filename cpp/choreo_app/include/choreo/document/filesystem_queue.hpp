@@ -5,90 +5,71 @@
 #include <exception>
 #include <functional>
 #include <memory>
-#include <set>
-#include <stdexcept>
-#include <string>
 
 #include "choreo/document/sequential_executor.hpp"
 
-namespace choreo::document::application {
-class ProjectToken;
-}
-
 namespace choreo::document::filesystem {
 
-class LogicalFileActors;
-struct LogicalFile;
-
-class FilesystemQueueFull : public std::runtime_error {
- public:
-  FilesystemQueueFull() : std::runtime_error("filesystem admission is full") {}
-};
-
 enum class OperationPurpose {
-  general,
-  initial_project_save,
-  trajectory_change,
-  history_transition,
-  project_transition
+  general,               // Ordinary file work, including autosaves.
+  initial_project_save,  // First save of an in-memory project.
+  trajectory_change,     // Creation or deletion of a trajectory.
+  history_transition,    // Undo or redo involving trajectory files.
+  project_transition     // Open, create, replace, reload, or close.
 };
 
-// Admission and completions run on the executor context: the event-loop
-// thread in the application runtime. Independent file work can overlap;
-// queued workspace operations provide lifecycle and structural barriers.
+// Operations and completions run on the executor context. Blocking phases
+// run on one worker; an operation retains its place across all phases.
+// Except for HasPendingWork() and WaitForWorker(), methods require that
+// context.
 class FilesystemQueue {
  public:
   using Work = std::function<void()>;
   using Completion = std::function<void(std::exception_ptr)>;
-  using FileCompletion = std::function<void(std::function<void()>)>;
 
   explicit FilesystemQueue(application::SequentialExecutor& executor);
   ~FilesystemQueue();
   FilesystemQueue(const FilesystemQueue&) = delete;
   FilesystemQueue& operator=(const FilesystemQueue&) = delete;
 
-  // Workspace operations start in admission order. Structural operations wait
-  // for earlier work on affected trajectories; other purposes wait for all
-  // earlier file work. The callback may run a phase or retain the operation.
-  // Structural intents and independent file work share a 1024-work limit;
-  // project transitions and internal barriers do not consume admission.
+  // Enqueue and, if idle, start an operation. Reject empty work or shutdown.
+  // Operations start in admission order and finish before the next starts.
   void Enqueue(std::function<void()> start,
-               OperationPurpose purpose = OperationPurpose::general,
-               std::set<std::string> affectedTrajectories = {});
-  // File work runs independently of structural intents that do not affect
-  // its identity. Lifecycle barriers retain their position relative to files.
-  // Each start must invoke its supplied completion exactly once.
-  void EnqueueFileWork(LogicalFile file,
-                       std::function<void(FileCompletion)> start);
-  // Register one internal retry for the next available admission slot.
-  void WhenAdmissionAvailable(std::function<void()> retry);
+               OperationPurpose purpose = OperationPurpose::general);
   // Start one worker phase from an operation's start or completion callback.
-  // A completion may start another phase before the queue advances.
+  // The completion receives any worker exception on the executor and may start
+  // another phase before the queue advances.
   void RunPhase(Work work, Completion completion);
-  // Retain the owner and current operation across executor callbacks that do
-  // not start a worker phase. Release it from the operation when finished.
+  // Retain the owner and current operation until ReleaseOperation is called
+  // from an operation callback that has not started another worker phase.
   void RetainOperation(std::shared_ptr<void> owner);
   void ReleaseOperation(const std::shared_ptr<void>& owner);
-  // Only the retained owner can resume its operation on the executor.
-  void ContinueOperation(const std::shared_ptr<void>& owner,
-                         std::function<void()> callback);
   // Deliver an operation result after its final phase and before the next
   // queued operation starts.
   void AfterOperation(std::function<void()> callback);
+  // Include active work, waiting work, and an active project transition.
   bool Busy() const;
+  // Inspect waiting operations only, excluding project-transition operations.
   bool HasWaitingNonTransitionWork() const;
+  // Return the atomic busy snapshot; callable from outside the executor.
   bool HasPendingWork() const noexcept;
+  // Read or change the project-transition flag. Beginning an existing
+  // transition or ending an inactive one throws.
   bool ProjectTransitionInProgress() const;
   void BeginProjectTransition();
   void EndProjectTransition();
+  // Run immediately when no transition is active; otherwise run when it ends.
   void AfterProjectTransition(std::function<void()> callback);
+  // Report whether a transition or any active/queued non-general operation
+  // prevents changes to the trajectory set.
   bool PreservesTrajectorySet() const;
+  // Report whether a transition or active/queued trajectory, history, or
+  // project transition freezes document changes.
   bool FreezesChanges() const;
+  // Identify whether an operation callback is running and its purpose;
+  // CurrentPurpose returns general outside a callback.
   bool InOperationCallback() const;
   OperationPurpose CurrentPurpose() const;
-  LogicalFileActors& FileActors();
-  void RetireProjectActors(application::ProjectToken token);
-
   // Shutdown rejects new operations; accepted work continues to completion.
   void Shutdown();
   // Join only after the queue is idle, off the executor context.

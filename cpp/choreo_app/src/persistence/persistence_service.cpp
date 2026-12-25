@@ -9,15 +9,13 @@
 #include <iostream>
 #include <map>
 #include <memory>
-#include <mutex>
 #include <optional>
 #include <set>
 #include <stdexcept>
 #include <string>
 #include <utility>
 
-#include "../logical_file_actors.hpp"
-#include "file_save.hpp"
+#include "choreo/async/callback.hpp"
 
 namespace choreo::document::persistence {
 namespace {
@@ -34,50 +32,25 @@ std::string ExceptionMessage(std::exception_ptr error) {
   }
 }
 
+bool HasFiles(const SaveSet& set) {
+  return set.project || set.variables || !set.trajectories.empty();
+}
+
 }  // namespace
 
+// Mutable scheduling state is confined to the sequential executor. A batch
+// carries the captured snapshot and worker results back to that executor.
 struct PersistenceService::State : std::enable_shared_from_this<State> {
-  struct SaveSnapshot {
+  struct Batch {
+    ProjectToken token;
     std::shared_ptr<const Document> snapshot;
     DocumentFiles files;
     SaveSet selected;
-    std::once_flag once;
+    PendingTrajectoryFiles changes;
+    PendingTrajectoryFiles completed;
+    std::map<std::string, std::string> deletionErrors;
     std::optional<SerializedDocument> serialized;
-    std::exception_ptr error;
-    std::atomic_bool settled{false};
-
-    void Prepare() {
-      std::call_once(once, [&] {
-        try {
-          serialized = SerializeDocument(*snapshot);
-          detail::ValidateSerializedSet(files, *serialized, selected);
-        } catch (...) {
-          error = std::current_exception();
-        }
-        settled.store(true);
-      });
-      if (error) {
-        std::rethrow_exception(error);
-      }
-    }
-  };
-
-  struct FileSave {
-    std::shared_ptr<SaveSnapshot> source;
-    filesystem::LogicalFile file;
-    SaveSet selected;
-    std::string statusId;
-    std::shared_ptr<std::atomic_bool> needsCreate;
-    std::optional<std::filesystem::path> pendingCreate;
-    std::atomic_bool prepared{false};
-  };
-
-  struct FileDelete {
-    ProjectToken token;
-    std::string id;
-    std::filesystem::path path;
-    std::shared_ptr<const Document> snapshot;
-    bool retry = false;
+    std::optional<SaveResult> result;
   };
 
   State(DocumentCoordinator& coordinator, SequentialExecutor& executor,
@@ -86,18 +59,6 @@ struct PersistenceService::State : std::enable_shared_from_this<State> {
         executor{executor},
         filesystemQueue{filesystemQueue} {}
 
-  OperationResult<std::monostate> Bind(DocumentFiles files, ProjectToken token,
-                                       std::set<std::string> newTrajectories);
-
-  void FinishFlush(OperationResult<std::monostate> result) {
-    if (!flushCompletion)
-      return;
-    auto completion = std::move(flushCompletion);
-    flushCompletion = {};
-    flushing = false;
-    completion(std::move(result));
-  }
-
   void RequireExecutorContext() const {
     if (!executor.IsCurrent()) {
       throw std::logic_error(
@@ -105,6 +66,7 @@ struct PersistenceService::State : std::enable_shared_from_this<State> {
     }
   }
 
+  // Publish a per-file or overall save status for the current project token.
   void Status(const std::string& id, ServiceStatusState state,
               const std::string& message) {
     auto result = coordinator.PublishStatus(
@@ -114,9 +76,62 @@ struct PersistenceService::State : std::enable_shared_from_this<State> {
     }
   }
 
-  void FailCompletion(std::exception_ptr error) {
-    const auto message = ExceptionMessage(error);
+  // Deliver the outstanding flush result once and clear the flushing state.
+  void FinishFlush(OperationResult<std::monostate> result) {
+    if (flushCompletion) {
+      auto completion = std::move(flushCompletion);
+      flushCompletion = {};
+      flushing = false;
+      completion(std::move(result));
+    }
+  }
+
+  // Once all batches drain, report any flush error, pending file changes, or
+  // dirty files; otherwise complete successfully.
+  void MaybeFinishFlush() {
+    if (!flushing || inFlight || pending) {
+      return;
+    }
+    if (flushError) {
+      FinishFlush(std::exchange(flushError, {}).value());
+      return;
+    }
+    const auto changes = coordinator.GetPendingTrajectoryFiles(token);
+    if (const auto* error = std::get_if<CoordinatorError>(&changes)) {
+      FinishFlush(*error);
+      return;
+    }
+    const auto& files = std::get<PendingTrajectoryFiles>(changes);
+    if (!files.create.empty() || !files.remove.empty()) {
+      FinishFlush(CoordinatorError{
+          CoordinatorErrorCode::operation_failed,
+          "one or more trajectory file changes could not be saved"});
+      return;
+    }
+    const auto result = coordinator.GetView();
+    if (const auto* error = std::get_if<CoordinatorError>(&result)) {
+      FinishFlush(*error);
+      return;
+    }
+    const auto& view = std::get<DocumentView>(result);
+    if (view.dirty.project || view.dirty.variables ||
+        std::any_of(view.dirty.trajectories.begin(),
+                    view.dirty.trajectories.end(),
+                    [](const auto& item) { return item.second; })) {
+      FinishFlush(
+          CoordinatorError{CoordinatorErrorCode::operation_failed,
+                           "one or more document files could not be saved"});
+    } else {
+      FinishFlush(std::monostate{});
+    }
+  }
+
+  // Stop the current scheduling attempt, publish its failure, and fail a
+  // waiting flush. A later retry or document notification can schedule work.
+  void Fail(std::exception_ptr error) {
+    inFlight = false;
     pending = false;
+    const auto message = ExceptionMessage(error);
     try {
       Status("save", ServiceStatusState::failed, message);
     } catch (const std::exception& statusError) {
@@ -132,501 +147,270 @@ struct PersistenceService::State : std::enable_shared_from_this<State> {
     }
   }
 
-  void FinishIndependentSave(const std::shared_ptr<FileSave>& save,
-                             filesystem::FileOperationResult outcome,
-                             std::exception_ptr error) {
-    --activeSaves;
+  // Suppress a repeat attempt for a file that failed on this exact snapshot.
+  bool ShouldAttempt(const std::string& id,
+                     const std::shared_ptr<const Document>& snapshot) const {
+    const auto failed = failedAt.find(id);
+    return failed == failedAt.end() || failed->second != snapshot;
+  }
+
+  // Record or clear the failed snapshot and publish the file's terminal status.
+  void ReportResult(const std::string& id,
+                    const std::optional<std::string>& error,
+                    const std::shared_ptr<const Document>& snapshot,
+                    const char* success) {
+    if (error) {
+      failedAt.insert_or_assign(id, snapshot);
+    } else {
+      failedAt.erase(id);
+    }
+    Status(id,
+           error ? ServiceStatusState::failed : ServiceStatusState::succeeded,
+           error.value_or(success));
+  }
+
+  // Apply completed deletions, successful creations, saved baselines, and
+  // per-file statuses. Schedule another batch when newer or pending work
+  // exists.
+  void Complete(const std::shared_ptr<Batch>& batch, std::exception_ptr error) {
     try {
-      if (outcome != filesystem::FileOperationResult::superseded) {
-        if (error && pending) {
-          failedDuringBacklog.insert_or_assign(save->statusId,
-                                               save->source->snapshot);
-        } else if (!error) {
-          const auto failed = failedDuringBacklog.find(save->statusId);
-          if (failed != failedDuringBacklog.end() &&
-              failed->second == save->source->snapshot) {
-            failedDuringBacklog.erase(failed);
-          }
+      if (!batch->completed.remove.empty()) {
+        const auto result =
+            coordinator.CompleteTrajectoryFiles(batch->completed, batch->token);
+        if (const auto* failure = std::get_if<CoordinatorError>(&result)) {
+          throw std::runtime_error(failure->message);
         }
-        if (!error && save->needsCreate) {
-          if (save->pendingCreate) {
-            PendingTrajectoryFiles completed;
-            completed.create.emplace(save->file.trajectory,
-                                     *save->pendingCreate);
-            const auto result = coordinator.CompleteTrajectoryFiles(
-                completed, save->file.project);
-            if (const auto* failure = std::get_if<CoordinatorError>(&result)) {
-              throw std::runtime_error(failure->message);
+        pending = true;
+      }
+      for (const auto& [id, path] : batch->changes.remove) {
+        const auto failure = batch->deletionErrors.find(id);
+        if (failure != batch->deletionErrors.end()) {
+          ReportResult("trajectory:" + id, failure->second, batch->snapshot,
+                       "deleted");
+        } else if (batch->completed.remove.contains(id)) {
+          ReportResult("trajectory:" + id, std::nullopt, batch->snapshot,
+                       "deleted");
+        } else if (error) {
+          ReportResult("trajectory:" + id, ExceptionMessage(error),
+                       batch->snapshot, "deleted");
+        }
+      }
+      if (error) {
+        const auto message = ExceptionMessage(error);
+        if (batch->selected.project) {
+          ReportResult("project", message, batch->snapshot, "saved");
+        }
+        if (batch->selected.variables) {
+          ReportResult("variables", message, batch->snapshot, "saved");
+        }
+        for (const auto& id : batch->selected.trajectories) {
+          ReportResult("trajectory:" + id, message, batch->snapshot, "saved");
+        }
+        inFlight = false;
+        if (pending) {
+          Schedule();
+        } else {
+          MaybeFinishFlush();
+        }
+        return;
+      }
+      if (HasFiles(batch->selected)) {
+        if (!batch->serialized || !batch->result) {
+          throw std::logic_error("persistence worker returned no save result");
+        }
+        const auto& result = *batch->result;
+        PendingTrajectoryFiles created;
+        for (const auto& id : batch->selected.trajectories) {
+          const auto failure = result.trajectoryErrors.find(id);
+          const bool succeeded = failure == result.trajectoryErrors.end();
+          if (succeeded) {
+            newTrajectories.erase(id);
+            const auto create = batch->changes.create.find(id);
+            if (create != batch->changes.create.end()) {
+              created.create.emplace(*create);
             }
           }
-          newTrajectories.erase(save->file.trajectory);
-          const auto creation = pendingCreates.find(save->file.trajectory);
-          if (creation != pendingCreates.end() &&
-              creation->second == save->needsCreate) {
-            pendingCreates.erase(creation);
+        }
+        if (!created.create.empty()) {
+          const auto completed =
+              coordinator.CompleteTrajectoryFiles(created, batch->token);
+          if (const auto* failure = std::get_if<CoordinatorError>(&completed)) {
+            throw std::runtime_error(failure->message);
           }
         }
-        SerializedDocument serialized;
-        if (save->prepared.load() && save->source->serialized) {
-          serialized = *save->source->serialized;
-        } else if (save->file.kind == filesystem::LogicalFileKind::trajectory) {
-          serialized.trajectories.emplace(save->file.trajectory, std::string{});
-        }
-        SaveResult result;
-        const auto message = error ? ExceptionMessage(error) : std::string{};
-        if (error) {
-          if (save->selected.project) {
-            result.projectError = message;
-          } else if (save->selected.variables) {
-            result.variablesError = message;
-          } else {
-            result.trajectoryErrors.emplace(save->file.trajectory, message);
-          }
-        }
-        const auto recorded = coordinator.RecordSavedFiles(
-            std::move(serialized), save->selected, result, save->file.project);
+        const auto recorded =
+            coordinator.RecordSavedFiles(std::move(*batch->serialized),
+                                         batch->selected, result, batch->token);
         if (const auto* failure = std::get_if<CoordinatorError>(&recorded)) {
           throw std::runtime_error(failure->message);
         }
-        if (std::get<DocumentView>(recorded).snapshot !=
-            save->source->snapshot) {
+        if (batch->selected.project) {
+          ReportResult("project", result.projectError, batch->snapshot,
+                       "saved");
+        }
+        if (batch->selected.variables) {
+          ReportResult("variables", result.variablesError, batch->snapshot,
+                       "saved");
+        }
+        for (const auto& id : batch->selected.trajectories) {
+          const auto failure = result.trajectoryErrors.find(id);
+          ReportResult("trajectory:" + id,
+                       failure == result.trajectoryErrors.end()
+                           ? std::nullopt
+                           : std::optional<std::string>{failure->second},
+                       batch->snapshot, "saved");
+        }
+        if (std::get<DocumentView>(recorded).snapshot != batch->snapshot) {
           pending = true;
         }
-        Status(
-            save->statusId,
-            error ? ServiceStatusState::failed : ServiceStatusState::succeeded,
-            error ? message : "saved");
       }
-      const auto latest = latestRequested.find(save->statusId);
-      if (latest != latestRequested.end() && latest->second == save) {
-        latestRequested.erase(latest);
-      }
+      inFlight = false;
       if (pending) {
         Schedule();
       } else {
         MaybeFinishFlush();
       }
     } catch (...) {
-      const auto latest = latestRequested.find(save->statusId);
-      if (latest != latestRequested.end() && latest->second == save) {
-        latestRequested.erase(latest);
-      }
-      FailCompletion(std::current_exception());
+      Fail(std::current_exception());
     }
   }
 
-  void MaybeFinishFlush() {
-    if (!flushing || activeSaves != 0 || pending) {
-      return;
-    }
-    if (flushError) {
-      FinishFlush(std::exchange(flushError, {}).value());
-      return;
-    }
-    const auto pendingFiles = coordinator.GetPendingTrajectoryFiles(token);
-    if (const auto* error = std::get_if<CoordinatorError>(&pendingFiles)) {
-      FinishFlush(*error);
-      return;
-    }
-    const auto& changes = std::get<PendingTrajectoryFiles>(pendingFiles);
-    if (!changes.create.empty() || !changes.remove.empty()) {
-      FinishFlush(CoordinatorError{
-          CoordinatorErrorCode::operation_failed,
-          "one or more trajectory file changes could not be saved"});
-      return;
-    }
-    const auto current = coordinator.GetView();
-    if (const auto* error = std::get_if<CoordinatorError>(&current)) {
-      FinishFlush(*error);
-      return;
-    }
-    const auto& view = std::get<DocumentView>(current);
-    if (view.dirty.project || view.dirty.variables ||
-        std::any_of(view.dirty.trajectories.begin(),
-                    view.dirty.trajectories.end(),
-                    [](const auto& item) { return item.second; })) {
-      FinishFlush(
-          CoordinatorError{CoordinatorErrorCode::operation_failed,
-                           "one or more document files could not be saved"});
-    } else {
-      FinishFlush(std::monostate{});
-    }
-  }
-
-  void EnqueueDelete(const std::string& id, const std::filesystem::path& path,
-                     const std::shared_ptr<const Document>& snapshot,
-                     bool force) {
-    const auto statusId = "trajectory:" + id;
-    const auto failed = failedDuringBacklog.find(statusId);
-    if (!force && failed != failedDuringBacklog.end() &&
-        failed->second == snapshot) {
-      return;
-    }
-    const auto existing = pendingDeletes.find(id);
-    if (existing != pendingDeletes.end()) {
-      if (existing->second->path != path) {
-        throw std::logic_error("pending deletion changed its path");
-      }
-      existing->second->retry |=
-          force || existing->second->snapshot != snapshot;
-      return;
-    }
-    auto deletion =
-        std::make_shared<FileDelete>(FileDelete{token, id, path, snapshot});
-    pendingDeletes.emplace(id, deletion);
-    ++activeSaves;
-    auto state = shared_from_this();
-    try {
-      filesystemQueue.EnqueueFileWork(
-          {deletion->token, filesystem::LogicalFileKind::trajectory,
-           deletion->id},
-          [state,
-           deletion](filesystem::FilesystemQueue::FileCompletion finish) {
-            const auto complete = [state, deletion](
-                                      filesystem::FileOperationResult outcome,
-                                      std::exception_ptr error,
-                                      bool cancelled) {
-              --state->activeSaves;
-              state->pendingDeletes.erase(deletion->id);
-              try {
-                if (outcome == filesystem::FileOperationResult::superseded) {
-                  throw std::logic_error("trajectory deletion was superseded");
-                }
-                if (!error && !cancelled) {
-                  PendingTrajectoryFiles completed;
-                  completed.remove.emplace(deletion->id, deletion->path);
-                  const auto result =
-                      state->coordinator.CompleteTrajectoryFiles(
-                          completed, deletion->token);
-                  if (const auto* failure =
-                          std::get_if<CoordinatorError>(&result)) {
-                    throw std::runtime_error(failure->message);
-                  }
-                }
-                if (!cancelled) {
-                  const auto statusId = "trajectory:" + deletion->id;
-                  if (error && state->pending) {
-                    state->failedDuringBacklog.insert_or_assign(
-                        statusId, deletion->snapshot);
-                  } else if (!error) {
-                    const auto failed =
-                        state->failedDuringBacklog.find(statusId);
-                    if (failed != state->failedDuringBacklog.end() &&
-                        failed->second == deletion->snapshot) {
-                      state->failedDuringBacklog.erase(failed);
-                    }
-                  }
-                  const auto message =
-                      error ? ExceptionMessage(error) : std::string{"deleted"};
-                  state->Status("trajectory:" + deletion->id,
-                                error ? ServiceStatusState::failed
-                                      : ServiceStatusState::succeeded,
-                                message);
-                }
-                state->pending |= !error || deletion->retry;
-                if (state->pending) {
-                  state->Schedule();
-                } else {
-                  state->MaybeFinishFlush();
-                }
-              } catch (...) {
-                state->FailCompletion(std::current_exception());
-              }
-            };
-            try {
-              const auto pending =
-                  state->coordinator.GetPendingTrajectoryFiles(deletion->token);
-              if (const auto* failure =
-                      std::get_if<CoordinatorError>(&pending)) {
-                throw std::runtime_error(failure->message);
-              }
-              const auto& removals =
-                  std::get<PendingTrajectoryFiles>(pending).remove;
-              const auto current = removals.find(deletion->id);
-              if (current == removals.end() ||
-                  current->second != deletion->path) {
-                finish([&] {
-                  complete(filesystem::FileOperationResult::completed, {},
-                           true);
-                });
-                return;
-              }
-              state->Status("trajectory:" + deletion->id,
-                            ServiceStatusState::running, "deleting");
-              state->filesystemQueue.FileActors().Submit(
-                  {deletion->token, filesystem::LogicalFileKind::trajectory,
-                   deletion->id},
-                  false,
-                  [deletion] { DeleteTrajectoryFileIfPresent(deletion->path); },
-                  [finish, complete](filesystem::FileOperationResult outcome,
-                                     std::exception_ptr error) {
-                    finish([&] { complete(outcome, error, false); });
-                  });
-            } catch (...) {
-              const auto error = std::current_exception();
-              finish([&] {
-                complete(filesystem::FileOperationResult::completed, error,
-                         false);
-              });
-            }
-          });
-    } catch (const filesystem::FilesystemQueueFull&) {
-      --activeSaves;
-      pendingDeletes.erase(id);
-      Status("trajectory:" + id, ServiceStatusState::failed,
-             "filesystem admission is full; retrying");
-      throw;
-    } catch (...) {
-      --activeSaves;
-      pendingDeletes.erase(id);
-      throw;
-    }
-  }
-
-  void EnqueueIndependentSave(
-      const std::shared_ptr<SaveSnapshot>& source, filesystem::LogicalFile file,
-      SaveSet selected, std::string statusId, bool force,
-      std::optional<std::filesystem::path> pendingCreate = {}) {
-    const auto failed = failedDuringBacklog.find(statusId);
-    if (!force && failed != failedDuringBacklog.end() &&
-        failed->second == source->snapshot) {
-      return;
-    }
-    const auto latest = latestRequested.find(statusId);
-    if (!force && latest != latestRequested.end() &&
-        latest->second->source->snapshot == source->snapshot) {
-      return;
-    }
-    auto save = std::make_shared<FileSave>();
-    save->source = source;
-    save->file = std::move(file);
-    save->selected = std::move(selected);
-    save->statusId = std::move(statusId);
-    save->pendingCreate = std::move(pendingCreate);
-    if (save->selected.newTrajectories.contains(save->file.trajectory)) {
-      auto& creation = pendingCreates[save->file.trajectory];
-      if (!creation) {
-        creation = std::make_shared<std::atomic_bool>(true);
-      }
-      save->needsCreate = creation;
-    }
-    latestRequested.insert_or_assign(save->statusId, save);
-    ++activeSaves;
-    auto state = shared_from_this();
-    try {
-      filesystemQueue.EnqueueFileWork(
-          save->file,
-          [state, save](filesystem::FilesystemQueue::FileCompletion finish) {
-            try {
-              if (save->needsCreate) {
-                const auto pending =
-                    state->coordinator.GetPendingTrajectoryFiles(
-                        save->file.project);
-                if (const auto* failure =
-                        std::get_if<CoordinatorError>(&pending)) {
-                  throw std::runtime_error(failure->message);
-                }
-                if (!state->newTrajectories.contains(save->file.trajectory) &&
-                    !std::get<PendingTrajectoryFiles>(pending).create.contains(
-                        save->file.trajectory)) {
-                  save->needsCreate->store(false);
-                }
-              }
-              state->Status(save->statusId, ServiceStatusState::running,
-                            "saving");
-              state->filesystemQueue.FileActors().Submit(
-                  save->file, true,
-                  [save] {
-                    try {
-                      save->source->Prepare();
-                      save->prepared.store(true);
-                      const auto& serialized = *save->source->serialized;
-                      switch (save->file.kind) {
-                        case filesystem::LogicalFileKind::project:
-                          detail::SaveFile(save->source->files.project,
-                                           serialized.project,
-                                           detail::FileSaveMode::replace);
-                          break;
-                        case filesystem::LogicalFileKind::variables:
-                          detail::SaveFile(
-                              save->source->files.variables,
-                              serialized.variables,
-                              detail::FileSaveMode::require_existing);
-                          break;
-                        case filesystem::LogicalFileKind::trajectory:
-                          detail::SaveFile(
-                              save->source->files.trajectories.at(
-                                  save->file.trajectory),
-                              serialized.trajectories.at(save->file.trajectory),
-                              save->needsCreate && save->needsCreate->load()
-                                  ? detail::FileSaveMode::exclusive_create
-                                  : detail::FileSaveMode::replace);
-                          if (save->needsCreate) {
-                            save->needsCreate->store(false);
-                          }
-                          break;
-                      }
-                    } catch (...) {
-                      save->prepared.store(save->source->settled.load());
-                      throw;
-                    }
-                  },
-                  [state, save, finish](filesystem::FileOperationResult outcome,
-                                        std::exception_ptr error) {
-                    finish([&] {
-                      state->FinishIndependentSave(save, outcome, error);
-                    });
-                  });
-            } catch (...) {
-              auto error = std::current_exception();
-              finish([&] {
-                state->FinishIndependentSave(
-                    save, filesystem::FileOperationResult::completed, error);
-              });
-            }
-          });
-    } catch (const filesystem::FilesystemQueueFull&) {
-      --activeSaves;
-      const auto current = latestRequested.find(save->statusId);
-      if (current != latestRequested.end() && current->second == save) {
-        latestRequested.erase(current);
-      }
-      Status(save->statusId, ServiceStatusState::failed,
-             "filesystem admission is full; retrying");
-      throw;
-    } catch (...) {
-      --activeSaves;
-      const auto current = latestRequested.find(save->statusId);
-      if (current != latestRequested.end() && current->second == save) {
-        latestRequested.erase(current);
-      }
-      throw;
-    }
-  }
-
-  bool Schedule() {
-    if (!accepting || (quiescing && !flushing) || !pending) {
-      return true;
-    }
-    if (scheduling) {
-      return true;
-    }
-    scheduling = true;
-    struct SchedulingGuard {
-      bool& value;
-      ~SchedulingGuard() { value = false; }
-    } guard{scheduling};
-    try {
-      while (pending && accepting && (!quiescing || flushing)) {
-        pending = false;
-        const bool force = std::exchange(forceNext, false);
-        if (!bound) {
-          FinishFlush(std::monostate{});
-          return true;
-        }
-        const auto viewResult = coordinator.GetView();
-        if (const auto* error = std::get_if<CoordinatorError>(&viewResult)) {
-          throw std::runtime_error(error->message);
-        }
-        const auto* view = std::get_if<DocumentView>(&viewResult);
-        if (view->projectToken != token) {
-          bound = false;
-          FinishFlush(std::monostate{});
-          return true;
-        }
-        const auto bindingResult = coordinator.GetProjectFiles();
-        if (const auto* error = std::get_if<CoordinatorError>(&bindingResult)) {
-          throw std::runtime_error(error->message);
-        }
-        const auto* binding =
-            std::get_if<std::optional<DocumentFiles>>(&bindingResult);
-        if (!*binding) {
-          bound = false;
-          FinishFlush(std::monostate{});
-          return true;
-        }
-        if (!CompatibleDocumentFiles(files, **binding)) {
-          throw std::logic_error(
-              "coordinator changed existing persistence paths");
-        }
-        files = **binding;
-        const auto pendingResult = coordinator.GetPendingTrajectoryFiles(token);
-        if (const auto* error = std::get_if<CoordinatorError>(&pendingResult)) {
-          throw std::runtime_error(error->message);
-        }
-        const auto& fileChanges =
-            std::get<PendingTrajectoryFiles>(pendingResult);
-        for (const auto& [id, path] : fileChanges.remove) {
-          EnqueueDelete(id, path, view->snapshot, force);
-        }
-        auto source = std::make_shared<SaveSnapshot>();
-        source->snapshot = view->snapshot;
-        source->files = files;
-        source->selected.project = view->dirty.project;
-        source->selected.variables = view->dirty.variables;
-        for (const auto& [id, dirty] : view->dirty.trajectories) {
-          if (dirty) {
-            source->selected.trajectories.insert(id);
-            if (newTrajectories.contains(id) ||
-                fileChanges.create.contains(id)) {
-              source->selected.newTrajectories.insert(id);
-            }
-          }
-        }
-        if (source->selected.project) {
-          SaveSet selected;
-          selected.project = true;
-          EnqueueIndependentSave(
-              source, {token, filesystem::LogicalFileKind::project, {}},
-              std::move(selected), "project", force);
-        }
-        if (source->selected.variables) {
-          SaveSet selected;
-          selected.variables = true;
-          EnqueueIndependentSave(
-              source, {token, filesystem::LogicalFileKind::variables, {}},
-              std::move(selected), "variables", force);
-        }
-        for (const auto& id : source->selected.trajectories) {
-          if (!fileChanges.remove.empty() &&
-              source->selected.newTrajectories.contains(id)) {
-            continue;
-          }
-          SaveSet selected;
-          selected.trajectories.insert(id);
-          std::optional<std::filesystem::path> pendingCreate;
-          if (source->selected.newTrajectories.contains(id)) {
-            selected.newTrajectories.insert(id);
-            const auto create = fileChanges.create.find(id);
-            if (create != fileChanges.create.end()) {
-              pendingCreate = create->second;
-            }
-          }
-          EnqueueIndependentSave(
-              source, {token, filesystem::LogicalFileKind::trajectory, id},
-              std::move(selected), "trajectory:" + id, force,
-              std::move(pendingCreate));
-        }
+  // Capture the current project, file paths, snapshot, and pending file
+  // changes. Select dirty files not suppressed by a previous failure, then
+  // delete pending trajectories and serialize/save selected files on the
+  // worker. New trajectory files wait until all pending deletions have
+  // completed.
+  void Start() {
+    if (!accepting || (quiescing && !flushing) || !hasProjectFiles) {
+      inFlight = false;
+      pending = false;
+      if (!hasProjectFiles && flushing) {
+        FinishFlush(std::monostate{});
+      } else {
         MaybeFinishFlush();
       }
-    } catch (const filesystem::FilesystemQueueFull&) {
-      pending = true;
-      if (!waitingForAdmission) {
-        auto state = shared_from_this();
-        filesystemQueue.WhenAdmissionAvailable([state] {
-          state->waitingForAdmission = false;
-          try {
-            state->Schedule();
-          } catch (...) {
-            state->FailCompletion(std::current_exception());
-          }
-        });
-        waitingForAdmission = true;
-      }
-      return false;
+      return;
     }
-    return true;
+    if (std::exchange(forceNext, false)) {
+      failedAt.clear();
+    }
+    const auto viewResult = coordinator.GetView();
+    if (const auto* error = std::get_if<CoordinatorError>(&viewResult)) {
+      throw std::runtime_error(error->message);
+    }
+    const auto& view = std::get<DocumentView>(viewResult);
+    if (view.projectToken != token) {
+      throw std::runtime_error("project changed before autosave");
+    }
+    const auto projectFilesResult = coordinator.GetProjectFiles();
+    if (const auto* error =
+            std::get_if<CoordinatorError>(&projectFilesResult)) {
+      throw std::runtime_error(error->message);
+    }
+    const auto& projectFiles =
+        std::get<std::optional<DocumentFiles>>(projectFilesResult);
+    if (!projectFiles || !CompatibleDocumentFiles(files, *projectFiles)) {
+      throw std::runtime_error("persistence file paths changed");
+    }
+    files = *projectFiles;
+    const auto changesResult = coordinator.GetPendingTrajectoryFiles(token);
+    if (const auto* error = std::get_if<CoordinatorError>(&changesResult)) {
+      throw std::runtime_error(error->message);
+    }
+    auto batch = std::make_shared<Batch>();
+    batch->token = token;
+    batch->snapshot = view.snapshot;
+    batch->files = files;
+    const auto& changes = std::get<PendingTrajectoryFiles>(changesResult);
+    batch->changes.create = changes.create;
+    for (const auto& [id, path] : changes.remove) {
+      if (ShouldAttempt("trajectory:" + id, view.snapshot)) {
+        batch->changes.remove.emplace(id, path);
+      }
+    }
+    batch->selected.project =
+        view.dirty.project && ShouldAttempt("project", view.snapshot);
+    batch->selected.variables =
+        view.dirty.variables && ShouldAttempt("variables", view.snapshot);
+    for (const auto& [id, dirty] : view.dirty.trajectories) {
+      if (!dirty || !ShouldAttempt("trajectory:" + id, view.snapshot)) {
+        continue;
+      }
+      const bool isNew =
+          newTrajectories.contains(id) || changes.create.contains(id);
+      if (isNew && !changes.remove.empty()) {
+        continue;
+      }
+      batch->selected.trajectories.insert(id);
+      if (isNew) {
+        batch->selected.newTrajectories.insert(id);
+      }
+    }
+    pending = false;
+    if (!HasFiles(batch->selected) && batch->changes.remove.empty()) {
+      inFlight = false;
+      MaybeFinishFlush();
+      return;
+    }
+    if (batch->selected.project) {
+      Status("project", ServiceStatusState::running, "saving");
+    }
+    if (batch->selected.variables) {
+      Status("variables", ServiceStatusState::running, "saving");
+    }
+    for (const auto& id : batch->selected.trajectories) {
+      Status("trajectory:" + id, ServiceStatusState::running, "saving");
+    }
+    for (const auto& [id, path] : batch->changes.remove) {
+      Status("trajectory:" + id, ServiceStatusState::running, "deleting");
+    }
+    auto state = shared_from_this();
+    filesystemQueue.RunPhase(
+        [batch] {
+          for (const auto& [id, path] : batch->changes.remove) {
+            try {
+              DeleteTrajectoryFileIfPresent(path);
+              batch->completed.remove.emplace(id, path);
+            } catch (const std::exception& error) {
+              batch->deletionErrors.emplace(id, error.what());
+            }
+          }
+          if (HasFiles(batch->selected)) {
+            batch->serialized = SerializeDocument(*batch->snapshot);
+            batch->result = SaveSerializedSet(batch->files, *batch->serialized,
+                                              batch->selected);
+          }
+        },
+        [state, batch](std::exception_ptr error) {
+          state->Complete(batch, std::move(error));
+        });
   }
+
+  // Coalesce requests behind one queued or running batch. Start captures the
+  // snapshot only when the operation reaches the front of the filesystem FIFO.
+  void Schedule() {
+    if (!accepting || (quiescing && !flushing) || !pending || inFlight) {
+      return;
+    }
+    inFlight = true;
+    auto state = shared_from_this();
+    try {
+      filesystemQueue.Enqueue([state] {
+        try {
+          state->Start();
+        } catch (...) {
+          state->Fail(std::current_exception());
+        }
+      });
+    } catch (...) {
+      inFlight = false;
+      throw;
+    }
+  }
+
+  OperationResult<std::monostate> UseProjectFiles(
+      DocumentFiles files, ProjectToken token,
+      std::set<std::string> newTrajectories);
 
   DocumentCoordinator& coordinator;
   SequentialExecutor& executor;
@@ -634,8 +418,6 @@ struct PersistenceService::State : std::enable_shared_from_this<State> {
   DocumentFiles files;
   ProjectToken token;
   std::set<std::string> newTrajectories;
-  std::map<std::string, std::shared_ptr<std::atomic_bool>> pendingCreates;
-  std::map<std::string, std::shared_ptr<FileDelete>> pendingDeletes;
   std::optional<std::uint64_t> documentSubscription;
   std::uint64_t projectFilesSubscription = 0;
   std::atomic_bool accepting{true};
@@ -643,16 +425,17 @@ struct PersistenceService::State : std::enable_shared_from_this<State> {
   bool flushing = false;
   std::function<void(OperationResult<std::monostate>)> flushCompletion;
   std::optional<CoordinatorError> flushError;
-  bool bound = false;
+  bool hasProjectFiles = false;
+  // pending coalesces requests; inFlight includes a batch waiting in the FIFO.
   bool pending = false;
-  bool scheduling = false;
-  bool waitingForAdmission = false;
+  bool inFlight = false;
+  // A retry or flush clears failure suppression when the next batch starts.
   bool forceNext = false;
-  std::size_t activeSaves = 0;
-  std::map<std::string, std::shared_ptr<FileSave>> latestRequested;
-  std::map<std::string, std::shared_ptr<const Document>> failedDuringBacklog;
+  std::map<std::string, std::shared_ptr<const Document>> failedAt;
 };
 
+// Observe coordinator file paths; their removal clears pending requests, while
+// new paths connect document notifications to autosave scheduling.
 PersistenceService::PersistenceService(
     DocumentCoordinator& coordinator, SequentialExecutor& executor,
     filesystem::FilesystemQueue& filesystemQueue)
@@ -664,12 +447,13 @@ PersistenceService::PersistenceService(
       [weakState](const ProjectFilesEvent& event) {
         if (const auto state = weakState.lock()) {
           if (!event.files) {
-            state->bound = false;
+            state->hasProjectFiles = false;
             state->pending = false;
-            state->failedDuringBacklog.clear();
+            state->failedAt.clear();
             return;
           }
-          auto result = state->Bind(*event.files, event.projectToken, {});
+          auto result =
+              state->UseProjectFiles(*event.files, event.projectToken, {});
           if (const auto* error = std::get_if<CoordinatorError>(&result)) {
             throw std::runtime_error(error->message);
           }
@@ -679,7 +463,9 @@ PersistenceService::PersistenceService(
 
 PersistenceService::~PersistenceService() = default;
 
-OperationResult<std::monostate> PersistenceService::State::Bind(
+// Validate the token and compatible paths, install or update the document
+// subscription, and schedule a save for the current snapshot.
+OperationResult<std::monostate> PersistenceService::State::UseProjectFiles(
     DocumentFiles files, ProjectToken token,
     std::set<std::string> newTrajectories) {
   RequireExecutorContext();
@@ -687,18 +473,18 @@ OperationResult<std::monostate> PersistenceService::State::Bind(
     return CoordinatorError{CoordinatorErrorCode::coordinator_stopped,
                             "persistence service is stopped"};
   }
-  if (activeSaves != 0 && (!bound || this->token != token)) {
+  if (inFlight && (!hasProjectFiles || this->token != token)) {
     return CoordinatorError{CoordinatorErrorCode::file_work_in_progress,
-                            "save must finish before changing file bindings"};
+                            "save must finish before changing file paths"};
   }
   const auto current = coordinator.GetView();
   if (const auto* error = std::get_if<CoordinatorError>(&current))
     return *error;
   if (std::get<DocumentView>(current).projectToken != token) {
     return CoordinatorError{CoordinatorErrorCode::stale_project,
-                            "file bindings belong to a stale project"};
+                            "file paths belong to a stale project"};
   }
-  const bool sameProject = bound && this->token == token;
+  const bool sameProject = hasProjectFiles && this->token == token;
   if (sameProject) {
     if (!CompatibleDocumentFiles(this->files, files)) {
       return CoordinatorError{CoordinatorErrorCode::operation_failed,
@@ -720,8 +506,8 @@ OperationResult<std::monostate> PersistenceService::State::Bind(
   this->files = std::move(files);
   this->token = token;
   this->newTrajectories = std::move(newTrajectories);
-  failedDuringBacklog.clear();
-  bound = true;
+  failedAt.clear();
+  hasProjectFiles = true;
   std::weak_ptr<State> weakState = shared_from_this();
   const auto subscription =
       coordinator.Subscribe([weakState](const DocumentEvent&) {
@@ -736,7 +522,7 @@ OperationResult<std::monostate> PersistenceService::State::Bind(
   return std::monostate{};
 }
 
-OperationResult<std::monostate> PersistenceService::Bind(
+OperationResult<std::monostate> PersistenceService::UseProjectFiles(
     DocumentFiles files, ProjectToken token,
     std::set<std::string> newTrajectories) {
   state_->RequireExecutorContext();
@@ -744,30 +530,27 @@ OperationResult<std::monostate> PersistenceService::Bind(
   if (const auto* error = std::get_if<CoordinatorError>(&current)) {
     return *error;
   }
-  const auto& binding = std::get<std::optional<DocumentFiles>>(current);
-  if (!binding || binding->project != files.project ||
-      binding->variables != files.variables ||
-      binding->trajectories != files.trajectories) {
+  const auto& projectFiles = std::get<std::optional<DocumentFiles>>(current);
+  if (!projectFiles || projectFiles->project != files.project ||
+      projectFiles->variables != files.variables ||
+      projectFiles->trajectories != files.trajectories) {
     return CoordinatorError{
         CoordinatorErrorCode::operation_failed,
-        "persistence bindings must match the coordinator's project files"};
+        "persistence file paths must match the coordinator's project files"};
   }
-  return state_->Bind(std::move(files), token, std::move(newTrajectories));
+  return state_->UseProjectFiles(std::move(files), token,
+                                 std::move(newTrajectories));
 }
 
 OperationResult<std::monostate> PersistenceService::Retry() {
   state_->RequireExecutorContext();
-  if (!state_->accepting || state_->quiescing || !state_->bound) {
+  if (!state_->accepting || state_->quiescing || !state_->hasProjectFiles) {
     return CoordinatorError{CoordinatorErrorCode::operation_failed,
-                            "persistence service is not bound to a project"};
+                            "persistence service has no project file paths"};
   }
   state_->pending = true;
   state_->forceNext = true;
-  state_->failedDuringBacklog.clear();
-  if (!state_->Schedule()) {
-    return CoordinatorError{CoordinatorErrorCode::operation_failed,
-                            "filesystem admission is full; retrying"};
-  }
+  state_->Schedule();
   return std::monostate{};
 }
 
@@ -778,6 +561,7 @@ void PersistenceService::Quiesce() {
   state_->forceNext = false;
 }
 
+// Register one flush completion and force the next batch to retry failures.
 void PersistenceService::BeginFlush(
     std::function<void(OperationResult<std::monostate>)> completion) {
   state_->RequireExecutorContext();
@@ -790,7 +574,6 @@ void PersistenceService::BeginFlush(
   state_->flushError.reset();
   state_->pending = true;
   state_->forceNext = true;
-  state_->failedDuringBacklog.clear();
   try {
     state_->Schedule();
   } catch (...) {
@@ -821,7 +604,7 @@ coro::task<OperationResult<std::monostate>> PersistenceService::FlushAsync() {
 
 OperationResult<std::monostate> PersistenceService::Shutdown() {
   state_->RequireExecutorContext();
-  if (state_->activeSaves != 0 || state_->flushCompletion) {
+  if (state_->inFlight || state_->flushCompletion) {
     return CoordinatorError{CoordinatorErrorCode::file_work_in_progress,
                             "save must finish before persistence shutdown"};
   }
@@ -839,7 +622,7 @@ OperationResult<std::monostate> PersistenceService::Shutdown() {
   if (const auto* error = std::get_if<CoordinatorError>(&result))
     return *error;
   state_->accepting = false;
-  state_->bound = false;
+  state_->hasProjectFiles = false;
   return std::monostate{};
 }
 

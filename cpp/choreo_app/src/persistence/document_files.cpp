@@ -34,6 +34,7 @@
 namespace choreo::document::persistence {
 namespace {
 
+// Compare lexically normalized absolute paths, case-insensitively on Windows.
 bool SameAbsolutePath(const std::filesystem::path& left,
                       const std::filesystem::path& right) {
   const auto leftPath = std::filesystem::absolute(left).lexically_normal();
@@ -60,6 +61,7 @@ struct PathLess {
 
 using FileIdentity = std::tuple<std::uint64_t, std::uint64_t, std::uint64_t>;
 
+// Compare the evaluated trajectory values, including their absence.
 bool SameTrajectoryValues(const Document& left, const Document& right,
                           const std::string& id) {
   const auto* a = left.evaluation.trajectoryValues.find(id);
@@ -67,6 +69,7 @@ bool SameTrajectoryValues(const Document& left, const Document& right,
   return a && b ? *a == *b : a == b;
 }
 
+// Return the filesystem identity of an existing path when it can be read.
 std::optional<FileIdentity> Identity(const std::filesystem::path& path) {
 #if defined(_WIN32)
   const auto handle = CreateFileW(
@@ -93,6 +96,8 @@ std::optional<FileIdentity> Identity(const std::filesystem::path& path) {
 #endif
 }
 
+// Reject empty paths and duplicate normalized paths or existing file
+// identities.
 void ValidatePaths(const DocumentFiles& files) {
   std::vector<std::filesystem::path> paths{files.project, files.variables};
   for (const auto& [id, path] : files.trajectories) {
@@ -133,6 +138,7 @@ void ValidatePaths(const DocumentFiles& files) {
   }
 }
 
+// Read the entire file as bytes and report open or read failures.
 std::string ReadFile(const std::filesystem::path& path) {
   std::ifstream input{path, std::ios::binary};
   if (!input) {
@@ -146,6 +152,7 @@ std::string ReadFile(const std::filesystem::path& path) {
   return result;
 }
 
+// Compare contents only for a regular file with exactly one hard link.
 bool AlreadyContains(const std::filesystem::path& path,
                      const std::string& content) {
   // Skipping a write cannot detect replacement-permission failures, and, like
@@ -177,6 +184,7 @@ bool AlreadyContains(const std::filesystem::path& path,
   return input.peek() == std::char_traits<char>::eof() && !input.bad();
 }
 
+// Check that selected trajectories are serialized and new IDs are selected.
 void ValidateSaveSet(const SerializedDocument& serialized,
                      const SaveSet& saveSet) {
   for (const auto& id : saveSet.trajectories) {
@@ -305,6 +313,7 @@ DocumentContent DeserializeDocument(const SerializedDocument& serialized) {
 DocumentPersistence::SavedFile::SavedFile(std::string content)
     : content{std::move(content)} {}
 
+// Parse saved JSON on first comparison and reuse the parsed value.
 const wpi::util::json& DocumentPersistence::SavedFile::Parsed() const {
   if (!parsed) {
     parsed = wpi::util::json::parse_or_throw(content);
@@ -312,6 +321,8 @@ const wpi::util::json& DocumentPersistence::SavedFile::Parsed() const {
   return *parsed;
 }
 
+// Switch the dirty-query cache to a snapshot, retaining trajectory entries
+// whose trajectory object and evaluated values are unchanged.
 void DocumentPersistence::ObserveSnapshot(
     const std::shared_ptr<const Document>& snapshot) const {
   if (!snapshot) {
@@ -527,6 +538,8 @@ void SaveFile(const std::filesystem::path& path, const std::string& content,
 
 namespace {
 
+// Attempt selected writes in variables, project, then trajectory order;
+// collect each standard exception without skipping subsequent files.
 SaveResult WriteSerializedSet(const DocumentFiles& files,
                               const SerializedDocument& serialized,
                               const SaveSet& saveSet) {
@@ -571,6 +584,8 @@ SaveResult SaveSerializedSet(const DocumentFiles& files,
   return WriteSerializedSet(files, serialized, saveSet);
 }
 
+// Reuse cached serialization for the same snapshot or unchanged trajectory
+// values, write the complete file set, and update baselines from the outcomes.
 SaveResult DocumentPersistence::SaveFiles(
     const std::shared_ptr<const Document>& snapshot, const DocumentFiles& files,
     const std::set<std::string>& newTrajectories) {

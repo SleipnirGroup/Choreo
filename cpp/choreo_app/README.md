@@ -57,19 +57,18 @@ Subscribers receive an explicit status reset for the new token. Store callbacks
 only enqueue notifications; listeners run later in the executor context and
 should remain short.
 
-Application-owned filesystem work uses shared lifecycle coordination. Ordinary
-autosaves and pending deletions can run independently through logical-file
-actors. Structural workspace intents are ordered separately from file work:
-they wait for earlier work on affected trajectories, while unrelated files can
-proceed. Lifecycle barriers drain earlier admitted file work.
-At most 1,024 structural intents and independent file operations may be
-outstanding; further admissions fail explicitly. Lifecycle transitions and
-internal drain barriers remain available. A multi-file operation submits at
-most 1,024 of its file requests to actors at a time.
-Operations revalidate their project and bindings, perform preparation on a
-worker, and apply outcomes in the executor context. Project lifetime changes and coordinator shutdown
-reject outstanding work. File-binding changes are published separately and
-existing file paths cannot be rebound in the same project lifetime. The queue
+Application-owned filesystem operations share one FIFO and one background
+worker. An operation retains its place across worker phases and executor
+continuations; even unrelated file operations wait for earlier work. Autosave
+requests are coalesced and capture the latest snapshot when their turn starts.
+Operations revalidate their project and file paths, perform filesystem work and
+serialization on the worker, and apply outcomes in the executor context.
+The event loop remains responsive while filesystem work is blocked.
+The FIFO has no fixed admission limit; autosaves are coalesced, but accepted
+workspace operations can accumulate while a filesystem operation is blocked.
+Project lifetime changes and coordinator shutdown
+reject outstanding work. File-path changes are published separately and
+existing file paths cannot be reassigned in the same project lifetime. The queue
 and executor must outlive the coordinator and services attached to them.
 
 Shutdown stops accepting work, invalidates the project token, removes
@@ -92,8 +91,8 @@ The separately built `choreo::wpilib_executor` target supplies
 `choreo::wpi_async::LoopExecutor`; the server and document services share its
 WPILib loop. Reusable worker and coroutine utilities live in `choreo::async`,
 separate from the atomic-file utilities in `choreo::utils`.
-The runtime owns a filesystem queue, its worker pool, and its file actors, shared by workspace and
-persistence. Workspace file bindings are
+The runtime owns a filesystem queue and its single worker, shared by workspace and
+persistence. Workspace file paths are
 published through the coordinator; the persistence service subscribes rather
 than being called directly by the workspace service.
 
@@ -124,7 +123,7 @@ saved, closed with explicit discard, or discarded using `Stop(true)`; otherwise
 shutdown is rejected without stopping the runtime. It stops API ingress, drains
 accepted service-owned operations while document services are still available,
 shuts down the workspace for new requests, waits for accepted workspace work,
-quiesces document changes, and flushes the latest bound snapshot before
+quiesces document changes, and flushes the latest snapshot with file paths before
 stopping the worker, coordinator, and event loop. `Stop(true)` still attempts
 to flush a disk-backed project. Stop other application task producers first.
 After a failed flush is reported, correct the problem and call `Stop()` again,
@@ -449,25 +448,20 @@ For example:
   serialize writes and apply outcomes in physical write order.
 - A trajectory save is not blocked by a project or variables save failure.
   Files can reflect different revisions after a partial save.
-- `PersistenceService` binds project files, observes document changes, and
-  submits ordinary file saves independently to long-running actors keyed by
-  project token and logical file identity. Each actor coalesces consecutive
-  pending autosaves; unrelated actors can write in parallel across snapshots.
-  If filesystem admission is full, the affected save or deletion reports a
-  failure, remains dirty or pending, and is retried when capacity returns.
-  An actual filesystem failure is not repeatedly retried by that backlog.
-  Structural workspace intents have their own ordered admission; affected
-  file work remains ordered while unrelated saves may proceed, including
-  during preparation. Lifecycle barriers drain accepted file work. New
-  trajectory creates wait for pending deletions to prevent conflicting
-  identities from racing on a path.
+- `PersistenceService` uses project file paths, observes document changes, and
+  coalesces save requests into batches on the shared FIFO. Each batch captures
+  the latest snapshot when it starts and attempts selected files independently.
+  A failed file remains dirty or pending; it is retried after a new snapshot
+  or an explicit retry, rather than repeatedly retrying the same failure.
+  Lifecycle barriers drain accepted work. New trajectory creates wait for
+  pending deletions to prevent conflicting identities from racing on a path.
   It posts per-file running, success, and failure statuses and applies exact
   serialized outcomes in the executor context. A newer edit is saved after an
   older completion; a failure remains visible and can be retried with
   `Retry()`. New-trajectory exclusive creation remains selected until it
-  succeeds. The runtime binds files automatically through workspace events;
-  an explicit `Bind()` must match the coordinator's existing file binding.
-  After quiescing, `FlushAsync()` awaits the latest bound snapshot; critical
+  succeeds. The runtime supplies file paths through workspace events;
+  an explicit `UseProjectFiles()` must match the coordinator's existing paths.
+  After quiescing, `FlushAsync()` awaits the latest snapshot with paths; critical
   flushes are not cancelled.
   The queue must outlive the service and accepted save completions.
 - When retrying after partial success, update the `newTrajectories` set to
@@ -502,9 +496,8 @@ For example:
   deletion failures.
 - `workspace::WorkspaceService` composes open, replacement, reload, close,
   create, and trajectory file operations with `DocumentCoordinator`. Reads and
-  preparation use the same filesystem worker pool as creates, saves, and
-  deletes, which use logical-file actors. Completion is posted back to the
-  executor context.
+  preparation, creates, saves, and deletes use the same filesystem worker.
+  Completion is posted back to the executor context.
   Filesystem operations and close return tasks; in-memory
   project creation returns its result synchronously. An accepted first save or
   trajectory change continues and publishes its terminal status if its caller
@@ -519,15 +512,15 @@ For example:
   Explicit file maps must also include every adjacent trajectory found during
   discovery.
   Trajectory creation and deletion first update the document and file
-  bindings and return after that in-memory commit. Workspace status events
+  paths and return after that in-memory commit. Workspace status events
   report the later file outcome; edits remain disabled until the initial file
   attempt completes, including when it fails. File failures are retained for
   persistence retry; failed new-file creation never overwrites an existing
   file. New creates wait for all pending trajectory deletions. Undo cancels a
   pending deletion if it restores that trajectory before the file is removed.
   Use `WorkspaceService::Undo()` and `Redo()` for disk-backed projects so
-  structural history changes also restore or delete files. A previously bound
-  trajectory reuses its path; one removed before first save uses its name in
+  structural history changes also restore or delete files. A trajectory with a
+  previous path reuses it; one removed before first save uses its name in
   the project directory, with collisions reported instead of overwritten.
   Structural undo and redo follow the same completion and edit-freeze
   contract. Project transitions wait for accepted work and reject new
@@ -544,8 +537,8 @@ For example:
   after the previous project is closed. Edit its trajectories through the
   coordinator; no trajectory files are needed.
   `SaveInMemoryProject()` explicitly creates the first project, variables, and
-  trajectory files without replacing existing files. It binds the exact saved
-  snapshot, and autosave persists any newer edits after binding. During that
+  trajectory files without replacing existing files. It records the exact saved
+  snapshot and file paths, and autosave persists any newer edits. During that
   first save, trajectory additions and removals and undo/redo are rejected
   until the file mappings are established; other edits remain available.
   `DocumentView` exposes these restrictions, and the workspace `first-save`

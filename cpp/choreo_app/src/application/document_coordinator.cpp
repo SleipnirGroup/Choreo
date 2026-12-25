@@ -400,17 +400,19 @@ DocumentCoordinator::ValidateWorkspaceCompletion(
   if (!persistence::CompatibleDocumentFiles(*state_->projectFiles, files) ||
       document.trajectories.size() != files.trajectories.size()) {
     return CoordinatorError{CoordinatorErrorCode::operation_failed,
-                            "workspace bindings do not match the document"};
+                            "workspace file paths do not match the document"};
   }
   for (const auto& [id, trajectory] : document.trajectories) {
     if (!files.trajectories.contains(id)) {
       return CoordinatorError{CoordinatorErrorCode::operation_failed,
-                              "workspace bindings omit a trajectory"};
+                              "workspace file paths omit a trajectory"};
     }
   }
   return std::monostate{};
 }
 
+// Commit a workspace edit and install its file mappings and pending changes
+// whenever the document revision advances, including notification failures.
 OperationResult<DocumentView> DocumentCoordinator::CompleteWorkspaceEdit(
     DocumentContent document, persistence::DocumentFiles files,
     std::uint64_t expectedRevision, ProjectToken expectedProjectToken) {
@@ -428,14 +430,14 @@ OperationResult<DocumentView> DocumentCoordinator::CompleteWorkspaceEdit(
       return Commit(std::move(document), expectedRevision);
     } catch (...) {
       if (state_->session.Revision() != expectedRevision) {
-        ApplyWorkspaceBindings(files, pending);
+        ApplyWorkspaceFilePaths(files, pending);
         state_->executor.PostReserved(std::move(delivery));
       }
       throw;
     }
   }();
   if (state_->session.Revision() != expectedRevision) {
-    ApplyWorkspaceBindings(files, pending);
+    ApplyWorkspaceFilePaths(files, pending);
     state_->executor.PostReserved(std::move(delivery));
   }
   if (std::holds_alternative<DocumentView>(committed)) {
@@ -444,6 +446,8 @@ OperationResult<DocumentView> DocumentCoordinator::CompleteWorkspaceEdit(
   return committed;
 }
 
+// Apply a previewed history change and install its file mappings and pending
+// changes whenever the document revision advances.
 OperationResult<DocumentView> DocumentCoordinator::CompleteWorkspaceHistory(
     bool redo, persistence::DocumentFiles files, std::uint64_t expectedRevision,
     ProjectToken expectedProjectToken) {
@@ -471,14 +475,14 @@ OperationResult<DocumentView> DocumentCoordinator::CompleteWorkspaceHistory(
       return redo ? Redo() : Undo();
     } catch (...) {
       if (state_->session.Revision() != expectedRevision) {
-        ApplyWorkspaceBindings(files, pending);
+        ApplyWorkspaceFilePaths(files, pending);
         state_->executor.PostReserved(std::move(delivery));
       }
       throw;
     }
   }();
   if (state_->session.Revision() != expectedRevision) {
-    ApplyWorkspaceBindings(files, pending);
+    ApplyWorkspaceFilePaths(files, pending);
     state_->executor.PostReserved(std::move(delivery));
   }
   if (std::holds_alternative<DocumentView>(applied)) {
@@ -487,6 +491,9 @@ OperationResult<DocumentView> DocumentCoordinator::CompleteWorkspaceHistory(
   return applied;
 }
 
+// Reconcile the current and target mappings with pending work. Removing a
+// pending create cancels it; restoring a pending deletion at the same path
+// cancels the deletion.
 PendingTrajectoryFiles DocumentCoordinator::PrepareTrajectoryFiles(
     const persistence::DocumentFiles& files) const {
   auto pending = state_->pendingTrajectoryFiles;
@@ -509,7 +516,9 @@ PendingTrajectoryFiles DocumentCoordinator::PrepareTrajectoryFiles(
   return pending;
 }
 
-void DocumentCoordinator::ApplyWorkspaceBindings(
+// Install trajectory paths and pending changes after a workspace commit,
+// forgetting saved baselines for trajectories no longer present.
+void DocumentCoordinator::ApplyWorkspaceFilePaths(
     persistence::DocumentFiles& files,
     PendingTrajectoryFiles& pending) noexcept {
   static_assert(
@@ -591,14 +600,13 @@ OperationResult<std::monostate> DocumentCoordinator::SetProjectFiles(
   }
   if (state_->projectToken != expectedProjectToken) {
     return CoordinatorError{CoordinatorErrorCode::stale_project,
-                            "file bindings belong to a stale project"};
+                            "file paths belong to a stale project"};
   }
   if (state_->filesystemQueue && state_->filesystemQueue->Busy() &&
       !state_->filesystemQueue->InOperationCallback() &&
       !state_->applyingWorkspaceChange) {
-    return CoordinatorError{
-        CoordinatorErrorCode::file_work_in_progress,
-        "file bindings cannot change during filesystem work"};
+    return CoordinatorError{CoordinatorErrorCode::file_work_in_progress,
+                            "file paths cannot change during filesystem work"};
   }
   if (state_->projectFiles &&
       !persistence::CompatibleDocumentFiles(*state_->projectFiles, files)) {
@@ -689,7 +697,7 @@ std::uint64_t DocumentCoordinator::SubscribeProjectFiles(
     ProjectFilesListener listener) {
   RequireExecutorContext();
   if (!state_->accepting.load() || !listener) {
-    throw std::invalid_argument("file bindings require an active coordinator");
+    throw std::invalid_argument("file paths require an active coordinator");
   }
   const auto id = state_->nextProjectFilesListenerId++;
   state_->projectFilesListeners.emplace(id, std::move(listener));
@@ -708,7 +716,7 @@ OperationResult<std::monostate> DocumentCoordinator::UnsubscribeProjectFiles(
   }
   if (state_->projectFilesListeners.erase(id) == 0) {
     return CoordinatorError{CoordinatorErrorCode::subscription_not_found,
-                            "file-binding subscription was not found"};
+                            "file-path subscription was not found"};
   }
   return std::monostate{};
 }

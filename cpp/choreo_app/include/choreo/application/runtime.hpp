@@ -37,9 +37,9 @@ class ApplicationRuntime {
   document::application::SequentialExecutor& Executor() noexcept;
 
   void Start();
-  // The application must successfully Stop before destruction. An unbound
-  // project requires an explicit save or discard. After a reported save
-  // failure, passing true permits shutdown even if a retry fails.
+  // The application must successfully Stop before destruction. A project
+  // without file paths requires an explicit save or discard. After a reported
+  // save failure, passing true permits shutdown even if a retry fails.
   void Stop(bool discardUnsaved = false);
   bool IsRunning() const noexcept;
 

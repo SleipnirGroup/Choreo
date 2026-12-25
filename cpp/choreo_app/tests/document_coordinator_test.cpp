@@ -23,7 +23,6 @@
 #include <vector>
 
 #include "../src/coroutine_queue.hpp"
-#include "../src/logical_file_actors.hpp"
 #include "choreo/async/callback.hpp"
 #include "choreo/async/task_scope.hpp"
 #include "choreo/document/document_workspace.hpp"
@@ -188,265 +187,6 @@ class ManualExecutor final : public SequentialExecutor {
 
 thread_local const ManualExecutor* ManualExecutor::current_ = nullptr;
 
-void TestLogicalFileActors() {
-  using namespace choreo::document::filesystem;
-  using namespace std::chrono_literals;
-  ManualExecutor executor;
-  std::unique_ptr<LogicalFileActors> actors;
-  std::exception_ptr actorError;
-  std::vector<std::string> completed;
-  std::promise<void> started;
-  auto startedFuture = started.get_future();
-  std::promise<void> release;
-  auto gate = release.get_future().share();
-  bool activeRetirementRejected = false;
-  const LogicalFile first{{}, LogicalFileKind::trajectory, "first"};
-  const LogicalFile second{{}, LogicalFileKind::trajectory, "second"};
-  const auto pumpUntil = [&](const auto& predicate) {
-    for (int i = 0; i < 3000 && !predicate(); ++i) {
-      executor.RunAll();
-      std::this_thread::sleep_for(1ms);
-    }
-    executor.RunAll();
-    return predicate();
-  };
-  const auto completion = [&](std::string name) {
-    return [&, name = std::move(name)](FileOperationResult result,
-                                       std::exception_ptr error) {
-      Require(executor.IsCurrent(), "file completion ran outside executor");
-      if (error) {
-        completed.push_back(name + ":error");
-      } else if (result == FileOperationResult::superseded) {
-        completed.push_back(name + ":superseded");
-      } else {
-        completed.push_back(name);
-      }
-    };
-  };
-  executor.Post([&] {
-    actors = std::make_unique<LogicalFileActors>(
-        executor, 2, 64, [&](std::exception_ptr error) { actorError = error; });
-    actors->Submit(
-        first, false,
-        [&] {
-          started.set_value();
-          if (gate.wait_for(10s) != std::future_status::ready) {
-            throw std::runtime_error("file worker gate timed out");
-          }
-        },
-        completion("first"));
-  });
-  executor.RunAll();
-  Require(pumpUntil([&] {
-            return startedFuture.wait_for(0s) == std::future_status::ready;
-          }),
-          "first file operation did not start");
-  executor.Post([&] {
-    try {
-      actors->RetireProject({});
-    } catch (const std::logic_error&) {
-      activeRetirementRejected = true;
-    }
-    actors->Submit(first, true, [] {}, completion("old"));
-    actors->Submit(first, true, [] {}, completion("new"));
-    actors->Submit(first, false, [] {}, completion("delete"));
-    actors->Submit(first, true, [] {}, completion("after-delete"));
-    actors->Submit(first, false,
-                   [] { throw std::runtime_error("intentional"); },
-                   completion("failure"));
-    actors->Submit(second, true, [] {}, completion("second"));
-  });
-  executor.RunAll();
-  const bool parallel = pumpUntil([&] {
-    return std::find(completed.begin(), completed.end(), "second") !=
-           completed.end();
-  });
-  release.set_value();
-  Require(parallel, "unrelated file did not run in parallel");
-  Require(pumpUntil([&] { return completed.size() == 7; }),
-          "file operations did not drain");
-  Require(completed == std::vector<std::string>{
-                           "old:superseded", "second", "first", "new",
-                           "delete", "after-delete", "failure:error"} &&
-              !actorError,
-          "file operation ordering, coalescing, or failure was incorrect");
-  executor.Post([&] {
-    actors->RetireProject({});
-    actors->Submit(first, false, [] {}, completion("after-retire"));
-  });
-  executor.RunAll();
-  Require(activeRetirementRejected &&
-              pumpUntil([&] { return completed.size() == 8; }) &&
-              completed.back() == "after-retire",
-          "actor retirement lost or interrupted file work");
-  executor.Post([&] {
-    actors->Submit(first, false, [] {},
-                   [&](FileOperationResult, std::exception_ptr error) {
-                     Require(!error, "file work failed before retirement");
-                     actors->RetireProject({});
-                     actors->Submit(first, false, [] {},
-                                    completion("recreated-in-callback"));
-                   });
-  });
-  executor.RunAll();
-  Require(pumpUntil([&] { return completed.size() == 9; }) &&
-              completed.back() == "recreated-in-callback",
-          "actor could not retire during completion");
-  std::optional<coro::task<void>> joined;
-  executor.Post([&] {
-    actors->Close();
-    joined.emplace(actors->Join());
-    joined->resume();
-  });
-  executor.RunAll();
-  Require(pumpUntil([&] { return joined->is_ready(); }),
-          "file actor shutdown did not finish");
-  joined->promise().result();
-  actors->JoinWorkers();
-  executor.Post([&] {
-    joined.reset();
-    actors.reset();
-  });
-  executor.RunAll();
-}
-
-void TestLogicalFileAdmissionAndClose() {
-  using namespace choreo::document::filesystem;
-  using namespace std::chrono_literals;
-  ManualExecutor executor;
-  std::unique_ptr<LogicalFileActors> actors;
-  std::optional<coro::task<void>> joined;
-  std::exception_ptr actorError;
-  std::promise<void> started;
-  auto startedFuture = started.get_future();
-  std::promise<void> release;
-  auto gate = release.get_future().share();
-  std::promise<void> prepared;
-  auto preparedFuture = prepared.get_future();
-  std::vector<std::string> completed;
-  bool rejected = false;
-  executor.Post([&] {
-    actors = std::make_unique<LogicalFileActors>(
-        executor, 2, 1, [&](std::exception_ptr error) { actorError = error; });
-    actors->Submit(
-        {{}, LogicalFileKind::project, {}}, false,
-        [&] {
-          started.set_value();
-          if (gate.wait_for(10s) != std::future_status::ready) {
-            throw std::runtime_error("file worker gate timed out");
-          }
-          throw std::runtime_error("intentional");
-        },
-        [&](FileOperationResult, std::exception_ptr error) {
-          completed.push_back(error ? "failed" : "unexpected");
-        });
-    actors->Submit(
-        {{}, LogicalFileKind::variables, {}}, false, [] {},
-        [&](FileOperationResult, std::exception_ptr error) {
-          completed.push_back(error ? "unexpected" : "saved");
-        });
-  });
-  executor.RunAll();
-  for (int i = 0; i < 3000 &&
-                  startedFuture.wait_for(0s) != std::future_status::ready;
-       ++i) {
-    executor.RunAll();
-    std::this_thread::sleep_for(1ms);
-  }
-  const bool firstStarted =
-      startedFuture.wait_for(0s) == std::future_status::ready;
-  executor.Post([&] {
-    actors->PostWorker([&] { prepared.set_value(); });
-    actors->Close();
-    try {
-      actors->Submit({{}, LogicalFileKind::project, {}}, false, [] {},
-                     [](FileOperationResult, std::exception_ptr) {});
-    } catch (const std::invalid_argument&) {
-      rejected = true;
-    }
-    joined.emplace(actors->Join());
-    joined->resume();
-  });
-  executor.RunAll();
-  release.set_value();
-  for (int i = 0; i < 3000 && !joined->is_ready(); ++i) {
-    executor.RunAll();
-    std::this_thread::sleep_for(1ms);
-  }
-  executor.RunAll();
-  Require(firstStarted && joined->is_ready() && rejected && !actorError &&
-              preparedFuture.wait_for(0s) == std::future_status::ready &&
-              completed == std::vector<std::string>{"failed", "saved"},
-          "file admission or close lost accepted work");
-  joined->promise().result();
-  actors->JoinWorkers();
-  executor.Post([&] {
-    joined.reset();
-    actors.reset();
-  });
-  executor.RunAll();
-}
-
-void TestFileActorBatchAdmissionWindow() {
-  using namespace choreo::document::filesystem;
-  using namespace std::chrono_literals;
-  ManualExecutor executor;
-  std::unique_ptr<LogicalFileActors> actors;
-  std::shared_ptr<FileActorBatch> batch;
-  std::shared_ptr<FileActorBatch> completed;
-  std::optional<coro::task<void>> joined;
-  std::exception_ptr actorError;
-  std::promise<void> release;
-  const auto gate = release.get_future().share();
-  executor.Post([&] {
-    actors = std::make_unique<LogicalFileActors>(
-        executor, 2, 64, [&](std::exception_ptr error) { actorError = error; });
-    std::vector<FileActorRequest> requests;
-    for (std::size_t i = 0; i < 1025; ++i) {
-      requests.push_back(
-          {{{}, LogicalFileKind::trajectory, std::to_string(i)}, false,
-           [gate] { gate.wait(); }});
-    }
-    batch = SubmitFileBatch(*actors, std::move(requests), [&](auto result) {
-      completed = std::get<std::shared_ptr<FileActorBatch>>(std::move(result));
-    });
-    Require(batch->next == 1024 && batch->inFlight == 1024 && !completed,
-            "file batch exceeded its admission window");
-  });
-  executor.RunAll();
-  release.set_value();
-  for (int i = 0; i < 3000 && !completed; ++i) {
-    executor.RunAll();
-    std::this_thread::sleep_for(1ms);
-  }
-  executor.RunAll();
-  Require(completed && completed->outcomes.size() == 1025 &&
-              std::none_of(completed->outcomes.begin(),
-                           completed->outcomes.end(),
-                           [](const auto& outcome) { return outcome.error; }) &&
-              !actorError,
-          "bounded file batch did not drain all accepted requests");
-  executor.Post([&] {
-    actors->Close();
-    joined.emplace(actors->Join());
-    joined->resume();
-  });
-  for (int i = 0; i < 3000 && (!joined || !joined->is_ready()); ++i) {
-    executor.RunAll();
-    std::this_thread::sleep_for(1ms);
-  }
-  Require(joined && joined->is_ready(), "file batch actors did not stop");
-  joined->promise().result();
-  actors->JoinWorkers();
-  executor.Post([&] {
-    joined.reset();
-    batch.reset();
-    completed.reset();
-    actors.reset();
-  });
-  executor.RunAll();
-}
-
 template <typename Result, typename Callback>
 coro::task<void> CaptureWorkspaceResult(coro::task<Result> task,
                                         Callback callback) {
@@ -590,33 +330,88 @@ void TestServiceOperations() {
 }
 
 class QueueFixture {
+  struct HeldOperation {
+    std::promise<void> started;
+    std::future<void> startedFuture{started.get_future()};
+    std::promise<void> release;
+    std::shared_future<void> gate{release.get_future().share()};
+    bool released = false;
+    bool completed = false;
+  };
+
  public:
   explicit QueueFixture(ManualExecutor& executor)
-      : executor_{executor},
-        queue{executor},
-        gate_{release_.get_future().share()} {}
+      : executor_{executor}, queue{executor} {}
 
-  void Hold() {
-    queue.Enqueue([this] {
-      queue.RunPhase([gate = gate_] { gate.wait(); },
-                     [this](std::exception_ptr error) {
-                       Require(!error, "held filesystem operation failed");
-                       completed_ = true;
-                     });
+  void Hold(std::function<void()> onStart = {},
+            std::function<void()> onWorker = {},
+            std::function<void()> onCompletion = {}) {
+    auto held = std::make_shared<HeldOperation>();
+    holds_.push_back(held);
+    queue.Enqueue([this, held, onStart = std::move(onStart),
+                   onWorker = std::move(onWorker),
+                   onCompletion = std::move(onCompletion)] {
+      if (onStart) {
+        onStart();
+      }
+      queue.RunPhase(
+          [held, onWorker = std::move(onWorker)] {
+            if (onWorker) {
+              onWorker();
+            }
+            held->started.set_value();
+            held->gate.wait();
+          },
+          [held,
+           onCompletion = std::move(onCompletion)](std::exception_ptr error) {
+            Require(!error, "held filesystem operation failed");
+            if (onCompletion) {
+              onCompletion();
+            }
+            held->completed = true;
+          });
     });
   }
 
-  void Release() {
-    release_.set_value();
-    for (int i = 0; i < 3000 && !completed_; ++i) {
+  bool WaitUntilStarted() {
+    const auto held = NextUnreleased();
+    if (!held) {
+      return false;
+    }
+    for (int i = 0;
+         i < 3000 && held->startedFuture.wait_for(std::chrono::milliseconds{
+                         0}) != std::future_status::ready;
+         ++i) {
       executor_.RunAll();
       std::this_thread::sleep_for(std::chrono::milliseconds{1});
     }
     executor_.RunAll();
-    Require(completed_, "held filesystem operation did not complete");
+    return held->startedFuture.wait_for(std::chrono::milliseconds{0}) ==
+           std::future_status::ready;
+  }
+
+  bool Completed() const noexcept { return holds_.back()->completed; }
+
+  void Release() {
+    const auto held = NextUnreleased();
+    Require(static_cast<bool>(held), "no held filesystem operation to release");
+    held->released = true;
+    held->release.set_value();
+    for (int i = 0; i < 3000 && !held->completed; ++i) {
+      executor_.RunAll();
+      std::this_thread::sleep_for(std::chrono::milliseconds{1});
+    }
+    executor_.RunAll();
+    Require(held->completed, "held filesystem operation did not complete");
   }
 
   ~QueueFixture() {
+    for (const auto& held : holds_) {
+      if (!held->released) {
+        held->released = true;
+        held->release.set_value();
+      }
+    }
     executor_.Post([&] { queue.Shutdown(); });
     bool busy = true;
     for (int i = 0; i < 3000 && busy; ++i) {
@@ -630,257 +425,65 @@ class QueueFixture {
     queue.WaitForWorker();
   }
 
+ private:
+  std::shared_ptr<HeldOperation> NextUnreleased() const {
+    const auto found =
+        std::find_if(holds_.begin(), holds_.end(),
+                     [](const auto& held) { return !held->released; });
+    return found == holds_.end() ? nullptr : *found;
+  }
+
+ public:
   ManualExecutor& executor_;
   filesystem::FilesystemQueue queue;
-  std::promise<void> release_;
-  std::shared_future<void> gate_;
-  bool completed_ = false;
+  std::vector<std::shared_ptr<HeldOperation>> holds_;
 };
 
-void TestFileWorkLifecycleBarrier() {
+void TestFilesystemQueueSerializesBlockedWorker() {
   ManualExecutor executor;
   QueueFixture filesystem{executor};
   std::vector<std::string> events;
-  filesystem::FilesystemQueue::FileCompletion first;
-  filesystem::FilesystemQueue::FileCompletion second;
-  filesystem::FilesystemQueue::FileCompletion after;
+  std::atomic_bool workerOffExecutor{false};
+  bool secondStarted = false;
+  bool eventLoopResponsive = false;
+  bool workerStillBusy = false;
   executor.Post([&] {
-    filesystem.queue.EnqueueFileWork(
-        {{}, filesystem::LogicalFileKind::project, {}}, [&](auto completion) {
-          first = std::move(completion);
-          events.emplace_back("first");
-        });
-    filesystem.queue.EnqueueFileWork(
-        {{}, filesystem::LogicalFileKind::variables, {}}, [&](auto completion) {
-          second = std::move(completion);
-          events.emplace_back("second");
-        });
-    filesystem.queue.Enqueue([&] { events.emplace_back("barrier"); });
-    filesystem.queue.EnqueueFileWork(
-        {{}, filesystem::LogicalFileKind::project, {}}, [&](auto completion) {
-          after = std::move(completion);
-          events.emplace_back("after");
-        });
-    Require(events == std::vector<std::string>{"first", "second"},
-            "independent file work was serialized or crossed the barrier");
-    first([&] {
-      Require(filesystem.queue.InOperationCallback(),
-              "file completion lacked its coordinator context");
-      events.emplace_back("first-done");
-    });
-    bool duplicateRejected = false;
-    try {
-      first([] {});
-    } catch (const std::logic_error&) {
-      duplicateRejected = true;
-    }
-    Require(duplicateRejected && filesystem.queue.Busy(),
-            "duplicate file completion consumed another operation");
-    Require(events.back() == "first-done",
-            "lifecycle barrier started before all files finished");
-    second([&] { events.emplace_back("second-done"); });
-    Require(
-        events == std::vector<std::string>{"first", "second", "first-done",
-                                           "second-done", "barrier", "after"},
-        "file work did not resume after its lifecycle barrier");
-    after([&] { events.emplace_back("after-done"); });
-    filesystem.queue.EnqueueFileWork(
-        {{}, filesystem::LogicalFileKind::project, {}}, [](auto completion) {
-          completion(
-              [] { throw std::runtime_error("injected completion failure"); });
-        });
-    Require(!filesystem.queue.Busy(),
-            "a failing synchronous completion corrupted file work accounting");
-  });
-  executor.RunAll();
-}
-
-void TestFilesystemAdmissionLimit() {
-  ManualExecutor executor;
-  QueueFixture filesystem{executor};
-  std::size_t completed = 0;
-  bool fileRejected = false;
-  bool intentRejected = false;
-  bool retried = false;
-  executor.Post([&] {
-    filesystem.Hold();
-    for (std::size_t i = 0; i < 1024; ++i) {
-      filesystem.queue.EnqueueFileWork(
-          {{}, filesystem::LogicalFileKind::project, {}}, [&](auto finish) {
-            finish([&] { ++completed; });
-          });
-    }
-    try {
-      filesystem.queue.EnqueueFileWork(
-          {{}, filesystem::LogicalFileKind::project, {}}, [](auto) {});
-    } catch (const filesystem::FilesystemQueueFull&) {
-      fileRejected = true;
-    }
-    try {
-      filesystem.queue.Enqueue([] {},
-                               filesystem::OperationPurpose::trajectory_change);
-    } catch (const filesystem::FilesystemQueueFull&) {
-      intentRejected = true;
-    }
-    filesystem.queue.WhenAdmissionAvailable([&] {
-      retried = true;
-      filesystem.queue.EnqueueFileWork(
-          {{}, filesystem::LogicalFileKind::project, {}}, [&](auto finish) {
-            finish([&] { ++completed; });
-          });
+    filesystem.Hold([&] { events.emplace_back("first-start"); },
+                    [&] {
+                      workerOffExecutor.store(!executor.IsCurrent());
+                      events.emplace_back("first-work");
+                    },
+                    [&] { events.emplace_back("first-complete"); });
+    filesystem.queue.Enqueue([&] {
+      secondStarted = true;
+      events.emplace_back("second-start");
     });
   });
   executor.RunAll();
-  Require(fileRejected && intentRejected && !retried && completed == 0,
-          "filesystem admission did not reject at the limit");
+  const bool workerReachedGate = filesystem.WaitUntilStarted();
+  executor.Post([&] {
+    eventLoopResponsive = true;
+    workerStillBusy = filesystem.queue.Busy();
+    events.emplace_back("event-loop");
+  });
+  executor.RunAll();
+  const bool secondWaited =
+      !secondStarted && eventLoopResponsive && workerStillBusy;
   filesystem.Release();
-  Require(retried && completed == 1025,
-          "filesystem admission did not drain and retry accepted work");
-}
-
-void TestWorkspaceAllowsUnrelatedFileWork() {
-  using namespace std::chrono_literals;
-  ManualExecutor executor;
-  QueueFixture filesystem{executor};
-  std::promise<void> release;
-  auto gate = release.get_future().share();
-  std::vector<std::string> events;
-  filesystem::FilesystemQueue::FileCompletion blocked;
-  filesystem::FilesystemQueue::FileCompletion project;
-  filesystem::FilesystemQueue::FileCompletion other;
-  filesystem::FilesystemQueue::FileCompletion after;
-  executor.Post([&] {
-    filesystem.queue.Enqueue(
-        [&] {
-          filesystem.queue.RunPhase([gate] { gate.wait(); },
-                                    [&](std::exception_ptr error) {
-                                      Require(!error, "workspace phase failed");
-                                      events.emplace_back("workspace-done");
-                                    });
-        },
-        filesystem::OperationPurpose::trajectory_change, {"blocked"});
-    filesystem.queue.EnqueueFileWork(
-        {{}, filesystem::LogicalFileKind::trajectory, "blocked"},
-        [&](auto completion) {
-          blocked = std::move(completion);
-          events.emplace_back("blocked");
-        });
-    filesystem.queue.EnqueueFileWork(
-        {{}, filesystem::LogicalFileKind::project, {}}, [&](auto completion) {
-          Require(filesystem.queue.InOperationCallback() &&
-                      filesystem.queue.CurrentPurpose() ==
-                          filesystem::OperationPurpose::general,
-                  "independent file work inherited workspace authority");
-          project = std::move(completion);
-          events.emplace_back("project");
-        });
-    filesystem.queue.EnqueueFileWork(
-        {{}, filesystem::LogicalFileKind::trajectory, "other"},
-        [&](auto completion) {
-          other = std::move(completion);
-          events.emplace_back("other");
-        });
-    filesystem.queue.Enqueue([&] { events.emplace_back("barrier"); });
-    filesystem.queue.EnqueueFileWork(
-        {{}, filesystem::LogicalFileKind::variables, {}}, [&](auto completion) {
-          after = std::move(completion);
-          events.emplace_back("after");
-        });
-    Require(events == std::vector<std::string>{"project", "other"},
-            "workspace did not admit only unrelated work before the barrier");
-    other([] {});
-    Require(!blocked && !after,
-            "workspace allowed conflicting work or crossed a barrier");
-  });
-  executor.RunAll();
-  release.set_value();
-  for (int i = 0; i < 3000 && !blocked; ++i) {
+  bool queueIdle = false;
+  for (int i = 0; i < 3000 && !queueIdle; ++i) {
+    executor.Post([&] { queueIdle = !filesystem.queue.Busy(); });
     executor.RunAll();
-    std::this_thread::sleep_for(1ms);
+    std::this_thread::sleep_for(std::chrono::milliseconds{1});
   }
   executor.RunAll();
-  Require(blocked &&
-              events == std::vector<std::string>{"project", "other",
-                                                 "workspace-done", "blocked"},
-          "conflicting file work did not wait for workspace completion");
-  executor.Post([&] {
-    blocked([] {});
-    Require(!after && events.back() == "blocked",
-            "workspace barrier overtook concurrent file work");
-    project([] {});
-    Require(
-        after && events == std::vector<std::string>{"project", "other",
-                                                    "workspace-done", "blocked",
-                                                    "barrier", "after"},
-        "later file work crossed the workspace barrier");
-    after([] {});
-  });
-  executor.RunAll();
-}
-
-void TestStructuralIntentsAndFileAdmission() {
-  ManualExecutor executor;
-  QueueFixture filesystem{executor};
-  std::vector<std::string> events;
-  filesystem::FilesystemQueue::FileCompletion first;
-  filesystem::FilesystemQueue::FileCompletion project;
-  filesystem::FilesystemQueue::FileCompletion unrelated;
-  filesystem::FilesystemQueue::FileCompletion later;
-  filesystem::FilesystemQueue::FileCompletion after;
-  executor.Post([&] {
-    filesystem.queue.EnqueueFileWork(
-        {{}, filesystem::LogicalFileKind::trajectory, "changed"},
-        [&](auto completion) {
-          first = std::move(completion);
-          events.emplace_back("first");
-        });
-    filesystem.queue.EnqueueFileWork(
-        {{}, filesystem::LogicalFileKind::project, {}}, [&](auto completion) {
-          project = std::move(completion);
-          events.emplace_back("project");
-        });
-    filesystem.queue.Enqueue([&] { events.emplace_back("structural-1"); },
-                             filesystem::OperationPurpose::trajectory_change,
-                             {"changed"});
-    filesystem.queue.Enqueue([&] { events.emplace_back("structural-2"); },
-                             filesystem::OperationPurpose::history_transition,
-                             {"another"});
-    filesystem.queue.EnqueueFileWork(
-        {{}, filesystem::LogicalFileKind::trajectory, "changed"},
-        [&](auto completion) {
-          later = std::move(completion);
-          events.emplace_back("later");
-        });
-    filesystem.queue.EnqueueFileWork(
-        {{}, filesystem::LogicalFileKind::trajectory, "unrelated"},
-        [&](auto completion) {
-          unrelated = std::move(completion);
-          events.emplace_back("unrelated");
-        });
-    filesystem.queue.Enqueue([&] { events.emplace_back("barrier"); });
-    filesystem.queue.EnqueueFileWork(
-        {{}, filesystem::LogicalFileKind::variables, {}}, [&](auto completion) {
-          after = std::move(completion);
-          events.emplace_back("after");
-        });
-    Require(events == std::vector<std::string>{"first", "project", "unrelated"},
-            "queued structural work blocked unrelated file admission");
-    first([&] { events.emplace_back("first-done"); });
-    Require(events == std::vector<std::string>{"first", "project", "unrelated",
-                                               "first-done", "structural-1",
-                                               "later", "structural-2"},
-            "structural intents did not respect conflicting file order");
-    Require(!after, "lifecycle barrier overtook accepted file work");
-    later([] {});
-    project([] {});
-    Require(!after, "lifecycle barrier did not wait for unrelated file work");
-    unrelated([] {});
-    Require(after && events[events.size() - 2] == "barrier" &&
-                events.back() == "after",
-            "lifecycle barrier did not drain before admitting later work");
-    after([] {});
-  });
-  executor.RunAll();
+  const bool fifo = events == std::vector<std::string>{
+                                  "first-start", "first-work", "event-loop",
+                                  "first-complete", "second-start"};
+  Require(workerReachedGate && workerOffExecutor.load() && secondWaited &&
+              secondStarted && queueIdle && fifo,
+          "filesystem worker did not preserve FIFO while leaving the event "
+          "loop responsive");
 }
 
 struct ScopeEvent {
@@ -1349,197 +952,6 @@ void TestCoroutineQueueLifecycle() {
               events == std::vector<std::string>{"start", "nested", "resumed",
                                                  "error", "next"},
           "coroutine queue lost ordering, executor affinity, or an error");
-}
-
-coro::task<void> RunDeferredQueueCoroutine(
-    filesystem::detail::CoroutineOperation& operation,
-    filesystem::FilesystemQueue& queue, std::vector<std::string>& events) {
-  events.emplace_back("start");
-  co_await operation.Defer();
-  Require(queue.InOperationCallback() &&
-              queue.CurrentPurpose() ==
-                  filesystem::OperationPurpose::history_transition,
-          "deferred continuation lost operation context");
-  events.emplace_back("first");
-  const auto error = co_await operation.OnWorker([] {});
-  if (error) {
-    std::rethrow_exception(error);
-  }
-  events.emplace_back("worker");
-  co_await operation.Defer();
-  Require(queue.InOperationCallback(),
-          "second deferred continuation lost operation context");
-  events.emplace_back("second");
-}
-
-void TestCoroutineQueueDeferredOrdering() {
-  ManualExecutor executor;
-  QueueFixture filesystem{executor};
-  std::vector<std::string> events;
-  bool done = false;
-  bool foreignContinuationRejected = false;
-  bool newOperationRejected = false;
-  executor.Post([&] {
-    filesystem::detail::CoroutineOperation::Enqueue(
-        filesystem.queue, executor,
-        filesystem::OperationPurpose::history_transition,
-        [&](auto& operation) {
-          return RunDeferredQueueCoroutine(operation, filesystem.queue, events);
-        },
-        [](std::exception_ptr error) { std::rethrow_exception(error); });
-    filesystem.queue.Enqueue([&] {
-      events.emplace_back("next");
-      done = true;
-    });
-    executor.Post([&] {
-      Require(filesystem.queue.Busy() && filesystem.queue.FreezesChanges() &&
-                  !filesystem.queue.InOperationCallback(),
-              "suspended operation lost queue ownership or leaked context");
-      try {
-        filesystem.queue.ContinueOperation(std::make_shared<int>(0), [] {});
-      } catch (const std::logic_error&) {
-        foreignContinuationRejected = true;
-      }
-      filesystem.queue.Shutdown();
-      try {
-        filesystem.queue.Enqueue([] {});
-      } catch (const std::logic_error&) {
-        newOperationRejected = true;
-      }
-      events.emplace_back("observer");
-    });
-  });
-  executor.RunAll();
-  for (int i = 0; i < 3000 && !done; ++i) {
-    executor.RunAll();
-    std::this_thread::sleep_for(std::chrono::milliseconds{1});
-  }
-  executor.RunAll();
-  Require(done && foreignContinuationRejected && newOperationRejected &&
-              events == std::vector<std::string>{"start", "first", "observer",
-                                                 "worker", "second", "next"},
-          "deferred coroutine did not retain whole-operation ordering");
-}
-
-coro::task<void> FailDeferredQueueCoroutine(
-    filesystem::detail::CoroutineOperation& operation,
-    ManualExecutor& executor) {
-  executor.FailNextExecutorPosts(1);
-  co_await operation.Defer();
-  throw std::runtime_error("failed post resumed coroutine");
-}
-
-void TestCoroutineQueueDeferredPostFailure() {
-  ManualExecutor executor;
-  QueueFixture filesystem{executor};
-  bool errorReported = false;
-  bool nextStarted = false;
-  executor.Post([&] {
-    filesystem::detail::CoroutineOperation::Enqueue(
-        filesystem.queue, executor, filesystem::OperationPurpose::general,
-        [&](auto& operation) {
-          return FailDeferredQueueCoroutine(operation, executor);
-        },
-        [&](std::exception_ptr error) {
-          try {
-            std::rethrow_exception(error);
-          } catch (const std::runtime_error& exception) {
-            errorReported = std::string{exception.what()} ==
-                            "injected executor post failure";
-          }
-        });
-    filesystem.queue.Enqueue([&] { nextStarted = true; });
-  });
-  executor.RunAll();
-  Require(errorReported && nextStarted,
-          "failed deferred post did not release and report the operation");
-}
-
-coro::task<void> RunCallbackQueueCoroutine(
-    filesystem::detail::CoroutineOperation& operation,
-    filesystem::FilesystemQueue& queue, std::stop_token stop,
-    IntCallback::Completion& completion, std::vector<std::string>& events) {
-  auto result = co_await operation.OnCallback<int>(
-      stop, [&](auto callback) { completion = std::move(callback); });
-  Require(queue.InOperationCallback() && queue.FreezesChanges(),
-          "callback did not restore its filesystem operation context");
-  if (const auto* value = std::get_if<int>(&result)) {
-    events.push_back("value:" + std::to_string(*value));
-  } else if (std::holds_alternative<choreo::async::CallbackCancelled>(result)) {
-    events.emplace_back("cancelled");
-  } else {
-    std::rethrow_exception(
-        std::get<choreo::async::CallbackFailure>(result).Error());
-  }
-}
-
-void TestCoroutineQueueCallbackOrdering() {
-  for (bool cancel : {false, true}) {
-    ManualExecutor executor;
-    QueueFixture filesystem{executor};
-    std::stop_source stop;
-    IntCallback::Completion completion;
-    std::vector<std::string> events;
-    executor.Post([&] {
-      filesystem::detail::CoroutineOperation::Enqueue(
-          filesystem.queue, executor,
-          filesystem::OperationPurpose::history_transition,
-          [&](auto& operation) {
-            return RunCallbackQueueCoroutine(operation, filesystem.queue,
-                                             stop.get_token(), completion,
-                                             events);
-          },
-          [](std::exception_ptr error) { std::rethrow_exception(error); });
-      filesystem.queue.Enqueue([&] { events.emplace_back("next"); });
-    });
-    executor.RunAll();
-    Require(completion && filesystem.queue.HasPendingWork() && events.empty(),
-            "callback suspension did not retain the filesystem operation");
-    if (cancel) {
-      stop.request_stop();
-    } else {
-      std::thread worker{[&] {
-        completion(42);
-        completion(43);
-      }};
-      worker.join();
-    }
-    executor.RunAll();
-    completion(44);
-    executor.RunAll();
-    Require(events == (cancel ? std::vector<std::string>{"cancelled", "next"}
-                              : std::vector<std::string>{"value:42", "next"}),
-            "callback did not preserve filesystem operation ordering");
-  }
-}
-
-void TestFilesystemQueueRetainedOwner() {
-  ManualExecutor executor;
-  QueueFixture filesystem{executor};
-  std::weak_ptr<int> weakOwner;
-  bool nextStarted = false;
-  executor.Post([&] {
-    filesystem.queue.Enqueue([&] {
-      auto owner = std::make_shared<int>(42);
-      weakOwner = owner;
-      filesystem.queue.RetainOperation(owner);
-    });
-    filesystem.queue.Enqueue([&] { nextStarted = true; });
-  });
-  executor.RunAll();
-  Require(
-      !weakOwner.expired() && !nextStarted && filesystem.queue.HasPendingWork(),
-      "queue did not retain the suspended operation owner");
-  executor.Post([&] {
-    auto owner = weakOwner.lock();
-    Require(static_cast<bool>(owner), "retained operation owner expired");
-    filesystem.queue.ContinueOperation(
-        owner, [&] { filesystem.queue.ReleaseOperation(owner); });
-  });
-  executor.RunAll();
-  Require(
-      nextStarted && weakOwner.expired() && !filesystem.queue.HasPendingWork(),
-      "queue did not release its owner after operation completion");
 }
 
 void TestFilesystemQueuePhases() {
@@ -2356,13 +1768,13 @@ void TestTrajectoryCompletionAfterCommitFailure() {
           "could not open trajectory completion project");
 
   std::optional<workspace::WorkspaceOperationResult<std::monostate>> result;
-  int bindingNotifications = 0;
+  int filePathNotifications = 0;
   executor.Post([&] {
     coordinator.SubscribeProjectFiles(
-        [&](const ProjectFilesEvent&) { ++bindingNotifications; });
+        [&](const ProjectFilesEvent&) { ++filePathNotifications; });
   });
   executor.RunAll();
-  bindingNotifications = 0;
+  filePathNotifications = 0;
   executor.Post([&] {
     StartWorkspaceTask(executor,
                        service->DeleteTrajectory(files, kTestTrajectoryUuid),
@@ -2385,13 +1797,14 @@ void TestTrajectoryCompletionAfterCommitFailure() {
   bool consistent = false;
   executor.Post([&] {
     const auto view = std::get<DocumentView>(coordinator.GetView());
-    const auto binding = std::get<std::optional<persistence::DocumentFiles>>(
-        coordinator.GetProjectFiles());
+    const auto projectFiles =
+        std::get<std::optional<persistence::DocumentFiles>>(
+            coordinator.GetProjectFiles());
     const auto pending = std::get<PendingTrajectoryFiles>(
         coordinator.GetPendingTrajectoryFiles(view.projectToken));
     consistent = !view.snapshot->trajectories.find(kTestTrajectoryUuid) &&
-                 binding &&
-                 !binding->trajectories.contains(kTestTrajectoryUuid) &&
+                 projectFiles &&
+                 !projectFiles->trajectories.contains(kTestTrajectoryUuid) &&
                  pending.remove.empty();
     Require(std::holds_alternative<std::monostate>(service->Shutdown()),
             "workspace did not shut down");
@@ -2399,9 +1812,9 @@ void TestTrajectoryCompletionAfterCommitFailure() {
   executor.RunAll();
   service->WaitForWorkers();
   Require(
-      consistent && bindingNotifications == 1 &&
+      consistent && filePathNotifications == 1 &&
           !std::filesystem::exists(files.trajectories.at(kTestTrajectoryUuid)),
-      "failed document notification lost the file-binding notification");
+      "failed document notification lost the file-path notification");
   service.reset();
   std::filesystem::remove(files.project);
   std::filesystem::remove(files.variables);
@@ -2441,7 +1854,7 @@ void TestRejectedTrajectoryChangeDoesNotWrite() {
     const auto view = std::get<DocumentView>(opened);
     Require(std::holds_alternative<std::monostate>(
                 coordinator.SetProjectFiles(files, view.projectToken)),
-            "could not bind trajectory rejection test project");
+            "could not set file paths for trajectory rejection test project");
     service = std::make_unique<workspace::WorkspaceService>(
         coordinator, executor, filesystem.queue);
     auto trajectory = initial.trajectories.at(kTestTrajectoryUuid);
@@ -2491,7 +1904,7 @@ void TestRejectedTrajectoryChangeDoesNotWrite() {
   std::filesystem::remove(root);
 }
 
-void TestWorkspaceDeletionAllowsProjectSave() {
+void TestWorkspaceDeletionWaitsForSerializedWorker() {
   const auto root =
       std::filesystem::temp_directory_path() /
       ("choreo-workspace-concurrency-" +
@@ -2510,15 +1923,10 @@ void TestWorkspaceDeletionAllowsProjectSave() {
   ManualExecutor executor;
   QueueFixture filesystem{executor};
   DocumentCoordinator coordinator{initial, executor};
-  std::unique_ptr<persistence::PersistenceService> persistenceService;
   std::unique_ptr<workspace::WorkspaceService> workspaceService;
-  std::promise<void> blocked;
-  auto blockedFuture = blocked.get_future();
-  std::promise<void> release;
-  auto gate = release.get_future().share();
   std::optional<workspace::WorkspaceOperationResult<std::monostate>> deletion;
-  bool projectSaved = false;
-  bool editsFrozen = false;
+  bool eventLoopResponsive = false;
+  bool trajectoryStillPresent = false;
   executor.Post([&] {
     const auto token =
         std::get<DocumentView>(coordinator.GetView()).projectToken;
@@ -2526,175 +1934,59 @@ void TestWorkspaceDeletionAllowsProjectSave() {
         coordinator.ReplaceProject(initial, serialized, token));
     Require(std::holds_alternative<std::monostate>(
                 coordinator.SetProjectFiles(files, view.projectToken)),
-            "could not bind workspace concurrency project");
-    coordinator.SubscribeStatus([&](const ServiceStatusEvent& event) {
-      if (event.status && event.status->service == ServiceKind::persistence &&
-          event.status->operationId == "project" &&
-          event.status->state == ServiceStatusState::succeeded) {
-        projectSaved = true;
-      }
-    });
-    persistenceService = std::make_unique<persistence::PersistenceService>(
-        coordinator, executor, filesystem.queue);
+            "could not set file paths for workspace concurrency project");
     workspaceService = std::make_unique<workspace::WorkspaceService>(
         coordinator, executor, filesystem.queue);
-    Require(std::holds_alternative<std::monostate>(
-                persistenceService->Bind(files, view.projectToken)),
-            "could not bind workspace concurrency persistence");
-    filesystem.queue.FileActors().Submit(
-        {view.projectToken, filesystem::LogicalFileKind::trajectory,
-         kTestTrajectoryUuid},
-        false,
-        [&] {
-          blocked.set_value();
-          gate.wait();
-        },
-        [](filesystem::FileOperationResult, std::exception_ptr error) {
-          Require(!error, "trajectory actor blocker failed");
-        });
+    filesystem.Hold();
+  });
+  executor.RunAll();
+  const bool workerBlocked = filesystem.WaitUntilStarted();
+  executor.Post([&] {
     StartWorkspaceTask(
         executor,
         workspaceService->DeleteTrajectory(files, kTestTrajectoryUuid),
         [&](auto result) { deletion = std::move(result); });
+    eventLoopResponsive = true;
+    trajectoryStillPresent =
+        std::get<DocumentView>(coordinator.GetView())
+            .snapshot->trajectories.find(kTestTrajectoryUuid) != nullptr;
   });
   executor.RunAll();
-  const bool actorBlocked = blockedFuture.wait_for(std::chrono::seconds{3}) ==
-                            std::future_status::ready;
-  bool savedDuringDeletion = false;
-  for (int i = 0; i < 3000 && !savedDuringDeletion; ++i) {
-    executor.Post([&] {
-      const auto view = std::get<DocumentView>(coordinator.GetView());
-      const auto pending = std::get<PendingTrajectoryFiles>(
-          coordinator.GetPendingTrajectoryFiles(view.projectToken));
-      savedDuringDeletion = pending.remove.contains(kTestTrajectoryUuid) &&
-                            projectSaved && deletion.has_value() &&
-                            std::holds_alternative<std::monostate>(*deletion);
-      editsFrozen = !view.canEdit;
-    });
-    executor.RunAll();
-    std::this_thread::sleep_for(std::chrono::milliseconds{1});
-  }
-  release.set_value();
-  bool fileAttemptFinished = false;
-  for (int i = 0; i < 3000 && !fileAttemptFinished; ++i) {
-    executor.Post(
-        [&] { fileAttemptFinished = !filesystem.queue.FreezesChanges(); });
+  const bool deletionWaited =
+      eventLoopResponsive && trajectoryStillPresent && !deletion;
+  filesystem.Release();
+  for (int i = 0; i < 3000 && !deletion; ++i) {
     executor.RunAll();
     std::this_thread::sleep_for(std::chrono::milliseconds{1});
   }
   executor.RunAll();
+  bool queueIdle = false;
+  for (int i = 0; i < 3000 && !queueIdle; ++i) {
+    executor.Post([&] { queueIdle = !filesystem.queue.Busy(); });
+    executor.RunAll();
+    std::this_thread::sleep_for(std::chrono::milliseconds{1});
+  }
+  Require(workerBlocked && deletionWaited && deletion &&
+              std::holds_alternative<std::monostate>(*deletion) && queueIdle,
+          "workspace deletion did not finish after the blocked worker");
   const bool deletionSucceeded =
-      fileAttemptFinished && deletion &&
-      std::holds_alternative<std::monostate>(*deletion) &&
+      deletion && std::holds_alternative<std::monostate>(*deletion) &&
       !std::filesystem::exists(files.trajectories.at(kTestTrajectoryUuid));
   executor.Post([&] {
     Require(
         std::holds_alternative<std::monostate>(workspaceService->Shutdown()),
         "workspace did not shut down");
-    persistenceService->Quiesce();
   });
   executor.RunAll();
   workspaceService->WaitForWorkers();
-  executor.Post([&] {
-    Require(
-        std::holds_alternative<std::monostate>(persistenceService->Shutdown()),
-        "persistence did not shut down");
-  });
-  executor.RunAll();
   workspaceService.reset();
-  persistenceService.reset();
   std::filesystem::remove(files.trajectories.at(kTestTrajectoryUuid));
   std::filesystem::remove(files.project);
   std::filesystem::remove(files.variables);
   std::filesystem::remove(root);
-  Require(actorBlocked && savedDuringDeletion && editsFrozen,
-          "workspace did not return early while keeping edits frozen");
-  Require(deletionSucceeded, "workspace deletion did not finish");
-}
-
-void TestWorkspaceDeletionWaitsOnlyForAffectedFile() {
-  const auto root =
-      std::filesystem::temp_directory_path() /
-      ("choreo-workspace-admission-" +
-       std::to_string(
-           std::chrono::steady_clock::now().time_since_epoch().count()));
-  Require(std::filesystem::create_directory(root),
-          "workspace admission directory already exists");
-  persistence::DocumentFiles files{root / "project.chor",
-                                   {{kTestTrajectoryUuid, root / "route.traj"}},
-                                   root / "variables.chex"};
-  auto initial = MakeTestDocument();
-  session::DocumentStore source{initial};
-  const auto serialized = persistence::SerializeDocument(*source.Snapshot());
-  workspace::CreateProjectFiles(files, serialized);
-
-  ManualExecutor executor;
-  QueueFixture filesystem{executor};
-  DocumentCoordinator coordinator{initial, executor};
-  std::unique_ptr<workspace::WorkspaceService> service;
-  filesystem::FilesystemQueue::FileCompletion trajectory;
-  filesystem::FilesystemQueue::FileCompletion project;
-  std::optional<workspace::WorkspaceOperationResult<std::monostate>> deletion;
-  bool retainedBeforeCompletion = false;
-  executor.Post([&] {
-    const auto token =
-        std::get<DocumentView>(coordinator.GetView()).projectToken;
-    const auto view = std::get<DocumentView>(
-        coordinator.ReplaceProject(initial, serialized, token));
-    Require(std::holds_alternative<std::monostate>(
-                coordinator.SetProjectFiles(files, view.projectToken)),
-            "could not bind workspace admission project");
-    service = std::make_unique<workspace::WorkspaceService>(
-        coordinator, executor, filesystem.queue);
-    filesystem.queue.EnqueueFileWork(
-        {view.projectToken, filesystem::LogicalFileKind::trajectory,
-         kTestTrajectoryUuid},
-        [&](auto completion) { trajectory = std::move(completion); });
-    filesystem.queue.EnqueueFileWork(
-        {view.projectToken, filesystem::LogicalFileKind::project, {}},
-        [&](auto completion) { project = std::move(completion); });
-    StartWorkspaceTask(executor,
-                       service->DeleteTrajectory(files, kTestTrajectoryUuid),
-                       [&](auto result) { deletion = std::move(result); });
-  });
-  executor.RunAll();
-  executor.Post([&] {
-    const auto view = std::get<DocumentView>(coordinator.GetView());
-    retainedBeforeCompletion =
-        view.snapshot->trajectories.find(kTestTrajectoryUuid) && !deletion;
-    trajectory([] {});
-  });
-  executor.RunAll();
-  for (int i = 0; i < 3000 && !deletion; ++i) {
-    executor.RunAll();
-    std::this_thread::sleep_for(std::chrono::milliseconds{1});
-  }
-  const bool committedWhileProjectBusy =
-      deletion && std::holds_alternative<std::monostate>(*deletion);
-  executor.Post([&] { project([] {}); });
-  executor.RunAll();
-  bool finished = false;
-  for (int i = 0; i < 3000 && !finished; ++i) {
-    executor.Post([&] { finished = !filesystem.queue.FreezesChanges(); });
-    executor.RunAll();
-    std::this_thread::sleep_for(std::chrono::milliseconds{1});
-  }
-  executor.Post([&] {
-    Require(std::holds_alternative<std::monostate>(service->Shutdown()),
-            "workspace did not shut down");
-  });
-  executor.RunAll();
-  service->WaitForWorkers();
-  service.reset();
-  const bool removed =
-      !std::filesystem::exists(files.trajectories.at(kTestTrajectoryUuid));
-  std::filesystem::remove(files.trajectories.at(kTestTrajectoryUuid));
-  std::filesystem::remove(files.project);
-  std::filesystem::remove(files.variables);
-  std::filesystem::remove(root);
-  Require(retainedBeforeCompletion && committedWhileProjectBusy && finished &&
-              removed,
-          "workspace did not order the affected file independently");
+  Require(
+      deletionSucceeded,
+      "workspace did not serialize deletion behind blocked filesystem work");
 }
 
 void TestWorkspaceCreateWaitsForPendingDeletions() {
@@ -2731,7 +2023,7 @@ void TestWorkspaceCreateWaitsForPendingDeletions() {
         coordinator.ReplaceProject(initial, serialized, token));
     Require(std::holds_alternative<std::monostate>(
                 coordinator.SetProjectFiles(files, view.projectToken)),
-            "could not bind pending deletion project");
+            "could not set file paths for pending deletion project");
     coordinator.SubscribeStatus(
         [&](const ServiceStatusEvent& event) { statuses.push_back(event); });
     persistenceService = std::make_unique<persistence::PersistenceService>(
@@ -2739,8 +2031,8 @@ void TestWorkspaceCreateWaitsForPendingDeletions() {
     workspaceService = std::make_unique<workspace::WorkspaceService>(
         coordinator, executor, filesystem.queue);
     Require(std::holds_alternative<std::monostate>(
-                persistenceService->Bind(files, view.projectToken)),
-            "could not bind pending deletion persistence");
+                persistenceService->UseProjectFiles(files, view.projectToken)),
+            "could not set file paths for pending deletion persistence");
   });
   executor.RunAll();
   const auto waitFor = [&](const auto& predicate) {
@@ -2876,7 +2168,7 @@ void TestFailedTrajectoryDeletionRetryAndUndo() {
     const auto view = std::get<DocumentView>(opened);
     Require(std::holds_alternative<std::monostate>(
                 coordinator.SetProjectFiles(files, view.projectToken)),
-            "could not bind deletion retry project");
+            "could not set file paths for deletion retry project");
     coordinator.SubscribeStatus(
         [&](const ServiceStatusEvent& event) { statuses.push_back(event); });
     persistenceService = std::make_unique<persistence::PersistenceService>(
@@ -2884,8 +2176,8 @@ void TestFailedTrajectoryDeletionRetryAndUndo() {
     workspaceService = std::make_unique<workspace::WorkspaceService>(
         coordinator, executor, filesystem.queue);
     Require(std::holds_alternative<std::monostate>(
-                persistenceService->Bind(files, view.projectToken)),
-            "could not bind deletion retry persistence");
+                persistenceService->UseProjectFiles(files, view.projectToken)),
+            "could not set file paths for deletion retry persistence");
   });
   executor.RunAll();
   const auto waitFor = [&](const auto& predicate) {
@@ -3004,23 +2296,9 @@ void TestFailedTrajectoryDeletionRetryAndUndo() {
       "failed redo deletion was not reported after the in-memory commit");
   std::filesystem::remove(trajectoryFile);
   std::filesystem::rename(backup, trajectoryFile);
-  std::promise<void> deleteBlocked;
-  auto deleteBlockedFuture = deleteBlocked.get_future();
-  std::promise<void> releaseDelete;
-  auto deleteGate = releaseDelete.get_future().share();
   executor.Post([&] {
     auto view = std::get<DocumentView>(coordinator.GetView());
-    filesystem.queue.FileActors().Submit(
-        {view.projectToken, filesystem::LogicalFileKind::trajectory,
-         kTestTrajectoryUuid},
-        false,
-        [&] {
-          deleteBlocked.set_value();
-          deleteGate.wait();
-        },
-        [](filesystem::FileOperationResult, std::exception_ptr error) {
-          Require(!error, "deletion actor blocker failed");
-        });
+    filesystem.Hold();
     Require(std::holds_alternative<std::monostate>(persistenceService->Retry()),
             "could not retry deleting trajectory");
     auto changed = static_cast<DocumentContent>(*view.snapshot);
@@ -3030,11 +2308,16 @@ void TestFailedTrajectoryDeletionRetryAndUndo() {
             "could not edit variables during pending deletion");
   });
   executor.RunAll();
-  const bool deleteStarted =
-      deleteBlockedFuture.wait_for(std::chrono::seconds{3}) ==
-      std::future_status::ready;
+  const bool deleteStarted = filesystem.WaitUntilStarted();
   bool variablesSaved = false;
-  const bool savedWhileBlocked = waitFor([&] {
+  executor.Post([&] {
+    variablesSaved =
+        !std::get<DocumentView>(coordinator.GetView()).dirty.variables;
+  });
+  executor.RunAll();
+  const bool variablesWaited = !variablesSaved;
+  filesystem.Release();
+  const bool variablesSavedAfterRelease = waitFor([&] {
     executor.Post([&] {
       variablesSaved =
           !std::get<DocumentView>(coordinator.GetView()).dirty.variables;
@@ -3042,23 +2325,23 @@ void TestFailedTrajectoryDeletionRetryAndUndo() {
     executor.RunAll();
     return variablesSaved;
   });
-  releaseDelete.set_value();
-  Require(deleteStarted && savedWhileBlocked,
-          "pending deletion blocked an unrelated variables save");
   bool deletionComplete = false;
-  Require(waitFor([&] {
+  Require(variablesSavedAfterRelease && waitFor([&] {
             executor.Post([&] {
               const auto view = std::get<DocumentView>(coordinator.GetView());
               const auto pending = std::get<PendingTrajectoryFiles>(
                   coordinator.GetPendingTrajectoryFiles(view.projectToken));
               deletionComplete =
                   !view.dirty.project && pending.remove.empty() &&
+                  !view.dirty.variables &&
                   !view.snapshot->trajectories.find(kTestTrajectoryUuid);
             });
             executor.RunAll();
             return deletionComplete && !std::filesystem::exists(trajectoryFile);
           }),
           "failed deletion did not complete on retry");
+  Require(deleteStarted && variablesWaited,
+          "filesystem operations did not wait behind the blocked worker");
   executor.Post([&] {
     Require(
         std::holds_alternative<std::monostate>(workspaceService->Shutdown()),
@@ -3117,14 +2400,14 @@ void TestProjectTransitionWaitsForAcceptedSaves(bool replace, bool failSave) {
     auto view = std::get<DocumentView>(opened);
     Require(std::holds_alternative<std::monostate>(
                 coordinator.SetProjectFiles(files, view.projectToken)),
-            "could not bind close save project");
+            "could not set file paths for close save project");
     persistenceService = std::make_unique<persistence::PersistenceService>(
         coordinator, executor, filesystem.queue);
     workspaceService = std::make_unique<workspace::WorkspaceService>(
         coordinator, executor, filesystem.queue);
     Require(std::holds_alternative<std::monostate>(
-                persistenceService->Bind(files, view.projectToken)),
-            "could not bind close save persistence");
+                persistenceService->UseProjectFiles(files, view.projectToken)),
+            "could not set file paths for close save persistence");
     coordinator.SubscribeStatus([&](const ServiceStatusEvent& event) {
       if (secondEditAccepted || !event.status ||
           event.status->operationId != "project" ||
@@ -3405,7 +2688,7 @@ void TestAbandonedTransitionRetries(bool replace) {
     token = view.projectToken;
     Require(std::holds_alternative<std::monostate>(
                 coordinator.SetProjectFiles(files, token)),
-            "could not bind abandoned transition project");
+            "could not set file paths for abandoned transition project");
     service = std::make_unique<workspace::WorkspaceService>(
         coordinator, executor, filesystem.queue);
     filesystem.Hold();
@@ -3419,11 +2702,7 @@ void TestAbandonedTransitionRetries(bool replace) {
   });
   executor.RunAll();
   executor.Post([&] {
-    filesystem.queue.EnqueueFileWork(
-        {token, filesystem::LogicalFileKind::project, {}}, [&](auto finish) {
-          followup = true;
-          finish([] {});
-        });
+    filesystem.queue.Enqueue([&] { followup = true; });
     close.reset();
     replacement.reset();
     filesystem.queue.AfterProjectTransition(
@@ -3588,25 +2867,26 @@ void TestFileWorkCompletionOrdering() {
     const auto token =
         std::get<DocumentView>(coordinator.GetView()).projectToken;
     coordinator.SubscribeProjectFiles(
-        [&](const ProjectFilesEvent&) { events.emplace_back("bindings"); });
+        [&](const ProjectFilesEvent&) { events.emplace_back("file paths"); });
     filesystem.queue.Enqueue([&] {
       persistence::DocumentFiles files{"project.chor", {}, "variables.chex"};
       Require(std::holds_alternative<std::monostate>(
                   coordinator.SetProjectFiles(files, token)),
-              "could not apply bindings during file-work completion");
+              "could not apply file paths during file-work completion");
       filesystem.queue.Enqueue([&] {
         const auto files = coordinator.GetProjectFiles();
-        const auto* binding =
+        const auto* projectFiles =
             std::get_if<std::optional<persistence::DocumentFiles>>(&files);
-        Require(binding && *binding, "next operation observed stale bindings");
+        Require(projectFiles && *projectFiles,
+                "next operation observed stale file paths");
         events.emplace_back("next");
       });
     });
   });
   executor.RunAll();
   Require(events.size() == 2 && events.front() == "next" &&
-              events.back() == "bindings",
-          "queued operation did not observe applied bindings");
+              events.back() == "file paths",
+          "queued operation did not observe applied file paths");
 }
 
 Trajectory MakeGeneratedForView(const DocumentView& view);
@@ -3622,15 +2902,15 @@ coro::task<void> CaptureFlush(
   }
 }
 
-void TestIndependentPersistenceAndUndo() {
+void TestSerializedPersistenceAndRevert() {
   using namespace std::chrono_literals;
   const auto root =
       std::filesystem::temp_directory_path() /
-      ("choreo-independent-persistence-" +
+      ("choreo-serialized-persistence-" +
        std::to_string(
            std::chrono::steady_clock::now().time_since_epoch().count()));
   Require(std::filesystem::create_directory(root),
-          "independent persistence test directory already exists");
+          "serialized persistence test directory already exists");
   persistence::DocumentFiles files{root / "project.chor",
                                    {{kTestTrajectoryUuid, root / "route.traj"}},
                                    root / "variables.chex"};
@@ -3644,11 +2924,6 @@ void TestIndependentPersistenceAndUndo() {
   QueueFixture filesystem{executor};
   DocumentCoordinator coordinator{initial, executor};
   std::unique_ptr<persistence::PersistenceService> service;
-  std::promise<void> started;
-  auto startedFuture = started.get_future();
-  std::promise<void> release;
-  auto gate = release.get_future().share();
-  bool blockerFinished = false;
   executor.Post([&] {
     const auto token =
         std::get<DocumentView>(coordinator.GetView()).projectToken;
@@ -3656,22 +2931,13 @@ void TestIndependentPersistenceAndUndo() {
         coordinator.ReplaceProject(initial, serialized, token));
     Require(std::holds_alternative<std::monostate>(
                 coordinator.SetProjectFiles(files, view.projectToken)),
-            "could not bind independent persistence files");
+            "could not set file paths for serialized persistence files");
     service = std::make_unique<persistence::PersistenceService>(
         coordinator, executor, filesystem.queue);
     Require(std::holds_alternative<std::monostate>(
-                service->Bind(files, view.projectToken)),
-            "could not start independent persistence");
-    filesystem.queue.FileActors().Submit(
-        {view.projectToken, filesystem::LogicalFileKind::project, {}}, false,
-        [&] {
-          started.set_value();
-          gate.wait();
-        },
-        [&](filesystem::FileOperationResult, std::exception_ptr error) {
-          Require(!error, "blocked file actor failed");
-          blockerFinished = true;
-        });
+                service->UseProjectFiles(files, view.projectToken)),
+            "could not start serialized persistence");
+    filesystem.Hold();
     auto changed = static_cast<DocumentContent>(*view.snapshot);
     changed.project.name = "temporary edit";
     const auto edited = std::get<DocumentView>(
@@ -3686,21 +2952,14 @@ void TestIndependentPersistenceAndUndo() {
             "could not revert project and edit variables");
   });
   executor.RunAll();
-  const bool actorStarted =
-      startedFuture.wait_for(3s) == std::future_status::ready;
-  bool variablesSaved = false;
-  for (int i = 0; i < 3000 && !variablesSaved; ++i) {
-    executor.RunAll();
-    executor.Post([&] {
-      variablesSaved =
-          !std::get<DocumentView>(coordinator.GetView()).dirty.variables;
-    });
-    executor.RunAll();
-    if (!variablesSaved) {
-      std::this_thread::sleep_for(1ms);
-    }
-  }
-  release.set_value();
+  const bool workerStarted = filesystem.WaitUntilStarted();
+  bool dirtyWhileBlocked = false;
+  executor.Post([&] {
+    const auto view = std::get<DocumentView>(coordinator.GetView());
+    dirtyWhileBlocked = view.dirty.variables && filesystem.queue.Busy();
+  });
+  executor.RunAll();
+  filesystem.Release();
   bool idle = false;
   bool clean = false;
   for (int i = 0; i < 3000 && (!idle || !clean); ++i) {
@@ -3715,19 +2974,18 @@ void TestIndependentPersistenceAndUndo() {
       std::this_thread::sleep_for(1ms);
     }
   }
-  Require(
-      actorStarted && variablesSaved && blockerFinished,
-      "an unrelated save did not finish while the project actor was blocked");
+  Require(workerStarted && dirtyWhileBlocked && filesystem.Completed(),
+          "serialized saves did not remain pending behind the blocked worker");
   Require(idle && clean, "reverted project was not saved after an older write");
   const auto saved =
       persistence::DeserializeDocument(persistence::ReadDocumentFiles(files));
   Require(saved.project.name == initial.project.name &&
               saved.variablesSource == initial.variablesSource + "\n",
-          "independent persistence did not retain the latest file contents");
+          "serialized persistence did not retain the latest file contents");
   executor.Post([&] {
     service->Quiesce();
     Require(std::holds_alternative<std::monostate>(service->Shutdown()),
-            "independent persistence did not shut down");
+            "serialized persistence did not shut down");
   });
   executor.RunAll();
   service.reset();
@@ -3761,12 +3019,9 @@ void TestPendingDeletionRevalidatedAfterWorkspace() {
   DocumentCoordinator coordinator{initial, executor};
   std::unique_ptr<persistence::PersistenceService> service;
   std::unique_ptr<workspace::WorkspaceService> workspaceService;
-  std::promise<void> actorStarted;
-  auto actorStartedFuture = actorStarted.get_future();
-  std::promise<void> releaseActor;
-  auto actorGate = releaseActor.get_future().share();
   bool markerQueued = false;
   bool markerWritten = false;
+  bool eventLoopResponsive = false;
   std::optional<workspace::WorkspaceOperationResult<std::monostate>> result;
   executor.Post([&] {
     const auto token =
@@ -3775,7 +3030,7 @@ void TestPendingDeletionRevalidatedAfterWorkspace() {
         coordinator.ReplaceProject(initial, serialized, token));
     Require(std::holds_alternative<std::monostate>(
                 coordinator.SetProjectFiles(files, view.projectToken)),
-            "could not bind deletion revalidation project");
+            "could not set file paths for deletion revalidation project");
     coordinator.Subscribe([&](const DocumentEvent& event) {
       if (!markerQueued &&
           !event.snapshot->trajectories.find(kTestTrajectoryUuid)) {
@@ -3793,36 +3048,20 @@ void TestPendingDeletionRevalidatedAfterWorkspace() {
     workspaceService = std::make_unique<workspace::WorkspaceService>(
         coordinator, executor, filesystem.queue);
     Require(std::holds_alternative<std::monostate>(
-                service->Bind(files, view.projectToken)),
-            "could not bind deletion revalidation persistence");
-    filesystem.queue.FileActors().Submit(
-        {view.projectToken, filesystem::LogicalFileKind::trajectory,
-         kTestTrajectoryUuid},
-        false,
-        [&] {
-          actorStarted.set_value();
-          actorGate.wait();
-        },
-        [](filesystem::FileOperationResult, std::exception_ptr error) {
-          Require(!error, "deletion revalidation blocker failed");
-        });
+                service->UseProjectFiles(files, view.projectToken)),
+            "could not set file paths for deletion revalidation persistence");
+    filesystem.Hold();
     StartWorkspaceTask(
         executor,
         workspaceService->DeleteTrajectory(files, kTestTrajectoryUuid),
         [&](auto value) { result = std::move(value); });
   });
   executor.RunAll();
-  const bool started =
-      actorStartedFuture.wait_for(3s) == std::future_status::ready;
-  bool queuedBeforeRelease = false;
-  for (int i = 0; i < 3000 && !queuedBeforeRelease; ++i) {
-    executor.RunAll();
-    queuedBeforeRelease = markerQueued;
-    if (!queuedBeforeRelease) {
-      std::this_thread::sleep_for(1ms);
-    }
-  }
-  releaseActor.set_value();
+  const bool started = filesystem.WaitUntilStarted();
+  executor.Post([&] { eventLoopResponsive = filesystem.queue.Busy(); });
+  executor.RunAll();
+  const bool queuedBeforeRelease = !markerQueued && !result;
+  filesystem.Release();
   bool idle = false;
   for (int i = 0; i < 3000 && (!idle || !result); ++i) {
     executor.RunAll();
@@ -3832,7 +3071,8 @@ void TestPendingDeletionRevalidatedAfterWorkspace() {
       std::this_thread::sleep_for(1ms);
     }
   }
-  Require(started && queuedBeforeRelease && idle && markerWritten && result &&
+  Require(started && eventLoopResponsive && queuedBeforeRelease && idle &&
+              markerQueued && markerWritten && result &&
               std::holds_alternative<std::monostate>(*result) &&
               std::filesystem::exists(trajectoryFile),
           "stale pending deletion removed a replacement file");
@@ -3854,14 +3094,14 @@ void TestPendingDeletionRevalidatedAfterWorkspace() {
   std::filesystem::remove(root);
 }
 
-void TestAutosaveRetriesAdmission() {
+void TestAutosaveAndCloseWaitBehindWorker() {
   const auto root =
       std::filesystem::temp_directory_path() /
-      ("choreo-autosave-admission-" +
+      ("choreo-autosave-fifo-" +
        std::to_string(
            std::chrono::steady_clock::now().time_since_epoch().count()));
   Require(std::filesystem::create_directory(root),
-          "autosave admission directory already exists");
+          "autosave FIFO directory already exists");
   persistence::DocumentFiles files{root / "project.chor",
                                    {{kTestTrajectoryUuid, root / "route.traj"}},
                                    root / "variables.chex"};
@@ -3876,10 +3116,9 @@ void TestAutosaveRetriesAdmission() {
   DocumentCoordinator coordinator{initial, executor};
   std::unique_ptr<persistence::PersistenceService> service;
   std::unique_ptr<workspace::WorkspaceService> workspaceService;
-  std::vector<ServiceStatusEvent> statuses;
   std::optional<workspace::WorkspaceOperationResult<std::monostate>> closed;
-  bool retryRejected = false;
   bool dirty = false;
+  bool eventLoopResponsive = false;
   executor.Post([&] {
     const auto token =
         std::get<DocumentView>(coordinator.GetView()).projectToken;
@@ -3887,60 +3126,47 @@ void TestAutosaveRetriesAdmission() {
         coordinator.ReplaceProject(initial, serialized, token));
     Require(std::holds_alternative<std::monostate>(
                 coordinator.SetProjectFiles(files, view.projectToken)),
-            "could not bind autosave admission project");
-    coordinator.SubscribeStatus(
-        [&](const ServiceStatusEvent& event) { statuses.push_back(event); });
+            "could not set file paths for autosave FIFO project");
     service = std::make_unique<persistence::PersistenceService>(
         coordinator, executor, filesystem.queue);
     workspaceService = std::make_unique<workspace::WorkspaceService>(
         coordinator, executor, filesystem.queue);
     Require(std::holds_alternative<std::monostate>(
-                service->Bind(files, view.projectToken)),
-            "could not bind autosave admission service");
+                service->UseProjectFiles(files, view.projectToken)),
+            "could not set file paths for autosave FIFO service");
     filesystem.Hold();
-    for (std::size_t i = 0; i < 1024; ++i) {
-      filesystem.queue.EnqueueFileWork(
-          {view.projectToken, filesystem::LogicalFileKind::variables, {}},
-          [](auto finish) { finish([] {}); });
-    }
     auto changed = static_cast<DocumentContent>(*view.snapshot);
-    changed.project.name = "Admission retry";
+    changed.project.name = "Serialized autosave";
     Require(std::holds_alternative<DocumentView>(
                 coordinator.Commit(std::move(changed), view.revision)),
-            "could not edit autosave admission project");
+            "could not edit autosave FIFO project");
   });
   executor.RunAll();
+  const bool workerStarted = filesystem.WaitUntilStarted();
   executor.Post([&] {
     dirty = std::get<DocumentView>(coordinator.GetView()).dirty.project;
-    retryRejected = HasError(service->Retry(),
-                             CoordinatorErrorCode::operation_failed);
     StartWorkspaceTask(executor, workspaceService->CloseProject(),
                        [&](auto result) { closed = std::move(result); });
+    eventLoopResponsive = filesystem.queue.Busy();
   });
   executor.RunAll();
-  const bool reported = std::any_of(
-      statuses.begin(), statuses.end(), [](const ServiceStatusEvent& event) {
-        return event.status && event.status->operationId == "project" &&
-               event.status->state == ServiceStatusState::failed &&
-               event.status->message.find("admission is full") !=
-                   std::string::npos;
-      });
-  Require(dirty && retryRejected && reported && !closed,
-          "overloaded autosave was not reported and kept dirty");
+  const bool closeWaited = dirty && eventLoopResponsive && !closed;
   filesystem.Release();
   for (int i = 0; i < 3000 && !closed; ++i) {
     executor.RunAll();
     std::this_thread::sleep_for(std::chrono::milliseconds{1});
   }
   executor.RunAll();
-  Require(closed && std::holds_alternative<std::monostate>(*closed) &&
+  Require(workerStarted && closeWaited && closed &&
+              std::holds_alternative<std::monostate>(*closed) &&
               persistence::DeserializeDocument(
                   persistence::ReadDocumentFiles(files))
-                      .project.name == "Admission retry",
-          "project closed before the overloaded autosave retried");
+                      .project.name == "Serialized autosave",
+          "project transition did not wait for the queued autosave");
   executor.Post([&] {
-    Require(std::holds_alternative<std::monostate>(workspaceService->Shutdown()),
-            "workspace did not shut down");
+    Require(
+        std::holds_alternative<std::monostate>(workspaceService->Shutdown()),
+        "workspace did not shut down");
     Require(std::holds_alternative<std::monostate>(service->Shutdown()),
             "persistence did not shut down");
   });
@@ -3954,14 +3180,14 @@ void TestAutosaveRetriesAdmission() {
   std::filesystem::remove(root);
 }
 
-void TestAutosaveBacklogDoesNotRetryIoFailure() {
+void TestAutosaveFailureDoesNotRetryUntilRequested(bool retryInFlight) {
   const auto root =
       std::filesystem::temp_directory_path() /
-      ("choreo-autosave-backlog-" +
+      ("choreo-autosave-failure-" +
        std::to_string(
            std::chrono::steady_clock::now().time_since_epoch().count()));
   Require(std::filesystem::create_directory(root),
-          "autosave backlog directory already exists");
+          "autosave failure directory already exists");
   persistence::DocumentFiles files{root / "project.chor",
                                    {{kTestTrajectoryUuid, root / "route.traj"}},
                                    root / "variables.chex"};
@@ -3979,7 +3205,6 @@ void TestAutosaveBacklogDoesNotRetryIoFailure() {
   QueueFixture filesystem{executor};
   DocumentCoordinator coordinator{initial, executor};
   std::unique_ptr<persistence::PersistenceService> service;
-  std::vector<filesystem::FilesystemQueue::FileCompletion> held;
   std::vector<ServiceStatusEvent> statuses;
   executor.Post([&] {
     const auto token =
@@ -3988,38 +3213,38 @@ void TestAutosaveBacklogDoesNotRetryIoFailure() {
         coordinator.ReplaceProject(initial, serialized, token));
     Require(std::holds_alternative<std::monostate>(
                 coordinator.SetProjectFiles(files, view.projectToken)),
-            "could not bind autosave backlog project");
+            "could not set file paths for autosave failure project");
     coordinator.SubscribeStatus(
         [&](const ServiceStatusEvent& event) { statuses.push_back(event); });
     service = std::make_unique<persistence::PersistenceService>(
         coordinator, executor, filesystem.queue);
     Require(std::holds_alternative<std::monostate>(
-                service->Bind(files, view.projectToken)),
-            "could not bind autosave backlog service");
-    for (std::size_t i = 0; i < 1023; ++i) {
-      filesystem.queue.EnqueueFileWork(
-          {view.projectToken, filesystem::LogicalFileKind::trajectory,
-           "held"},
-          [&](auto finish) { held.push_back(std::move(finish)); });
-    }
+                service->UseProjectFiles(files, view.projectToken)),
+            "could not set file paths for autosave failure service");
     auto changed = static_cast<DocumentContent>(*view.snapshot);
     changed.project.name = "Will fail";
     changed.variablesSource += "\n";
     Require(std::holds_alternative<DocumentView>(
                 coordinator.Commit(std::move(changed), view.revision)),
-            "could not edit autosave backlog project");
+            "could not edit autosave failure project");
+    if (retryInFlight) {
+      Require(std::holds_alternative<std::monostate>(service->Retry()) &&
+                  std::holds_alternative<std::monostate>(service->Retry()),
+              "could not request a retry during an in-flight save");
+    }
   });
   executor.RunAll();
   const auto variableSaved = [&] {
-    return std::any_of(statuses.begin(), statuses.end(),
-                       [](const ServiceStatusEvent& event) {
-                         return event.status &&
-                                event.status->operationId == "variables" &&
-                                event.status->state ==
-                                    ServiceStatusState::succeeded;
-                       });
+    return std::any_of(
+        statuses.begin(), statuses.end(), [](const ServiceStatusEvent& event) {
+          return event.status && event.status->operationId == "variables" &&
+                 event.status->state == ServiceStatusState::succeeded;
+        });
   };
-  for (int i = 0; i < 3000 && !variableSaved(); ++i) {
+  bool idle = false;
+  for (int i = 0; i < 3000 && (!variableSaved() || !idle); ++i) {
+    executor.RunAll();
+    executor.Post([&] { idle = !filesystem.queue.Busy(); });
     executor.RunAll();
     std::this_thread::sleep_for(std::chrono::milliseconds{1});
   }
@@ -4037,19 +3262,14 @@ void TestAutosaveBacklogDoesNotRetryIoFailure() {
   executor.Post([&] {
     projectDirty = std::get<DocumentView>(coordinator.GetView()).dirty.project;
     retryAccepted = std::holds_alternative<std::monostate>(service->Retry());
-    for (auto& finish : held) {
-      finish([] {});
-    }
   });
   executor.RunAll();
   const auto projectSaved = [&] {
-    return std::any_of(statuses.begin(), statuses.end(),
-                       [](const ServiceStatusEvent& event) {
-                         return event.status &&
-                                event.status->operationId == "project" &&
-                                event.status->state ==
-                                    ServiceStatusState::succeeded;
-                       });
+    return std::any_of(
+        statuses.begin(), statuses.end(), [](const ServiceStatusEvent& event) {
+          return event.status && event.status->operationId == "project" &&
+                 event.status->state == ServiceStatusState::succeeded;
+        });
   };
   for (int i = 0; i < 3000 && !projectSaved(); ++i) {
     executor.RunAll();
@@ -4068,8 +3288,9 @@ void TestAutosaveBacklogDoesNotRetryIoFailure() {
     executor.RunAll();
     std::this_thread::sleep_for(std::chrono::milliseconds{1});
   }
-  Require(stopped && saved && projectDirty && projectAttempts == 1 &&
-              retryAccepted && projectSaved() &&
+  Require(stopped && saved && idle && projectDirty &&
+              projectAttempts == (retryInFlight ? 2 : 1) && retryAccepted &&
+              projectSaved() &&
               persistence::DeserializeDocument(
                   persistence::ReadDocumentFiles(files))
                       .project.name == "Will fail",
@@ -4111,14 +3332,14 @@ void TestPersistenceService() {
     const auto view = std::get<DocumentView>(opened);
     Require(std::holds_alternative<std::monostate>(
                 coordinator.SetProjectFiles(files, view.projectToken)),
-            "could not set project file bindings");
+            "could not set project file paths");
     coordinator.SubscribeStatus(
         [&](const ServiceStatusEvent& event) { statuses.push_back(event); });
     service = std::make_unique<persistence::PersistenceService>(
         coordinator, executor, filesystem.queue);
     Require(std::holds_alternative<std::monostate>(
-                service->Bind(files, view.projectToken)),
-            "could not bind persistence service");
+                service->UseProjectFiles(files, view.projectToken)),
+            "could not set file paths for persistence service");
     auto first = static_cast<DocumentContent>(*view.snapshot);
     first.project.name = "First save";
     const auto firstView = std::get<DocumentView>(
@@ -4256,9 +3477,9 @@ void TestPersistenceService() {
           "could not create the intentional new-trajectory failure");
   executor.Post([&] {
     auto view = std::get<DocumentView>(coordinator.GetView());
-    Require(std::holds_alternative<std::monostate>(
-                service->Bind(files, view.projectToken, {kTestTrajectoryUuid})),
-            "could not bind a new trajectory");
+    Require(std::holds_alternative<std::monostate>(service->UseProjectFiles(
+                files, view.projectToken, {kTestTrajectoryUuid})),
+            "could not set file paths for a new trajectory");
     auto changed = static_cast<DocumentContent>(*view.snapshot);
     auto trajectory = changed.trajectories.at(kTestTrajectoryUuid);
     trajectory.name = "New trajectory";
@@ -4273,23 +3494,9 @@ void TestPersistenceService() {
           }),
           "new trajectory save failure was not reported");
   std::filesystem::remove(trajectoryFile);
-  std::promise<void> createBlocked;
-  auto createBlockedFuture = createBlocked.get_future();
-  std::promise<void> releaseCreate;
-  auto createGate = releaseCreate.get_future().share();
   executor.Post([&] {
     const auto view = std::get<DocumentView>(coordinator.GetView());
-    filesystem.queue.FileActors().Submit(
-        {view.projectToken, filesystem::LogicalFileKind::trajectory,
-         kTestTrajectoryUuid},
-        false,
-        [&] {
-          createBlocked.set_value();
-          createGate.wait();
-        },
-        [](filesystem::FileOperationResult, std::exception_ptr error) {
-          Require(!error, "trajectory actor blocker failed");
-        });
+    filesystem.Hold();
     Require(std::holds_alternative<std::monostate>(service->Retry()),
             "could not retry the new trajectory");
     auto changed = static_cast<DocumentContent>(*view.snapshot);
@@ -4304,11 +3511,9 @@ void TestPersistenceService() {
             "could not queue the newer trajectory save");
   });
   executor.RunAll();
-  const bool createStarted =
-      createBlockedFuture.wait_for(std::chrono::seconds{3}) ==
-      std::future_status::ready;
-  releaseCreate.set_value();
-  Require(createStarted, "trajectory actor did not start");
+  const bool createStarted = filesystem.WaitUntilStarted();
+  filesystem.Release();
+  Require(createStarted, "trajectory retry did not remain behind the worker");
   Require(waitFor(checkClean), "new trajectory retry did not save the file");
   Require(
       persistence::DeserializeDocument(persistence::ReadDocumentFiles(files))
@@ -4486,8 +3691,9 @@ void TestPersistenceService() {
             "document edit was accepted during trajectory file work");
   });
   executor.RunAll();
-  Require(rejectedMismatchedPath,
-          "workspace accepted a trajectory path outside its current binding");
+  Require(
+      rejectedMismatchedPath,
+      "workspace accepted a trajectory path outside its current file paths");
   Require(!deleted, "queued trajectory deletion ran before earlier file work");
   filesystem.Release();
   Require(waitFor([&] { return deleted && rejectedStaleDelete; }),
@@ -4764,7 +3970,8 @@ void TestInMemoryProjectAndFirstSave() {
               std::get_if<workspace::WorkspaceError>(&*closeResult) &&
               std::get<workspace::WorkspaceError>(*closeResult).code ==
                   workspace::WorkspaceErrorCode::unsaved_changes,
-          "unbound project with a clean baseline closed without discard");
+          "project without file paths with a clean baseline closed without "
+          "discard");
   closeResult.reset();
   executor.Post([&] {
     StartWorkspaceTask(executor, workspaceService->CloseProject(true),
@@ -4784,10 +3991,11 @@ void TestInMemoryProjectAndFirstSave() {
               "in-memory project was incorrectly marked saved");
       Require(!std::get<std::optional<persistence::DocumentFiles>>(
                   coordinator.GetProjectFiles()),
-              "in-memory project unexpectedly has file bindings");
-      Require(HasError(persistenceService->Bind(files, view.projectToken),
-                       CoordinatorErrorCode::operation_failed),
-              "persistence accepted bindings for an in-memory project");
+              "in-memory project unexpectedly has file paths");
+      Require(HasError(
+                  persistenceService->UseProjectFiles(files, view.projectToken),
+                  CoordinatorErrorCode::operation_failed),
+              "persistence accepted file paths for an in-memory project");
       const auto generated = coordinator.CommitGeneratedTrajectory(
           MakeGeneratedForView(view), view.projectToken);
       const auto& submitted = std::get<DocumentView>(generated);
@@ -4888,7 +4096,7 @@ void TestInMemoryProjectAndFirstSave() {
   executor.Post([&] {
     Require(!std::get<std::optional<persistence::DocumentFiles>>(
                 coordinator.GetProjectFiles()),
-            "failed first save bound the project");
+            "failed first save set project file paths");
     auto view = std::get<DocumentView>(coordinator.GetView());
     auto changed = static_cast<DocumentContent>(*view.snapshot);
     auto added = changed.trajectories.at(kTestTrajectoryUuid);
@@ -4943,7 +4151,7 @@ void TestInMemoryProjectAndFirstSave() {
   executor.RunAll();
   Require(waitFor([&] { return saveResult.has_value(); }) &&
               std::holds_alternative<DocumentView>(*saveResult),
-          "first save did not create and bind project files");
+          "first save did not create project files and set their paths");
   Require(waitFor([&] { return duplicateSaveResult.has_value(); }),
           "queued duplicate first save did not complete");
   const auto* duplicateSaveError =
@@ -5055,12 +4263,12 @@ void TestInMemoryProjectAndFirstSave() {
   std::filesystem::remove(root);
 }
 
-void BindTestProject(DocumentCoordinator& coordinator, ProjectToken token) {
+void SetTestProjectFiles(DocumentCoordinator& coordinator, ProjectToken token) {
   persistence::DocumentFiles files{
       "project.chor", {{kTestTrajectoryUuid, "route.traj"}}, "variables.chex"};
   Require(std::holds_alternative<std::monostate>(
               coordinator.SetProjectFiles(std::move(files), token)),
-          "could not bind generated-result test project");
+          "could not set file paths for generated-result test project");
 }
 
 void TestGeneratedResultWithUnsavedInputsAndFileWork() {
@@ -5073,7 +4281,7 @@ void TestGeneratedResultWithUnsavedInputsAndFileWork() {
     const auto baseline = persistence::SerializeDocument(*view.snapshot);
     view = std::get<DocumentView>(
         coordinator.ReplaceProject(initial, baseline, view.projectToken));
-    BindTestProject(coordinator, view.projectToken);
+    SetTestProjectFiles(coordinator, view.projectToken);
     coordinator.AttachFilesystemQueue(filesystem.queue);
     auto changed = static_cast<DocumentContent>(*view.snapshot);
     changed.variablesSource += "\n";
@@ -5171,18 +4379,8 @@ int main() {
     TestCallbackAwaiterAbandonedTask();
     TestCallbackAwaiterReservedDelivery();
     TestCallbackReservationFailure();
-    TestLogicalFileActors();
-    TestLogicalFileAdmissionAndClose();
-    TestFileActorBatchAdmissionWindow();
-    TestFileWorkLifecycleBarrier();
-    TestFilesystemAdmissionLimit();
-    TestWorkspaceAllowsUnrelatedFileWork();
-    TestStructuralIntentsAndFileAdmission();
+    TestFilesystemQueueSerializesBlockedWorker();
     TestCoroutineQueueLifecycle();
-    TestCoroutineQueueDeferredOrdering();
-    TestCoroutineQueueDeferredPostFailure();
-    TestCoroutineQueueCallbackOrdering();
-    TestFilesystemQueueRetainedOwner();
     TestFilesystemQueuePhases();
     TestFilesystemReservedCompletion();
     TestConcurrentRevisionGuard();
@@ -5197,10 +4395,11 @@ int main() {
     TestQuiescedChangesAllowSaveCompletion();
     TestFileWorkGuardsProjectLifetime();
     TestFileWorkCompletionOrdering();
-    TestIndependentPersistenceAndUndo();
+    TestSerializedPersistenceAndRevert();
     TestPendingDeletionRevalidatedAfterWorkspace();
-    TestAutosaveRetriesAdmission();
-    TestAutosaveBacklogDoesNotRetryIoFailure();
+    TestAutosaveAndCloseWaitBehindWorker();
+    TestAutosaveFailureDoesNotRetryUntilRequested(false);
+    TestAutosaveFailureDoesNotRetryUntilRequested(true);
     TestPersistenceService();
     TestInMemoryProjectAndFirstSave();
     TestGeneratedResultWithUnsavedInputsAndFileWork();
@@ -5208,8 +4407,7 @@ int main() {
     TestWorkspaceCreatedAfterClose();
     TestTrajectoryCompletionAfterCommitFailure();
     TestRejectedTrajectoryChangeDoesNotWrite();
-    TestWorkspaceDeletionAllowsProjectSave();
-    TestWorkspaceDeletionWaitsOnlyForAffectedFile();
+    TestWorkspaceDeletionWaitsForSerializedWorker();
     TestWorkspaceCreateWaitsForPendingDeletions();
     TestFailedTrajectoryDeletionRetryAndUndo();
     TestProjectTransitionWaitsForAcceptedSaves(false, false);

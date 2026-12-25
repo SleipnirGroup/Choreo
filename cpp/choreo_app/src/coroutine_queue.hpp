@@ -7,7 +7,6 @@
 #include <functional>
 #include <memory>
 #include <stdexcept>
-#include <stop_token>
 #include <utility>
 
 #include <coro/task.hpp>
@@ -18,8 +17,8 @@
 
 namespace choreo::document::filesystem::detail {
 
-// Only these awaiters and nested tasks using them preserve operation context
-// and lifetime across suspension.
+// Worker phases and nested tasks using them retain the operation across
+// suspension.
 class CoroutineOperation
     : public std::enable_shared_from_this<CoroutineOperation> {
  public:
@@ -29,11 +28,12 @@ class CoroutineOperation
                      application::SequentialExecutor& executor,
                      ErrorHandler onError)
       : queue_{queue},
-        executor_{executor},
         onError_{std::move(onError)},
         scope_{executor,
                [this](std::exception_ptr error) { onError_(error); }} {}
 
+  // Suspend until the worker phase completes on the executor; return its
+  // captured exception to the coroutine.
   class WorkerPhase {
    public:
     WorkerPhase(CoroutineOperation& operation, FilesystemQueue::Work work)
@@ -62,50 +62,13 @@ class CoroutineOperation
     return WorkerPhase{*this, std::move(work)};
   }
 
-  class Deferred {
-   public:
-    explicit Deferred(CoroutineOperation& operation) : operation_{operation} {}
-
-    bool await_ready() const noexcept { return false; }
-    void await_suspend(std::coroutine_handle<> continuation) {
-      auto owner = operation_.shared_from_this();
-      operation_.executor_.Post([owner, continuation] {
-        owner->queue_.ContinueOperation(
-            owner, [continuation] { continuation.resume(); });
-      });
-    }
-    void await_resume() const noexcept {}
-
-   private:
-    CoroutineOperation& operation_;
-  };
-
-  Deferred Defer() { return Deferred{*this}; }
-
-  template <typename T>
-  auto OnCallback(
-      std::stop_token stop,
-      typename choreo::async::CallbackAwaiter<T>::Register registration) {
-    using Awaiter = choreo::async::CallbackAwaiter<T>;
-    std::weak_ptr<CoroutineOperation> weak = shared_from_this();
-    return Awaiter{
-        executor_, stop, std::move(registration),
-        [weak](std::coroutine_handle<> continuation) {
-          auto owner = weak.lock();
-          if (!owner) {
-            throw std::logic_error("filesystem coroutine owner expired");
-          }
-          owner->queue_.ContinueOperation(
-              owner, [continuation] { continuation.resume(); });
-        }};
-  }
-
+  // Queue and own the task through completion, retaining its operation across
+  // worker phases and reporting uncaught task errors to onError.
   template <typename Factory>
   static void Enqueue(FilesystemQueue& queue,
                       application::SequentialExecutor& executor,
                       OperationPurpose purpose, Factory factory,
-                      ErrorHandler onError,
-                      std::set<std::string> affectedTrajectories = {}) {
+                      ErrorHandler onError) {
     auto operation = std::make_shared<CoroutineOperation>(queue, executor,
                                                           std::move(onError));
     operation->task_ = factory(*operation);
@@ -121,9 +84,11 @@ class CoroutineOperation
             operation->onError_(std::current_exception());
           }
         },
-        purpose, std::move(affectedTrajectories));
+        purpose);
   }
 
+  // Enqueue a task and await its result after the filesystem operation ends.
+  // Convert task errors with onError and propagate callback failures.
   template <typename Result, typename Factory, typename OnError>
   static coro::task<Result> Submit(FilesystemQueue& queue,
                                    application::SequentialExecutor& executor,
@@ -163,6 +128,7 @@ class CoroutineOperation
   }
 
  private:
+  // Deliver the task result after releasing the operation's active slot.
   template <typename Result, typename Factory>
   static coro::task<void> RunResult(
       Factory factory, CoroutineOperation& operation,
@@ -173,12 +139,14 @@ class CoroutineOperation
         [completion = std::move(completion), result] { completion(result); });
   }
 
+  // Release the retained queue slot once, from the operation callback.
   void Release() {
     if (std::exchange(retained_, false)) {
       queue_.ReleaseOperation(shared_from_this());
     }
   }
 
+  // Run the owned task and release its slot on either success or failure.
   coro::task<void> Run() {
     struct ReleaseOnExit {
       CoroutineOperation& operation;
@@ -188,7 +156,6 @@ class CoroutineOperation
   }
 
   FilesystemQueue& queue_;
-  application::SequentialExecutor& executor_;
   ErrorHandler onError_;
   coro::task<void> task_;
   choreo::async::AsyncTaskScope scope_;

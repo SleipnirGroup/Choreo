@@ -23,12 +23,12 @@
 #include <wpi/util/json.hpp>
 
 #include "../coroutine_queue.hpp"
-#include "../logical_file_actors.hpp"
 #include "choreo/util/atomic_file.hpp"
 
 namespace choreo::document::workspace {
 namespace {
 
+// Mark a project transition active until the last owner releases this object.
 class ProjectTransition {
  public:
   explicit ProjectTransition(filesystem::FilesystemQueue& queue)
@@ -56,18 +56,21 @@ WorkspaceOperationResult<application::DocumentView> CurrentView(
   return std::get<application::DocumentView>(std::move(result));
 }
 
+// Reject empty paths or paths without the required project extension.
 void RequireProjectExtension(const std::filesystem::path& project) {
   if (project.empty() || project.extension() != ".chor") {
     throw std::invalid_argument("project file must use a .chor extension");
   }
 }
 
+// Reject empty paths or paths without the required variables extension.
 void RequireVariablesExtension(const std::filesystem::path& variables) {
   if (variables.empty() || variables.extension() != ".chex") {
     throw std::invalid_argument("variables file must use a .chex extension");
   }
 }
 
+// Require nonempty trajectory IDs and .traj paths for every trajectory.
 void RequireTrajectoryExtensions(const persistence::DocumentFiles& files) {
   for (const auto& [id, path] : files.trajectories) {
     if (id.empty()) {
@@ -79,6 +82,7 @@ void RequireTrajectoryExtensions(const persistence::DocumentFiles& files) {
   }
 }
 
+// Reject an existing file or symlink at a proposed creation path.
 void RequireNewFile(const std::filesystem::path& path) {
   std::error_code error;
   if (std::filesystem::symlink_status(path, error).type() ==
@@ -92,6 +96,7 @@ void RequireNewFile(const std::filesystem::path& path) {
   }
 }
 
+// Extract an exception message for workspace status and error results.
 std::string ExceptionMessage(std::exception_ptr error) {
   try {
     std::rethrow_exception(error);
@@ -102,6 +107,7 @@ std::string ExceptionMessage(std::exception_ptr error) {
   }
 }
 
+// Record transition failures and report them if the caller abandoned its wait.
 struct WorkspaceTaskObserver {
   void Failed(std::string message) {
     error = std::move(message);
@@ -136,6 +142,8 @@ struct WorkspaceTaskWaiter {
   }
 };
 
+// Own an accepted transition task independently of the caller's wait and
+// deliver its result or a converted exception through the completion callback.
 template <typename Result>
 class OwnedWorkspaceTask : public std::enable_shared_from_this<
                                OwnedWorkspaceTask<Result>> {
@@ -214,6 +222,7 @@ class OwnedWorkspaceTask : public std::enable_shared_from_this<
   std::shared_ptr<OwnedWorkspaceTask> keepAlive_;
 };
 
+// Start an owned transition, await its result, and mark an abandoned wait.
 template <typename Result>
 coro::task<Result> RunOwnedWorkspaceTask(
     application::SequentialExecutor& executor, coro::task<Result> task) {
@@ -254,6 +263,7 @@ struct WorkspaceService::State : std::enable_shared_from_this<State> {
         filesystemQueue{filesystemQueue},
         projectOpen{true} {}
 
+  // Retain trajectory paths for undo/redo within the current project lifetime.
   void RememberFiles(application::ProjectToken token,
                      const persistence::DocumentFiles& files) {
     if (!knownPathsToken || *knownPathsToken != token) {
@@ -265,6 +275,7 @@ struct WorkspaceService::State : std::enable_shared_from_this<State> {
     }
   }
 
+  // Publish a failed workspace status and return the associated error.
   WorkspaceOperationResult<application::DocumentView> ReportOperationFailure(
       application::ProjectToken token, const std::string& operationId,
       std::exception_ptr exception) {
@@ -295,9 +306,8 @@ struct WorkspaceService::State : std::enable_shared_from_this<State> {
             persistence::DocumentFiles files, application::ProjectToken token,
             filesystem::detail::CoroutineOperation& execution);
   static coro::task<WorkspaceOperationResult<std::monostate>> CreateFiles(
-      std::shared_ptr<State> state, persistence::DocumentFiles files,
+      persistence::DocumentFiles files,
       persistence::SerializedDocument serialized,
-      application::ProjectToken token,
       filesystem::detail::CoroutineOperation& execution);
   static coro::task<WorkspaceOperationResult<application::DocumentView>>
   WriteFirstSave(std::shared_ptr<State> state,
@@ -365,6 +375,8 @@ struct WorkspaceService::State : std::enable_shared_from_this<State> {
   std::map<std::string, std::filesystem::path> knownPaths;
   std::shared_future<void> drained;
 
+  // Complete after an active project transition ends and earlier queued work
+  // reaches a filesystem barrier.
   void Drain(std::shared_ptr<std::promise<void>> completion) {
     if (!filesystemQueue.ProjectTransitionInProgress()) {
       filesystemQueue.Enqueue([completion] { completion->set_value(); });
@@ -382,6 +394,7 @@ struct WorkspaceService::State : std::enable_shared_from_this<State> {
   }
 };
 
+// Resume the transition on a later executor turn.
 coro::task<void> WorkspaceService::State::Defer(std::shared_ptr<State> state) {
   using Awaiter = choreo::async::CallbackAwaiter<std::monostate>;
   auto outcome = co_await Awaiter{
@@ -399,6 +412,7 @@ coro::task<void> WorkspaceService::State::Defer(std::shared_ptr<State> state) {
   }
 }
 
+// Check for queued non-transition work from a project-transition queue slot.
 coro::task<WorkspaceOperationResult<bool>>
 WorkspaceService::State::CheckWaitingWork(
     std::shared_ptr<State> state,
@@ -406,6 +420,7 @@ WorkspaceService::State::CheckWaitingWork(
   co_return state->filesystemQueue.HasWaitingNonTransitionWork();
 }
 
+// Enqueue the waiting-work check while retaining the project transition.
 coro::task<WorkspaceOperationResult<bool>>
 WorkspaceService::State::HasWaitingWork(
     std::shared_ptr<State> state,
@@ -423,6 +438,8 @@ WorkspaceService::State::HasWaitingWork(
       });
 }
 
+// Check the project token, return no result while non-transition work remains
+// queued, and otherwise attempt close.
 coro::task<std::optional<WorkspaceOperationResult<std::monostate>>>
 WorkspaceService::State::CloseAttempt(
     std::shared_ptr<State> state, bool discardUnsaved,
@@ -438,6 +455,7 @@ WorkspaceService::State::CloseAttempt(
   co_return state->CloseProject(discardUnsaved);
 }
 
+// Enqueue a close attempt while retaining the project transition.
 coro::task<std::optional<WorkspaceOperationResult<std::monostate>>>
 WorkspaceService::State::CloseWhenReady(
     std::shared_ptr<State> state, bool discardUnsaved,
@@ -456,6 +474,8 @@ WorkspaceService::State::CloseWhenReady(
       });
 }
 
+// Discover or verify file mappings, read and deserialize on the worker, then
+// revalidate replacement state and install the document, baselines, and paths.
 coro::task<WorkspaceOperationResult<application::DocumentView>>
 WorkspaceService::State::ReadProject(
     std::shared_ptr<State> state, ProjectSource source,
@@ -529,7 +549,6 @@ WorkspaceService::State::ReadProject(
                                "document changed while files were being read"};
     }
   }
-  state->filesystemQueue.RetireProjectActors(token);
   const auto opened =
       replacing ? state->coordinator.ReplaceProject(
                       std::move(*document), std::move(serialized), token)
@@ -539,12 +558,12 @@ WorkspaceService::State::ReadProject(
           std::get_if<application::DocumentView>(&opened)) {
     state->projectOpen = true;
     state->projectToken = documentView->projectToken;
-    const auto bound =
+    const auto setFilesResult =
         state->coordinator.SetProjectFiles(files, documentView->projectToken);
-    if (const auto* bindError =
-            std::get_if<application::CoordinatorError>(&bound)) {
+    if (const auto* setFilesError =
+            std::get_if<application::CoordinatorError>(&setFilesResult)) {
       co_return WorkspaceError{WorkspaceErrorCode::invalid_operation,
-                               bindError->message};
+                               setFilesError->message};
     }
     co_return *documentView;
   } else {
@@ -557,6 +576,7 @@ WorkspaceService::State::ReadProject(
   }
 }
 
+// Run first save and publish its terminal workspace status.
 coro::task<WorkspaceOperationResult<application::DocumentView>>
 WorkspaceService::State::FirstSave(
     std::shared_ptr<State> state, std::shared_ptr<const Document> snapshot,
@@ -591,125 +611,35 @@ WorkspaceService::State::FirstSave(
   co_return outcome;
 }
 
+// Create the project files on the worker and return any creation error.
 coro::task<WorkspaceOperationResult<std::monostate>>
 WorkspaceService::State::CreateFiles(
-    std::shared_ptr<State> state, persistence::DocumentFiles files,
-    persistence::SerializedDocument serialized, application::ProjectToken token,
+    persistence::DocumentFiles files,
+    persistence::SerializedDocument serialized,
     filesystem::detail::CoroutineOperation& execution) {
-  const auto preparationError = co_await execution.OnWorker(
-      [&] { PrepareCreateProjectFiles(files, serialized); });
-  if (preparationError) {
+  const auto error = co_await execution.OnWorker(
+      [&] { CreateProjectFiles(files, serialized); });
+  if (error) {
     co_return WorkspaceError{WorkspaceErrorCode::io_error,
-                             ExceptionMessage(preparationError)};
+                             ExceptionMessage(error)};
   }
-  std::vector<std::pair<filesystem::LogicalFile, std::filesystem::path>> targets;
-  std::vector<filesystem::FileActorRequest> requests;
-  const auto add = [&](filesystem::LogicalFile file,
-                       std::filesystem::path path, std::string content) {
-    targets.emplace_back(file, path);
-    requests.push_back(
-        {std::move(file), false,
-         [path = std::move(path), content = std::move(content)] {
-           choreo::util::WriteFileAtomically(path, content, false);
-         }});
-  };
-  add({token, filesystem::LogicalFileKind::project, {}}, files.project,
-      serialized.project);
-  add({token, filesystem::LogicalFileKind::variables, {}}, files.variables,
-      serialized.variables);
-  for (const auto& [id, content] : serialized.trajectories) {
-    add({token, filesystem::LogicalFileKind::trajectory, id},
-        files.trajectories.at(id), content);
-  }
-  auto outcome = co_await execution.OnCallback<
-      std::shared_ptr<filesystem::FileActorBatch>>(
-      {}, [&](filesystem::FileActorBatchAwaiter::Completion completion) {
-        filesystem::SubmitFileBatch(state->filesystemQueue.FileActors(),
-                                    std::move(requests), std::move(completion));
-      });
-  if (const auto* failure =
-          std::get_if<choreo::async::CallbackFailure>(&outcome)) {
-    co_return WorkspaceError{WorkspaceErrorCode::io_error,
-                             ExceptionMessage(failure->Error())};
-  }
-  if (std::holds_alternative<choreo::async::CallbackCancelled>(outcome)) {
-    co_return WorkspaceError{WorkspaceErrorCode::io_error,
-                             "project creation was cancelled"};
-  }
-  const auto& batch =
-      *std::get<std::shared_ptr<filesystem::FileActorBatch>>(outcome);
-  std::string failures;
-  std::vector<filesystem::FileActorRequest> cleanup;
-  std::vector<std::filesystem::path> cleanupPaths;
-  for (std::size_t i = 0; i < targets.size(); ++i) {
-    const auto& [file, path] = targets[i];
-    const auto& result = batch.outcomes[i];
-    if (result.error) {
-      failures += "\n  " + path.string() + ": " + ExceptionMessage(result.error);
-    } else if (result.result ==
-               filesystem::FileOperationResult::superseded) {
-      failures += "\n  " + path.string() + ": creation was superseded";
-    } else {
-      cleanupPaths.push_back(path);
-      cleanup.push_back({file, false, [path] {
-                           std::error_code error;
-                           std::filesystem::remove(path, error);
-                           if (error) {
-                             throw std::filesystem::filesystem_error(
-                                 "cannot remove partially created file", path,
-                                 error);
-                           }
-                         }});
-    }
-  }
-  if (failures.empty()) {
-    co_return std::monostate{};
-  }
-  if (!cleanup.empty()) {
-    auto removed = co_await execution.OnCallback<
-        std::shared_ptr<filesystem::FileActorBatch>>(
-        {}, [&](filesystem::FileActorBatchAwaiter::Completion completion) {
-          filesystem::SubmitFileBatch(state->filesystemQueue.FileActors(),
-                                      std::move(cleanup), std::move(completion));
-        });
-    if (const auto* error =
-            std::get_if<choreo::async::CallbackFailure>(&removed)) {
-      failures += "\nFailed to remove partially created files: " +
-                  ExceptionMessage(error->Error());
-    } else if (std::holds_alternative<choreo::async::CallbackCancelled>(
-                   removed)) {
-      failures += "\nCleanup was cancelled";
-    } else {
-      const auto& cleanupBatch =
-          *std::get<std::shared_ptr<filesystem::FileActorBatch>>(removed);
-      for (std::size_t i = 0; i < cleanupPaths.size(); ++i) {
-        const auto& result = cleanupBatch.outcomes[i];
-        if (result.error) {
-          failures += "\nFailed to remove " + cleanupPaths[i].string() + ": " +
-                      ExceptionMessage(result.error);
-        } else if (result.result ==
-                   filesystem::FileOperationResult::superseded) {
-          failures += "\nCleanup was superseded: " + cleanupPaths[i].string();
-        }
-      }
-    }
-  }
-  co_return WorkspaceError{WorkspaceErrorCode::io_error,
-                           "project creation failed:" + failures};
+  co_return std::monostate{};
 }
 
+// Serialize the captured in-memory snapshot, create its files, record their
+// saved baselines, and set their paths for the still-current project.
 coro::task<WorkspaceOperationResult<application::DocumentView>>
 WorkspaceService::State::WriteFirstSave(
     std::shared_ptr<State> state, std::shared_ptr<const Document> snapshot,
     persistence::DocumentFiles files, application::ProjectToken token,
     filesystem::detail::CoroutineOperation& execution) {
   const auto current = state->coordinator.GetProjectToken();
-  const auto binding = state->coordinator.GetProjectFiles();
+  const auto projectFiles = state->coordinator.GetProjectFiles();
   if (!std::holds_alternative<application::ProjectToken>(current) ||
       std::get<application::ProjectToken>(current) != token ||
       !std::holds_alternative<std::optional<persistence::DocumentFiles>>(
-          binding) ||
-      std::get<std::optional<persistence::DocumentFiles>>(binding)) {
+          projectFiles) ||
+      std::get<std::optional<persistence::DocumentFiles>>(projectFiles)) {
     co_return WorkspaceError{WorkspaceErrorCode::stale_project,
                              "project changed before first save"};
   }
@@ -721,8 +651,7 @@ WorkspaceService::State::WriteFirstSave(
     co_return WorkspaceError{WorkspaceErrorCode::io_error,
                              ExceptionMessage(error)};
   }
-  const auto created =
-      co_await CreateFiles(state, files, serialized, token, execution);
+  const auto created = co_await CreateFiles(files, serialized, execution);
   if (const auto* createError = std::get_if<WorkspaceError>(&created)) {
     co_return *createError;
   }
@@ -739,15 +668,17 @@ WorkspaceService::State::WriteFirstSave(
     co_return WorkspaceError{WorkspaceErrorCode::invalid_operation,
                              saveError->message};
   }
-  const auto bound = state->coordinator.SetProjectFiles(files, token);
-  if (const auto* bindError =
-          std::get_if<application::CoordinatorError>(&bound)) {
+  const auto setFilesResult = state->coordinator.SetProjectFiles(files, token);
+  if (const auto* setFilesError =
+          std::get_if<application::CoordinatorError>(&setFilesResult)) {
     co_return WorkspaceError{WorkspaceErrorCode::invalid_operation,
-                             bindError->message};
+                             setFilesError->message};
   }
   co_return std::get<application::DocumentView>(std::move(recorded));
 }
 
+// Deserialize and create files on the worker, then open the project and set
+// its file paths.
 coro::task<WorkspaceOperationResult<application::DocumentView>>
 WorkspaceService::State::CreateProject(
     std::shared_ptr<State> state, persistence::DocumentFiles files,
@@ -770,8 +701,7 @@ WorkspaceService::State::CreateProject(
     co_return WorkspaceError{WorkspaceErrorCode::io_error,
                              ExceptionMessage(workError)};
   }
-  const auto created =
-      co_await CreateFiles(state, files, serialized, token, execution);
+  const auto created = co_await CreateFiles(files, serialized, execution);
   if (const auto* createError = std::get_if<WorkspaceError>(&created)) {
     co_return *createError;
   }
@@ -779,16 +709,14 @@ WorkspaceService::State::CreateProject(
       std::move(*document), std::move(serialized), token);
   if (const auto* documentView =
           std::get_if<application::DocumentView>(&opened)) {
-    state->filesystemQueue.FileActors().RekeyProject(token,
-                                                    documentView->projectToken);
     state->projectOpen = true;
     state->projectToken = documentView->projectToken;
-    const auto bound =
+    const auto setFilesResult =
         state->coordinator.SetProjectFiles(files, documentView->projectToken);
-    if (const auto* bindError =
-            std::get_if<application::CoordinatorError>(&bound)) {
+    if (const auto* setFilesError =
+            std::get_if<application::CoordinatorError>(&setFilesResult)) {
       co_return WorkspaceError{WorkspaceErrorCode::invalid_operation,
-                               bindError->message};
+                               setFilesError->message};
     }
     co_return *documentView;
   } else {
@@ -827,6 +755,8 @@ WorkspaceService::WorkspaceService(
   }
 }
 
+// Stop accepting work. Off the executor, wait for an existing drain or enqueue
+// one when file work remains; on the executor, report outstanding work.
 WorkspaceService::~WorkspaceService() {
   state_->accepting.store(false);
   if (state_->executor.IsCurrent()) {
@@ -860,6 +790,7 @@ WorkspaceService::~WorkspaceService() {
   }
 }
 
+// Check executor affinity and refresh the cached project token and open state.
 void WorkspaceService::RequireExecutorContext() const {
   if (!state_->executor.IsCurrent()) {
     throw std::logic_error(
@@ -894,6 +825,7 @@ WorkspaceService::OpenProject(std::filesystem::path project) {
   return OpenProjectSource(std::move(project));
 }
 
+// Start an open transition for either an explicit file map or project path.
 coro::task<WorkspaceOperationResult<application::DocumentView>>
 WorkspaceService::OpenProjectSource(ProjectSource source) {
   RequireExecutorContext();
@@ -960,6 +892,8 @@ WorkspaceService::ReplaceProject(persistence::DocumentFiles files) {
                                                std::move(transition)));
 }
 
+// Drain prior and follow-up work, reject unsaved changes, and read the
+// replacement while retaining the project transition.
 coro::task<WorkspaceOperationResult<application::DocumentView>>
 WorkspaceService::State::ReplaceWhenReady(
     std::shared_ptr<State> state, persistence::DocumentFiles files,
@@ -986,14 +920,14 @@ WorkspaceService::State::ReplaceWhenReady(
                              "cannot replace project in the current state"};
   }
   const auto currentFiles = state->coordinator.GetProjectFiles();
-  const auto* binding =
+  const auto* projectFiles =
       std::get_if<std::optional<persistence::DocumentFiles>>(&currentFiles);
-  if (!binding) {
+  if (!projectFiles) {
     const auto& error = std::get<application::CoordinatorError>(currentFiles);
     co_return WorkspaceError{WorkspaceErrorCode::invalid_operation,
                              error.message};
   }
-  if (!*binding || documentView->dirty.project ||
+  if (!*projectFiles || documentView->dirty.project ||
       documentView->dirty.variables ||
       std::any_of(documentView->dirty.trajectories.begin(),
                   documentView->dirty.trajectories.end(),
@@ -1026,6 +960,8 @@ WorkspaceService::ReloadProject(persistence::DocumentFiles files) {
   return ReplaceProject(std::move(files));
 }
 
+// Reject unsaved projects or projects without file paths unless discarding,
+// then close and update the workspace's project token.
 WorkspaceOperationResult<std::monostate> WorkspaceService::State::CloseProject(
     bool discardUnsaved) {
   if (!projectOpen) {
@@ -1039,21 +975,20 @@ WorkspaceOperationResult<std::monostate> WorkspaceService::State::CloseProject(
                           "cannot close project in the current state"};
   }
   const auto files = coordinator.GetProjectFiles();
-  const auto* binding =
+  const auto* projectFiles =
       std::get_if<std::optional<persistence::DocumentFiles>>(&files);
-  if (!binding) {
+  if (!projectFiles) {
     const auto& error = std::get<application::CoordinatorError>(files);
     return WorkspaceError{WorkspaceErrorCode::invalid_operation, error.message};
   }
   if (!discardUnsaved &&
-      (!*binding || view->dirty.project || view->dirty.variables ||
+      (!*projectFiles || view->dirty.project || view->dirty.variables ||
        std::any_of(view->dirty.trajectories.begin(),
                    view->dirty.trajectories.end(),
                    [](const auto& item) { return item.second; }))) {
     return WorkspaceError{WorkspaceErrorCode::unsaved_changes,
                           "project has unsaved changes"};
   }
-  filesystemQueue.RetireProjectActors(projectToken);
   const auto closed = coordinator.CloseProject(projectToken);
   if (const auto* token = std::get_if<application::ProjectToken>(&closed)) {
     projectOpen = false;
@@ -1087,6 +1022,8 @@ WorkspaceService::CloseProject(bool discardUnsaved) {
       State::CloseOwned(state, discardUnsaved, token, std::move(transition)));
 }
 
+// Retry close barriers until queued non-transition work has drained or the
+// project token changes.
 coro::task<WorkspaceOperationResult<std::monostate>>
 WorkspaceService::State::CloseOwned(
     std::shared_ptr<State> state, bool discardUnsaved,
@@ -1160,7 +1097,7 @@ WorkspaceService::SaveInMemoryProject(persistence::DocumentFiles files) {
   }
   if (std::get<std::optional<persistence::DocumentFiles>>(currentFiles)) {
     co_return WorkspaceError{WorkspaceErrorCode::invalid_operation,
-                             "project already has file bindings"};
+                             "project already has file paths"};
   }
   const auto current = state_->coordinator.GetView();
   if (const auto* error =
@@ -1259,18 +1196,18 @@ WorkspaceService::CreateTrajectory(persistence::DocumentFiles files,
                              "no project is open"};
   }
   const auto currentFiles = state_->coordinator.GetProjectFiles();
-  const auto* binding =
+  const auto* projectFiles =
       std::get_if<std::optional<persistence::DocumentFiles>>(&currentFiles);
-  if (!binding || !*binding ||
-      !persistence::CompatibleDocumentFiles(**binding, files) ||
-      (*binding)->trajectories.contains(id) ||
+  if (!projectFiles || !*projectFiles ||
+      !persistence::CompatibleDocumentFiles(**projectFiles, files) ||
+      (*projectFiles)->trajectories.contains(id) ||
       !files.trajectories.contains(id) ||
-      files.trajectories.size() != (*binding)->trajectories.size() + 1) {
+      files.trajectories.size() != (*projectFiles)->trajectories.size() + 1) {
     co_return WorkspaceError{
         WorkspaceErrorCode::invalid_operation,
         "trajectory creation requires the current project files"};
   }
-  for (const auto& [existingId, path] : (*binding)->trajectories) {
+  for (const auto& [existingId, path] : (*projectFiles)->trajectories) {
     if (!files.trajectories.contains(existingId)) {
       co_return WorkspaceError{
           WorkspaceErrorCode::invalid_operation,
@@ -1284,7 +1221,7 @@ WorkspaceService::CreateTrajectory(persistence::DocumentFiles files,
                              "trajectory already exists in the document"};
   }
   auto outcome = co_await RunTrajectoryChange(
-      TrajectoryChange::create, **binding, std::move(files), std::move(id),
+      TrajectoryChange::create, **projectFiles, std::move(files), std::move(id),
       std::move(serializedTrajectory), {}, view.projectToken, view.revision);
   if (const auto* error = std::get_if<WorkspaceError>(&outcome)) {
     co_return *error;
@@ -1308,11 +1245,12 @@ WorkspaceService::DeleteTrajectory(persistence::DocumentFiles files,
                              "no project is open"};
   }
   const auto currentFiles = state_->coordinator.GetProjectFiles();
-  const auto* binding =
+  const auto* projectFiles =
       std::get_if<std::optional<persistence::DocumentFiles>>(&currentFiles);
-  if (!binding || !*binding || (*binding)->project != files.project ||
-      (*binding)->variables != files.variables ||
-      (*binding)->trajectories != files.trajectories ||
+  if (!projectFiles || !*projectFiles ||
+      (*projectFiles)->project != files.project ||
+      (*projectFiles)->variables != files.variables ||
+      (*projectFiles)->trajectories != files.trajectories ||
       !files.trajectories.contains(id)) {
     co_return WorkspaceError{
         WorkspaceErrorCode::invalid_operation,
@@ -1345,6 +1283,8 @@ WorkspaceService::Redo() {
   return ChangeHistory(true);
 }
 
+// Preview history and reconstruct trajectory file paths. Apply changes that
+// do not alter file mappings directly; queue structural changes otherwise.
 coro::task<WorkspaceOperationResult<application::DocumentView>>
 WorkspaceService::ChangeHistory(bool redo) {
   RequireExecutorContext();
@@ -1369,9 +1309,9 @@ WorkspaceService::ChangeHistory(bool redo) {
   }
   const auto target = std::get<std::shared_ptr<const Document>>(preview);
   const auto filesResult = state_->coordinator.GetProjectFiles();
-  const auto* binding =
+  const auto* projectFiles =
       std::get_if<std::optional<persistence::DocumentFiles>>(&filesResult);
-  if (!target || !binding || !*binding) {
+  if (!target || !projectFiles || !*projectFiles) {
     const auto applied =
         redo ? state_->coordinator.Redo() : state_->coordinator.Undo();
     if (const auto* error =
@@ -1382,8 +1322,8 @@ WorkspaceService::ChangeHistory(bool redo) {
       co_return std::get<application::DocumentView>(applied);
     }
   }
-  auto targetFiles = **binding;
-  state_->RememberFiles(view->projectToken, **binding);
+  auto targetFiles = **projectFiles;
+  state_->RememberFiles(view->projectToken, **projectFiles);
   for (auto it = targetFiles.trajectories.begin();
        it != targetFiles.trajectories.end();) {
     if (!target->trajectories.find(it->first)) {
@@ -1412,7 +1352,7 @@ WorkspaceService::ChangeHistory(bool redo) {
     targetFiles.trajectories.emplace(
         id, targetFiles.project.parent_path() / (trajectory.name + ".traj"));
   }
-  if (targetFiles.trajectories == (*binding)->trajectories) {
+  if (targetFiles.trajectories == (*projectFiles)->trajectories) {
     const auto applied =
         redo ? state_->coordinator.Redo() : state_->coordinator.Undo();
     if (const auto* error =
@@ -1424,11 +1364,13 @@ WorkspaceService::ChangeHistory(bool redo) {
     }
   }
   co_return co_await RunTrajectoryChange(
-      redo ? TrajectoryChange::redo : TrajectoryChange::undo, **binding,
+      redo ? TrajectoryChange::redo : TrajectoryChange::undo, **projectFiles,
       std::move(targetFiles), {}, {}, target, view->projectToken,
       view->revision);
 }
 
+// Publish a running status and enqueue a structural change. Deliver its
+// in-memory commit once; later disk outcomes are published through status.
 coro::task<WorkspaceOperationResult<application::DocumentView>>
 WorkspaceService::RunTrajectoryChange(
     TrajectoryChange change, persistence::DocumentFiles current,
@@ -1462,27 +1404,6 @@ WorkspaceService::RunTrajectoryChange(
   Result outcome;
   try {
     state->RememberFiles(token, current);
-    std::set<std::string> affectedTrajectories;
-    for (const auto& [trajectoryId, path] : current.trajectories) {
-      const auto it = target.trajectories.find(trajectoryId);
-      if (it == target.trajectories.end() || it->second != path) {
-        affectedTrajectories.insert(trajectoryId);
-      }
-    }
-    for (const auto& [trajectoryId, path] : target.trajectories) {
-      const auto it = current.trajectories.find(trajectoryId);
-      if (it == current.trajectories.end() || it->second != path) {
-        affectedTrajectories.insert(trajectoryId);
-      }
-    }
-    const auto& pendingFiles =
-        std::get<application::PendingTrajectoryFiles>(pending);
-    for (const auto& [trajectoryId, path] : pendingFiles.create) {
-      affectedTrajectories.insert(trajectoryId);
-    }
-    for (const auto& [trajectoryId, path] : pendingFiles.remove) {
-      affectedTrajectories.insert(trajectoryId);
-    }
     auto delivered = co_await Awaiter{
         state->executor,
         {},
@@ -1490,8 +1411,7 @@ WorkspaceService::RunTrajectoryChange(
          target = std::move(target), id = std::move(id),
          serialized = std::move(serializedTrajectory),
          historyTarget = std::move(historyTarget), token, revision, operationId,
-         history, affectedTrajectories = std::move(affectedTrajectories)](
-            Awaiter::Completion completion) mutable {
+         history](Awaiter::Completion completion) mutable {
           auto replied = std::make_shared<bool>(false);
           auto respond = [completion, replied](Result result) {
             if (!*replied) {
@@ -1518,8 +1438,7 @@ WorkspaceService::RunTrajectoryChange(
               [state, token, operationId, respond](std::exception_ptr error) {
                 respond(
                     state->ReportOperationFailure(token, operationId, error));
-              },
-              std::move(affectedTrajectories));
+              });
         }};
     if (const auto* failure =
             std::get_if<choreo::async::CallbackFailure>(&delivered)) {
@@ -1544,6 +1463,8 @@ WorkspaceService::RunTrajectoryChange(
   co_return outcome;
 }
 
+// Run the structural change, deliver its commit or error, and publish its
+// terminal status after the initial filesystem attempt.
 coro::task<void> WorkspaceService::State::ChangeTrajectoryWithStatus(
     std::shared_ptr<State> state, TrajectoryChange change,
     persistence::DocumentFiles current, persistence::DocumentFiles target,
@@ -1598,6 +1519,9 @@ coro::task<void> WorkspaceService::State::ChangeTrajectoryWithStatus(
   co_return;
 }
 
+// Validate file paths and prepare additions on the worker, commit the document
+// and history first, then attempt pending deletions followed by creations.
+// Record successful file changes and retain failures for later retry.
 coro::task<WorkspaceOperationResult<application::DocumentView>>
 WorkspaceService::State::ChangeTrajectory(
     std::shared_ptr<State> state, TrajectoryChange change,
@@ -1608,16 +1532,19 @@ WorkspaceService::State::ChangeTrajectory(
     std::function<void(application::DocumentView)> committed,
     filesystem::detail::CoroutineOperation& execution) {
   const auto currentToken = state->coordinator.GetProjectToken();
-  const auto bindingResult = state->coordinator.GetProjectFiles();
-  const auto* binding =
-      std::get_if<std::optional<persistence::DocumentFiles>>(&bindingResult);
+  const auto projectFilesResult = state->coordinator.GetProjectFiles();
+  const auto* projectFiles =
+      std::get_if<std::optional<persistence::DocumentFiles>>(
+          &projectFilesResult);
   if (!std::holds_alternative<application::ProjectToken>(currentToken) ||
-      std::get<application::ProjectToken>(currentToken) != token || !binding ||
-      !*binding || (*binding)->project != current.project ||
-      (*binding)->variables != current.variables ||
-      (*binding)->trajectories != current.trajectories) {
-    co_return WorkspaceError{WorkspaceErrorCode::stale_project,
-                             "project bindings changed before trajectory work"};
+      std::get<application::ProjectToken>(currentToken) != token ||
+      !projectFiles || !*projectFiles ||
+      (*projectFiles)->project != current.project ||
+      (*projectFiles)->variables != current.variables ||
+      (*projectFiles)->trajectories != current.trajectories) {
+    co_return WorkspaceError{
+        WorkspaceErrorCode::stale_project,
+        "project file paths changed before trajectory work"};
   }
   if ((change == TrajectoryChange::undo || change == TrajectoryChange::redo) &&
       state->coordinator.WorkspaceRevision() != revision) {
@@ -1714,77 +1641,32 @@ WorkspaceService::State::ChangeTrajectory(
   }
   application::PendingTrajectoryFiles completed;
   std::string failures;
-  struct FileChange {
-    std::string id;
-    std::filesystem::path path;
-    bool create;
-  };
-  std::array<std::vector<FileChange>, 2> changes;
-  std::array<std::vector<filesystem::FileActorRequest>, 2> requests;
-  for (const auto& [trajectoryId, path] : remaining.remove) {
-    changes[0].push_back({trajectoryId, path, false});
-    requests[0].push_back(
-        {{token, filesystem::LogicalFileKind::trajectory, trajectoryId},
-         false,
-         [path] { persistence::DeleteTrajectoryFileIfPresent(path); }});
-  }
-  for (const auto& [trajectoryId, path] : remaining.create) {
-    changes[1].push_back({trajectoryId, path, true});
-    requests[1].push_back(
-        {{token, filesystem::LogicalFileKind::trajectory, trajectoryId},
-         false,
-         [path, content = additions.at(trajectoryId)] {
-           RequireNewFile(path);
-           if (!path.parent_path().empty()) {
-             std::filesystem::create_directories(path.parent_path());
-           }
-           choreo::util::WriteFileAtomically(path, content, false);
-         }});
-  }
-  std::exception_ptr fileError;
-  for (std::size_t phase = 0; phase < requests.size(); ++phase) {
-    if (phase == 1 && (fileError || !failures.empty())) {
-      break;
-    }
-    if (requests[phase].empty()) {
-      continue;
-    }
-    auto outcome = co_await execution.OnCallback<
-        std::shared_ptr<filesystem::FileActorBatch>>(
-        {}, [&](filesystem::FileActorBatchAwaiter::Completion completion) {
-          filesystem::SubmitFileBatch(state->filesystemQueue.FileActors(),
-                                      std::move(requests[phase]),
-                                      std::move(completion));
-        });
-    if (const auto* error =
-            std::get_if<choreo::async::CallbackFailure>(&outcome)) {
-      fileError = error->Error();
-      break;
-    }
-    if (std::holds_alternative<choreo::async::CallbackCancelled>(outcome)) {
-      fileError = std::make_exception_ptr(
-          std::logic_error("trajectory file changes were cancelled"));
-      break;
-    }
-    const auto& batch =
-        *std::get<std::shared_ptr<filesystem::FileActorBatch>>(outcome);
-    for (std::size_t index = 0; index < changes[phase].size(); ++index) {
-      const auto& change = changes[phase][index];
-      const auto& result = batch.outcomes[index];
-      if (result.error) {
-        failures += "\n" + change.path.string() + ": " +
-                    ExceptionMessage(result.error);
-      } else if (result.result ==
-                 filesystem::FileOperationResult::superseded) {
-        failures += "\n" + change.path.string() +
-                    ": structural operation was superseded";
-      } else if (change.create) {
-        completed.create.emplace(change.id, change.path);
-      } else {
-        completed.remove.emplace(change.id, change.path);
+  const auto fileError = co_await execution.OnWorker([&] {
+    for (const auto& [trajectoryId, path] : remaining.remove) {
+      try {
+        persistence::DeleteTrajectoryFileIfPresent(path);
+        completed.remove.emplace(trajectoryId, path);
+      } catch (const std::exception& error) {
+        failures += "\n" + path.string() + ": " + error.what();
       }
     }
-  }
+    if (!failures.empty()) {
+      return;
+    }
+    for (const auto& [trajectoryId, path] : remaining.create) {
+      try {
+        RequireNewFile(path);
+        if (!path.parent_path().empty()) {
+          std::filesystem::create_directories(path.parent_path());
+        }
+        choreo::util::WriteFileAtomically(path, additions.at(trajectoryId),
+                                          false);
+        completed.create.emplace(trajectoryId, path);
+      } catch (const std::exception& error) {
+        failures += "\n" + path.string() + ": " + error.what();
+      }
+    }
+  });
   const auto recorded =
       state->coordinator.CompleteTrajectoryFiles(completed, token);
   if (const auto* error =
@@ -1845,6 +1727,8 @@ void ReloadFiles(session::DocumentStore& session,
 
 namespace {
 
+// Validate extensions, paths, trajectory UUIDs, and new-file targets, then
+// create the parent directories needed for project files.
 void PrepareCreateProjectFiles(
     const persistence::DocumentFiles& files,
     const persistence::SerializedDocument& serialized) {

@@ -101,6 +101,7 @@ struct ProjectFilesEvent {
   std::optional<persistence::DocumentFiles> files;
 };
 
+// Physical trajectory creations and deletions still to be completed.
 struct PendingTrajectoryFiles {
   std::map<std::string, std::filesystem::path> create;
   std::map<std::string, std::filesystem::path> remove;
@@ -168,15 +169,24 @@ class DocumentCoordinator {
   // Reject new edits and project changes while allowing pending saves to
   // finish.
   OperationResult<std::monostate> QuiesceChanges();
+  // Set compatible file paths for the current project and notify listeners.
+  // Removed trajectory paths lose their saved baselines.
   OperationResult<std::monostate> SetProjectFiles(
       persistence::DocumentFiles files, ProjectToken expectedProjectToken);
+  // Return the current file paths, or an empty optional for an in-memory
+  // project.
   OperationResult<std::optional<persistence::DocumentFiles>> GetProjectFiles()
       const;
+  // Return outstanding trajectory creates and deletes for the project token.
   OperationResult<PendingTrajectoryFiles> GetPendingTrajectoryFiles(
       ProjectToken expectedProjectToken) const;
+  // Clear completed ID/path pairs that still match pending work. This must run
+  // in an active filesystem operation callback.
   OperationResult<std::monostate> CompleteTrajectoryFiles(
       const PendingTrajectoryFiles& completed,
       ProjectToken expectedProjectToken);
+  // Subscribe to deferred file-path changes, including the current paths when
+  // they exist; unsubscribe removes the listener by ID.
   std::uint64_t SubscribeProjectFiles(ProjectFilesListener listener);
   OperationResult<std::monostate> UnsubscribeProjectFiles(std::uint64_t id);
 
@@ -184,7 +194,7 @@ class DocumentCoordinator {
   OperationResult<DocumentView> OpenProject(
       DocumentContent document, persistence::SerializedDocument savedFiles,
       ProjectToken expectedProjectToken);
-  // Open a new project with no saved files or filesystem bindings.
+  // Open a new project with no saved files or filesystem paths.
   OperationResult<DocumentView> OpenInMemoryProject(
       DocumentContent document, ProjectToken expectedProjectToken);
   OperationResult<DocumentView> ReplaceProject(
@@ -212,9 +222,11 @@ class DocumentCoordinator {
   friend class workspace::WorkspaceService;
   struct State;
   OperationResult<std::shared_ptr<const Document>> PreviewHistory(bool redo);
+  // Commit an edit with matching file paths and record resulting file changes.
   OperationResult<DocumentView> CompleteWorkspaceEdit(
       DocumentContent document, persistence::DocumentFiles files,
       std::uint64_t expectedRevision, ProjectToken expectedProjectToken);
+  // Apply undo/redo with matching file paths and record resulting file changes.
   OperationResult<DocumentView> CompleteWorkspaceHistory(
       bool redo, persistence::DocumentFiles files,
       std::uint64_t expectedRevision, ProjectToken expectedProjectToken);
@@ -241,8 +253,8 @@ class DocumentCoordinator {
       std::uint64_t expectedRevision, ProjectToken expectedProjectToken);
   PendingTrajectoryFiles PrepareTrajectoryFiles(
       const persistence::DocumentFiles& files) const;
-  void ApplyWorkspaceBindings(persistence::DocumentFiles& files,
-                              PendingTrajectoryFiles& pending) noexcept;
+  void ApplyWorkspaceFilePaths(persistence::DocumentFiles& files,
+                               PendingTrajectoryFiles& pending) noexcept;
 
   std::shared_ptr<State> state_;
 };
