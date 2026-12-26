@@ -71,9 +71,9 @@ endif()
 
 FetchContent_Declare(
     Sleipnir
-    GIT_REPOSITORY https://github.com/calcmogul/Sleipnir
-    # main on 2026-12-12
-    GIT_TAG a4acb0a0c65ef08f778befd31eb08786d58fdee6
+    GIT_REPOSITORY https://github.com/SleipnirGroup/Sleipnir
+    # main on 2026-12-25
+    GIT_TAG fb3a7046aa8afca15d706b4d00f8cc9491ab3d21
     SYSTEM
 )
 FetchContent_MakeAvailable(Sleipnir)

@@ -2,9 +2,8 @@
 
 #pragma once
 
+#include <sleipnir/autodiff/matrix.hpp>
 #include <sleipnir/autodiff/real.hpp>
-
-#include "trajopt/geometry/translation2.hpp"
 
 namespace trajopt::detail {
 
@@ -16,10 +15,10 @@ namespace trajopt::detail {
 /// @param line_end The end of the line segment.
 /// @param point The point.
 /// @return The squared distance from the point to the line segment.
-template <typename T, typename U>
-slp::Real<double> line_point_squared_distance(const Translation2<T>& line_start,
-                                              const Translation2<T>& line_end,
-                                              const Translation2<U>& point) {
+inline slp::Real<double> line_point_squared_distance(
+    const slp::RealVector<double>& line_start,
+    const slp::RealVector<double>& line_end,
+    const slp::RealVector<double>& point) {
   auto lerp = [](const auto& a, const auto& b, const auto& t) {
     return a + (b - a) * t;
   };

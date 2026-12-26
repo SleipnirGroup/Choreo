@@ -5,12 +5,13 @@
 #include <cassert>
 #include <utility>
 
+#include <Eigen/Core>
+#include <sleipnir/autodiff/matrix.hpp>
+#include <sleipnir/autodiff/pose2.hpp>
 #include <sleipnir/autodiff/real.hpp>
 #include <sleipnir/optimization/problem.hpp>
 
 #include "trajopt/constraint/detail/line_point_squared_distance.hpp"
-#include "trajopt/geometry/pose2.hpp"
-#include "trajopt/geometry/translation2.hpp"
 #include "trajopt/util/symbol_exports.hpp"
 
 namespace trajopt {
@@ -28,9 +29,9 @@ class TRAJOPT_DLLEXPORT PointLineConstraint {
   /// @param field_line_end Field line end.
   /// @param min_distance Minimum distance between robot point and field line.
   ///     Must be nonnegative.
-  explicit PointLineConstraint(Translation2d robot_point,
-                               Translation2d field_line_start,
-                               Translation2d field_line_end,
+  explicit PointLineConstraint(Eigen::Vector2d robot_point,
+                               Eigen::Vector2d field_line_start,
+                               Eigen::Vector2d field_line_end,
                                double min_distance)
       : m_robot_point{std::move(robot_point)},
         m_field_line_start{std::move(field_line_start)},
@@ -47,21 +48,24 @@ class TRAJOPT_DLLEXPORT PointLineConstraint {
   /// @param angular_velocity The robot's angular velocity.
   /// @param linear_acceleration The robot's linear acceleration.
   /// @param angular_acceleration The robot's angular acceleration.
-  void apply(slp::Problem<double>& problem, const Pose2v<double>& pose,
-             [[maybe_unused]] const Translation2v<double>& linear_velocity,
-             [[maybe_unused]] const slp::Real<double>& angular_velocity,
-             [[maybe_unused]] const Translation2v<double>& linear_acceleration,
-             [[maybe_unused]] const slp::Real<double>& angular_acceleration) {
-    auto point = pose.translation() + m_robot_point.rotate_by(pose.rotation());
+  void apply(
+      slp::Problem<double>& problem, const slp::Pose2<double>& pose,
+      [[maybe_unused]] const slp::RealVector<double>& linear_velocity,
+      [[maybe_unused]] const slp::Real<double>& angular_velocity,
+      [[maybe_unused]] const slp::RealVector<double>& linear_acceleration,
+      [[maybe_unused]] const slp::Real<double>& angular_acceleration) {
+    auto point = pose.translation() +
+                 pose.rotation() * slp::RealVector<double>{m_robot_point};
     auto squared_distance = detail::line_point_squared_distance(
-        m_field_line_start, m_field_line_end, point);
+        slp::RealVector<double>{m_field_line_start},
+        slp::RealVector<double>{m_field_line_end}, point);
     problem.subject_to(squared_distance >= m_min_distance * m_min_distance);
   }
 
  private:
-  Translation2d m_robot_point;
-  Translation2d m_field_line_start;
-  Translation2d m_field_line_end;
+  Eigen::Vector2d m_robot_point;
+  Eigen::Vector2d m_field_line_start;
+  Eigen::Vector2d m_field_line_end;
   double m_min_distance;
 };
 

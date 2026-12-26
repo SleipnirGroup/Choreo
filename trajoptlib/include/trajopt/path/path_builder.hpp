@@ -11,6 +11,9 @@
 #include <utility>
 #include <vector>
 
+#include <Eigen/Core>
+#include <Eigen/Geometry>
+
 #include "trajopt/constraint/angular_velocity_max_magnitude_constraint.hpp"
 #include "trajopt/constraint/constraint.hpp"
 #include "trajopt/constraint/lane_constraint.hpp"
@@ -24,8 +27,6 @@
 #include "trajopt/constraint/point_point_min_constraint.hpp"
 #include "trajopt/constraint/pose_equality_constraint.hpp"
 #include "trajopt/constraint/translation_equality_constraint.hpp"
-#include "trajopt/geometry/pose2.hpp"
-#include "trajopt/geometry/translation2.hpp"
 #include "trajopt/path/path.hpp"
 #include "trajopt/util/generate_linear_initial_guess.hpp"
 #include "trajopt/util/generate_spline_initial_guess.hpp"
@@ -87,10 +88,10 @@ class TRAJOPT_DLLEXPORT PathBuilder {
   /// @param from_index The index of the waypoint the initial guess point comes
   ///     after.
   /// @param guess_points The sequence of initial guess points.
-  void sgmt_initial_guess_points(size_t from_index,
-                                 std::span<const Pose2d> guess_points) {
+  void sgmt_initial_guess_points(
+      size_t from_index, std::span<const Eigen::Isometry2d> guess_points) {
     new_wpts(from_index + 1);
-    std::vector<Pose2d>& to_initial_guess_points =
+    std::vector<Eigen::Isometry2d>& to_initial_guess_points =
         initial_guess_points.at(from_index + 1);
     to_initial_guess_points.insert(to_initial_guess_points.begin(),
                                    guess_points.begin(), guess_points.end());
@@ -101,9 +102,21 @@ class TRAJOPT_DLLEXPORT PathBuilder {
   ///
   /// @param index The waypoint's index.
   /// @param pose The pose.
-  void pose_wpt(size_t index, const Pose2d& pose) {
+  void pose_wpt(size_t index, const Eigen::Isometry2d& pose) {
     wpt_constraint(index, PoseEqualityConstraint{pose});
     empty_wpt(index, pose);
+  }
+
+  /// Applies a pose constraint to a waypoint, and adds an initial guess with
+  /// the same pose.
+  ///
+  /// @param index The waypoint's index.
+  /// @param translation The translation.
+  /// @param heading The heading in radians.
+  void pose_wpt(size_t index, const Eigen::Vector2d& translation,
+                double heading) {
+    pose_wpt(index,
+             Eigen::Translation2d{translation} * Eigen::Rotation2Dd{heading});
   }
 
   /// Applies a translation constraint to a waypoint, and adds an initial guess
@@ -112,19 +125,31 @@ class TRAJOPT_DLLEXPORT PathBuilder {
   /// @param index The waypoint's index.
   /// @param translation The translation.
   /// @param heading_guess The heading initial guess.
-  void translation_wpt(size_t index, const Translation2d& translation,
+  void translation_wpt(size_t index, const Eigen::Vector2d& translation,
                        double heading_guess = 0.0) {
     wpt_constraint(index, TranslationEqualityConstraint{translation});
-    empty_wpt(index, {translation, {heading_guess}});
+    empty_wpt(index, Eigen::Translation2d{translation} *
+                         Eigen::Rotation2Dd{heading_guess});
   }
 
   /// Sets a waypoint's pose initial guess.
   ///
   /// @param index The waypoint's index.
   /// @param pose_guess The pose initial guess.
-  void empty_wpt(size_t index, const Pose2d& pose_guess) {
+  void empty_wpt(size_t index, const Eigen::Isometry2d& pose_guess) {
     new_wpts(index);
     initial_guess_points.at(index).back() = pose_guess;
+  }
+
+  /// Sets a waypoint's pose initial guess.
+  ///
+  /// @param index The waypoint's index.
+  /// @param translation_guess The translation initial guess.
+  /// @param heading_guess The heading initial guess in radians.
+  void empty_wpt(size_t index, const Eigen::Vector2d& translation_guess,
+                 double heading_guess) {
+    empty_wpt(index, Eigen::Translation2d{translation_guess} *
+                         Eigen::Rotation2Dd{heading_guess});
   }
 
   /// Applies a linear velocity direction constraint to a waypoint.
@@ -165,7 +190,7 @@ class TRAJOPT_DLLEXPORT PathBuilder {
   /// @param field_point The field point to point at.
   /// @param heading_tolerance The heading tolerance.
   /// @param flip Whether to point away from the field point.
-  void wpt_point_at(size_t index, const Translation2d& field_point,
+  void wpt_point_at(size_t index, const Eigen::Vector2d& field_point,
                     double heading_tolerance, bool flip) {
     wpt_constraint(index,
                    PointAtConstraint{field_point, heading_tolerance, flip});
@@ -178,7 +203,7 @@ class TRAJOPT_DLLEXPORT PathBuilder {
   /// @param index The waypoint's index.
   /// @param center The circle's center.
   /// @param radius The circle's radius.
-  void wpt_keep_in_circle(size_t index, const Translation2d& center,
+  void wpt_keep_in_circle(size_t index, const Eigen::Vector2d& center,
                           double radius) {
     for (const auto& bumper : bumpers) {
       for (const auto& point : bumper.points) {
@@ -196,7 +221,7 @@ class TRAJOPT_DLLEXPORT PathBuilder {
   /// @param field_points The points defining the keep-in polygon (must wind
   ///     counterclockwise).
   void wpt_keep_in_polygon(size_t index,
-                           std::span<Translation2d> field_points) {
+                           std::span<Eigen::Vector2d> field_points) {
     for (size_t i = 0; i < field_points.size(); ++i) {
       size_t j = (i + 1) % field_points.size();
       wpt_constraint(
@@ -221,8 +246,8 @@ class TRAJOPT_DLLEXPORT PathBuilder {
   /// @param center_line_start The center line's start point.
   /// @param center_line_end The center line's end point.
   /// @param tolerance The distance from the center line to each lane edge.
-  void wpt_keep_in_lane(size_t index, const Translation2d& center_line_start,
-                        const Translation2d& center_line_end,
+  void wpt_keep_in_lane(size_t index, const Eigen::Vector2d& center_line_start,
+                        const Eigen::Vector2d& center_line_end,
                         double tolerance) {
     wpt_constraint(
         index, LaneConstraint{center_line_start, center_line_end, tolerance});
@@ -235,7 +260,7 @@ class TRAJOPT_DLLEXPORT PathBuilder {
   /// @param index The waypoint's index.
   /// @param center The circle's center.
   /// @param radius The circle's radius.
-  void wpt_keep_out_circle(size_t index, const Translation2d& center,
+  void wpt_keep_out_circle(size_t index, const Eigen::Vector2d& center,
                            double radius) {
     for (const auto& bumper : bumpers) {
       for (size_t i = 0; i < bumper.points.size(); ++i) {
@@ -304,7 +329,7 @@ class TRAJOPT_DLLEXPORT PathBuilder {
   /// @param heading_tolerance The heading tolerance.
   /// @param flip Whether to point away from the field point.
   void sgmt_point_at(size_t from_index, size_t to_index,
-                     Translation2d field_point, double heading_tolerance,
+                     Eigen::Vector2d field_point, double heading_tolerance,
                      bool flip) {
     sgmt_constraint(from_index, to_index,
                     PointAtConstraint{field_point, heading_tolerance, flip});
@@ -319,7 +344,7 @@ class TRAJOPT_DLLEXPORT PathBuilder {
   /// @param center The circle's center.
   /// @param radius The circle's radius.
   void sgmt_keep_in_circle(size_t from_index, size_t to_index,
-                           const Translation2d& center, double radius) {
+                           const Eigen::Vector2d& center, double radius) {
     for (const auto& bumper : bumpers) {
       for (size_t i = 0; i < bumper.points.size(); ++i) {
         sgmt_constraint(
@@ -338,7 +363,7 @@ class TRAJOPT_DLLEXPORT PathBuilder {
   /// @param field_points The points defining the keep-in polygon (must wind
   ///     counterclockwise).
   void sgmt_keep_in_polygon(size_t from_index, size_t to_index,
-                            std::span<Translation2d> field_points) {
+                            std::span<Eigen::Vector2d> field_points) {
     for (size_t i = 0; i < field_points.size(); ++i) {
       size_t j = (i + 1) % field_points.size();
       sgmt_constraint(
@@ -366,8 +391,8 @@ class TRAJOPT_DLLEXPORT PathBuilder {
   /// @param center_line_end The center line's end point.
   /// @param tolerance The distance from the center line to each lane edge.
   void sgmt_keep_in_lane(size_t from_index, size_t to_index,
-                         const Translation2d& center_line_start,
-                         const Translation2d& center_line_end,
+                         const Eigen::Vector2d& center_line_start,
+                         const Eigen::Vector2d& center_line_end,
                          double tolerance) {
     sgmt_constraint(
         from_index, to_index,
@@ -383,7 +408,7 @@ class TRAJOPT_DLLEXPORT PathBuilder {
   /// @param center The circle's center.
   /// @param radius The circle's radius.
   void sgmt_keep_out_circle(size_t from_index, size_t to_index,
-                            Translation2d center, double radius) {
+                            Eigen::Vector2d center, double radius) {
     for (const auto& bumper : bumpers) {
       for (size_t i = 0; i < bumper.points.size(); ++i) {
         size_t j = (i + 1) % bumper.points.size();
@@ -446,7 +471,7 @@ class TRAJOPT_DLLEXPORT PathBuilder {
     double safety_distance;
 
     /// The list of points that make up this keep-out region.
-    std::vector<Translation2d> points;
+    std::vector<Eigen::Vector2d> points;
   };
 
   /// The path.
@@ -456,7 +481,7 @@ class TRAJOPT_DLLEXPORT PathBuilder {
   std::vector<KeepOutRegion> bumpers;
 
   /// The initial guess points.
-  std::vector<std::vector<Pose2d>> initial_guess_points;
+  std::vector<std::vector<Eigen::Isometry2d>> initial_guess_points;
 
   /// The control interval counts.
   std::vector<size_t> control_interval_counts;
@@ -497,7 +522,8 @@ class TRAJOPT_DLLEXPORT PathBuilder {
 
     for (size_t i = path.waypoints.size(); i <= final_index; ++i) {
       path.waypoints.emplace_back();
-      initial_guess_points.emplace_back(std::vector<Pose2d>{{0.0, 0.0, {0.0}}});
+      initial_guess_points.emplace_back(
+          std::vector{Eigen::Isometry2d::Identity()});
       if (i != 0) {
         control_interval_counts.push_back(40);
       }

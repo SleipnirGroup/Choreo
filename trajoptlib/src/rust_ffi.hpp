@@ -14,7 +14,6 @@
 #include <sleipnir/optimization/solver/exit_status.hpp>
 
 #include "trajopt/differential_trajectory_generator.hpp"
-#include "trajopt/geometry/translation2.hpp"
 #include "trajopt/swerve_trajectory_generator.hpp"
 
 // Override cxx try/catch so it catches thrown integers/exit conditions

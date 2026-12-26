@@ -5,11 +5,12 @@
 #include <cassert>
 #include <utility>
 
+#include <Eigen/Core>
+#include <sleipnir/autodiff/matrix.hpp>
+#include <sleipnir/autodiff/pose2.hpp>
 #include <sleipnir/autodiff/real.hpp>
 #include <sleipnir/optimization/problem.hpp>
 
-#include "trajopt/geometry/pose2.hpp"
-#include "trajopt/geometry/translation2.hpp"
 #include "trajopt/util/symbol_exports.hpp"
 
 namespace trajopt {
@@ -26,8 +27,8 @@ class TRAJOPT_DLLEXPORT PointPointMinConstraint {
   /// @param field_point Field point.
   /// @param min_distance Minimum distance between robot line and field point.
   ///     Must be nonnegative.
-  explicit PointPointMinConstraint(Translation2d robot_point,
-                                   Translation2d field_point,
+  explicit PointPointMinConstraint(Eigen::Vector2d robot_point,
+                                   Eigen::Vector2d field_point,
                                    double min_distance)
       : m_robot_point{std::move(robot_point)},
         m_field_point{std::move(field_point)},
@@ -43,21 +44,23 @@ class TRAJOPT_DLLEXPORT PointPointMinConstraint {
   /// @param angular_velocity The robot's angular velocity.
   /// @param linear_acceleration The robot's linear acceleration.
   /// @param angular_acceleration The robot's angular acceleration.
-  void apply(slp::Problem<double>& problem, const Pose2v<double>& pose,
-             [[maybe_unused]] const Translation2v<double>& linear_velocity,
-             [[maybe_unused]] const slp::Real<double>& angular_velocity,
-             [[maybe_unused]] const Translation2v<double>& linear_acceleration,
-             [[maybe_unused]] const slp::Real<double>& angular_acceleration) {
+  void apply(
+      slp::Problem<double>& problem, const slp::Pose2<double>& pose,
+      [[maybe_unused]] const slp::RealVector<double>& linear_velocity,
+      [[maybe_unused]] const slp::Real<double>& angular_velocity,
+      [[maybe_unused]] const slp::RealVector<double>& linear_acceleration,
+      [[maybe_unused]] const slp::Real<double>& angular_acceleration) {
     auto bumper_corner =
-        pose.translation() + m_robot_point.rotate_by(pose.rotation());
-    auto dx = m_field_point.x() - bumper_corner.x();
-    auto dy = m_field_point.y() - bumper_corner.y();
+        pose.translation() +
+        pose.rotation() * slp::RealVector<double>{m_robot_point};
+    auto dx = m_field_point.x() - bumper_corner[0];
+    auto dy = m_field_point.y() - bumper_corner[1];
     problem.subject_to(dx * dx + dy * dy >= m_min_distance * m_min_distance);
   }
 
  private:
-  Translation2d m_robot_point;
-  Translation2d m_field_point;
+  Eigen::Vector2d m_robot_point;
+  Eigen::Vector2d m_field_point;
   double m_min_distance;
 };
 

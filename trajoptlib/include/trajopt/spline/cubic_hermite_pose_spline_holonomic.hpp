@@ -6,9 +6,8 @@
 #include <optional>
 #include <utility>
 
-#include "trajopt/geometry/pose2.hpp"
-#include "trajopt/geometry/rotation2.hpp"
-#include "trajopt/geometry/translation2.hpp"
+#include <Eigen/Geometry>
+
 #include "trajopt/spline/cubic_hermite_spline.hpp"
 #include "trajopt/spline/cubic_hermite_spline1d.hpp"
 #include "trajopt/util/symbol_exports.hpp"
@@ -20,7 +19,7 @@ namespace trajopt {
 class TRAJOPT_DLLEXPORT CubicHermitePoseSplineHolonomic : CubicHermiteSpline {
  public:
   /// Pose2d with curvature.
-  using PoseWithCurvature = std::pair<Pose2d, double>;
+  using PoseWithCurvature = std::pair<Eigen::Isometry2d, double>;
 
   /// Constructs a cubic pose spline.
   ///
@@ -38,29 +37,29 @@ class TRAJOPT_DLLEXPORT CubicHermitePoseSplineHolonomic : CubicHermiteSpline {
       std::array<double, 2> x_initial_control_vector,
       std::array<double, 2> x_final_control_vector,
       std::array<double, 2> y_initial_control_vector,
-      std::array<double, 2> y_final_control_vector, Rotation2d r0,
-      Rotation2d r1)
+      std::array<double, 2> y_final_control_vector, Eigen::Rotation2Dd r0,
+      Eigen::Rotation2Dd r1)
       : CubicHermiteSpline(x_initial_control_vector, x_final_control_vector,
                            y_initial_control_vector, y_final_control_vector),
         r0(r0),
-        theta(0.0, (-r0).rotate_by(r1).radians(), 0, 0) {}
+        theta(0.0, (r0.inverse() * r1).smallestAngle(), 0, 0) {}
 
   /// Return course at point t.
   ///
   /// @param t The point t
   /// @return The course at point t.
-  Rotation2d GetCourse(double t) const {
+  Eigen::Rotation2Dd GetCourse(double t) const {
     const PoseWithCurvature spline_point =
         CubicHermiteSpline::get_point(t).value();
-    return spline_point.first.rotation();
+    return Eigen::Rotation2Dd{spline_point.first.linear()};
   }
 
   /// Return heading at point t.
   ///
   /// @param t The point t
   /// @return The heading at point t.
-  Rotation2d get_heading(double t) const {
-    return r0.rotate_by(Rotation2d{theta.get_position(t)});
+  Eigen::Rotation2Dd get_heading(double t) const {
+    return r0 * Eigen::Rotation2Dd{theta.get_position(t)};
   }
 
   /// Return heading rate at point t.
@@ -81,13 +80,14 @@ class TRAJOPT_DLLEXPORT CubicHermitePoseSplineHolonomic : CubicHermiteSpline {
     } else {
       const auto spline_point = CubicHermiteSpline::get_point(t).value();
       return PoseWithCurvature{
-          {spline_point.first.translation(), get_heading(t)},
+          Eigen::Translation2d{spline_point.first.translation()} *
+              get_heading(t),
           spline_point.second};
     }
   }
 
  private:
-  Rotation2d r0;
+  Eigen::Rotation2Dd r0;
   CubicHermiteSpline1d theta;
 };
 
