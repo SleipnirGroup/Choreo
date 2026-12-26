@@ -1,0 +1,19 @@
+var searchData=
+[
+  ['waypoint_0',['Waypoint',['../structtrajopt_1_1Waypoint.html',1,'trajopt']]],
+  ['waypoint_5fconstraints_1',['waypoint_constraints',['../structtrajopt_1_1Waypoint.html#a6ece02569e778f706e4d966fe9c80fcd',1,'trajopt::Waypoint']]],
+  ['waypoints_2',['waypoints',['../structtrajopt_1_1Path.html#aa016afbb20f0831545ab03e2cf8e2ea0',1,'trajopt::Path']]],
+  ['wheel_5fcof_3',['wheel_cof',['../structtrajopt_1_1DifferentialDrivetrain.html#af1fb4cae35c3f184a0a5e26ce4ffec39',1,'trajopt::DifferentialDrivetrain::wheel_cof'],['../structtrajopt_1_1SwerveDrivetrain.html#a22468f75d0409e89b356b1bb24e67a64',1,'trajopt::SwerveDrivetrain::wheel_cof']]],
+  ['wheel_5fmax_5fangular_5fvelocity_4',['wheel_max_angular_velocity',['../structtrajopt_1_1DifferentialDrivetrain.html#ac1f0cd273f21f00128de849780914b56',1,'trajopt::DifferentialDrivetrain::wheel_max_angular_velocity'],['../structtrajopt_1_1SwerveDrivetrain.html#a1c3101bec737c5566eabf743e48d868f',1,'trajopt::SwerveDrivetrain::wheel_max_angular_velocity']]],
+  ['wheel_5fmax_5ftorque_5',['wheel_max_torque',['../structtrajopt_1_1DifferentialDrivetrain.html#a9905d88a3093b60c098ff0bcde713038',1,'trajopt::DifferentialDrivetrain::wheel_max_torque'],['../structtrajopt_1_1SwerveDrivetrain.html#aeebd45a8a7e9f1483c6038fbecf23915',1,'trajopt::SwerveDrivetrain::wheel_max_torque']]],
+  ['wheel_5fradius_6',['wheel_radius',['../structtrajopt_1_1DifferentialDrivetrain.html#ab25e8134dc5737209e5fa4e322a19d0d',1,'trajopt::DifferentialDrivetrain::wheel_radius'],['../structtrajopt_1_1SwerveDrivetrain.html#a6580a5a0d91a7174528512bb1728ddc5',1,'trajopt::SwerveDrivetrain::wheel_radius']]],
+  ['wpt_5fangular_5fvelocity_5fmax_5fmagnitude_7',['wpt_angular_velocity_max_magnitude',['../classtrajopt_1_1PathBuilder.html#a998c1c0f4e507b8d01c62b4818319743',1,'trajopt::PathBuilder']]],
+  ['wpt_5fkeep_5fin_5fcircle_8',['wpt_keep_in_circle',['../classtrajopt_1_1PathBuilder.html#ae3a6cd61eb6728c6e84e0ce4ae495314',1,'trajopt::PathBuilder']]],
+  ['wpt_5fkeep_5fin_5flane_9',['wpt_keep_in_lane',['../classtrajopt_1_1PathBuilder.html#a548bd0de10ebe255b1c1c317a9886efd',1,'trajopt::PathBuilder']]],
+  ['wpt_5fkeep_5fin_5fpolygon_10',['wpt_keep_in_polygon',['../classtrajopt_1_1PathBuilder.html#a550a8bcb025c315476378342b49c0a94',1,'trajopt::PathBuilder']]],
+  ['wpt_5fkeep_5fout_5fcircle_11',['wpt_keep_out_circle',['../classtrajopt_1_1PathBuilder.html#ae548367aee54be2a438e4931e42fed2b',1,'trajopt::PathBuilder']]],
+  ['wpt_5flinear_5facceleration_5fmax_5fmagnitude_12',['wpt_linear_acceleration_max_magnitude',['../classtrajopt_1_1PathBuilder.html#afa824325d14d396a8c7f3cbc01773d37',1,'trajopt::PathBuilder']]],
+  ['wpt_5flinear_5fvelocity_5fdirection_13',['wpt_linear_velocity_direction',['../classtrajopt_1_1PathBuilder.html#a06d7fa2052a021bfcfb570dcf81d1575',1,'trajopt::PathBuilder']]],
+  ['wpt_5flinear_5fvelocity_5fmax_5fmagnitude_14',['wpt_linear_velocity_max_magnitude',['../classtrajopt_1_1PathBuilder.html#a75a9b546b511d482a2407c2df77f9afd',1,'trajopt::PathBuilder']]],
+  ['wpt_5fpoint_5fat_15',['wpt_point_at',['../classtrajopt_1_1PathBuilder.html#a684aa6d7b4ae4043a65434532a7c92e4',1,'trajopt::PathBuilder']]]
+];

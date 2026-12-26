@@ -1,0 +1,1 @@
+typeSearchIndex = [{"l":"All Classes and Interfaces","u":"allclasses-index.html","k":"18"},{"p":"choreo.auto","l":"AutoChooser"},{"p":"choreo.auto","l":"AutoChooserOpMode"},{"p":"choreo.auto","l":"AutoFactory"},{"p":"choreo.auto","l":"AutoRoutine"},{"p":"choreo.auto","l":"AutoTrajectory"}];updateSearchResults();
