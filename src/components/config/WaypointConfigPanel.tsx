@@ -83,7 +83,7 @@ class WaypointPanel extends Component<Props, State> {
                 ></PoseAssignToWaypointDropdown>
               </span>
               <Input
-                title="Samples"
+                title="Intervals"
                 suffix=""
                 showCheckbox={!waypoint.isLast()}
                 enabled={waypoint.overrideIntervals && !waypoint.isLast()}
@@ -97,7 +97,7 @@ class WaypointPanel extends Component<Props, State> {
                 setNumber={(num) => {
                   waypoint.setIntervals(num);
                 }}
-                titleTooltip="Override the number of samples between this and next waypoint"
+                titleTooltip="Override the number of intervals between this and the next waypoint. Ten intervals produce eleven samples, including both waypoints."
               ></Input>
               <BooleanInput
                 title={"Split"}

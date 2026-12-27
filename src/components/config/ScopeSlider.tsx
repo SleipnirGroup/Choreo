@@ -1,11 +1,10 @@
 import { Slider, SliderProps } from "@mui/material";
 import { observer } from "mobx-react";
 import { Component } from "react";
-import { IHolonomicWaypointStore } from "../../document/HolonomicWaypointStore";
 
 type Props = {
   isRange: boolean;
-  points: IHolonomicWaypointStore[];
+  points: readonly { uuid: string }[];
   startIndex: number;
   endIndex: number;
   setRange: (arg1: [number] | [number, number]) => void;

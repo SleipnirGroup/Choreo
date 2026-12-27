@@ -1,5 +1,13 @@
 import { ConstraintData } from "../ConstraintDefinitions";
 import { Dimensions } from "../ExpressionStore";
+import type {
+  DriveType,
+  Constraint as SchemaConstraint,
+  Waypoint as SchemaWaypoint,
+  WaypointID,
+  WpiDifferentialSample,
+  WpiHolonomicSample
+} from "@choreo/document";
 export { TRAJ_SCHEMA_VERSION } from "./TrajSchemaVersion";
 import { TRAJ_SCHEMA_VERSION } from "./TrajSchemaVersion";
 export { PROJECT_SCHEMA_VERSION } from "./ProjectSchemaVersion";
@@ -74,56 +82,25 @@ export interface Project {
   codegen: CodeGenConfig;
 }
 
-export interface Waypoint<T extends ExprOrNumber> {
+export interface Waypoint<T extends ExprOrNumber> extends Pick<
+  SchemaWaypoint,
+  | "uuid"
+  | "intervals"
+  | "split"
+  | "fixTranslation"
+  | "fixHeading"
+  | "overrideIntervals"
+> {
   x: T;
   y: T;
   heading: T;
-  intervals: number;
-  split: boolean;
-  fixTranslation: boolean;
-  fixHeading: boolean;
-  overrideIntervals: boolean;
 }
 
-export type WaypointIDX = number | "first" | "last";
-
-export type WaypointUUID = "first" | "last" | { uuid: string };
-
-export interface Constraint {
-  from: WaypointIDX;
-  to?: WaypointIDX;
+export interface Constraint extends Pick<
+  SchemaConstraint,
+  "uuid" | "from" | "to" | "enabled"
+> {
   data: ConstraintData;
-  enabled: boolean;
-}
-
-export interface SwerveSample {
-  t: number;
-  x: number;
-  y: number;
-  heading: number;
-  vx: number;
-  vy: number;
-  omega: number;
-  ax: number;
-  ay: number;
-  alpha: number;
-  fx?: [number, number, number, number];
-  fy?: [number, number, number, number];
-}
-
-export interface DifferentialSample {
-  t: number;
-  x: number;
-  y: number;
-  heading: number;
-  vl: number;
-  vr: number;
-  omega: number;
-  al: number;
-  ar: number;
-  alpha: number;
-  fl: number;
-  fr: number;
 }
 
 export interface ProgressUpdate {
@@ -132,7 +109,7 @@ export interface ProgressUpdate {
     | "differentialTrajectory"
     | "diagnosticText"
     | "intervalCounts";
-  update: SwerveSample[] | DifferentialSample[] | string | number[];
+  update: WpiHolonomicSample[] | WpiDifferentialSample[] | string | number[];
 }
 
 export interface ChoreoPath<T extends ExprOrNumber> {
@@ -141,12 +118,12 @@ export interface ChoreoPath<T extends ExprOrNumber> {
   targetDt: T;
 }
 
-export type SampleType = "Swerve" | "Differential";
+export type SampleType = Exclude<DriveType, "Mecanum">;
 export interface Output {
   config: RobotConfig<number> | null;
   sampleType: SampleType | undefined;
   waypoints: number[];
-  samples: SwerveSample[] | DifferentialSample[];
+  samples: WpiHolonomicSample[] | WpiDifferentialSample[];
   splits: number[];
 }
 
@@ -179,7 +156,7 @@ export type NamedCommand = {
 };
 
 export type EventMarkerData = {
-  target: WaypointIDX | undefined;
+  target: WaypointID | undefined;
   offset: Expr;
   /**
    * The timestamp along the trajectory of the waypoint this marker targeted on the last generation.

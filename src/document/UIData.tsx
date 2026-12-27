@@ -1,6 +1,4 @@
 import {
-  Circle,
-  CircleOutlined,
   CropFree,
   Grid4x4,
   Room,
@@ -9,7 +7,7 @@ import {
   SquareOutlined,
   Flip
 } from "@mui/icons-material";
-import { ReactElement } from "react";
+import type { ReactElement } from "react";
 import Waypoint from "../assets/Waypoint";
 import KeyboardShortcutsPanel from "../components/config/KeyboardShortcutsPanel";
 import RobotConfigPanel from "../components/config/robotconfig/RobotConfigPanel";
@@ -20,31 +18,10 @@ import {
 } from "./ConstraintDefinitions";
 import { ConstraintStore } from "./ConstraintStore";
 import CodeGenConfigPanel from "../components/config/CodeGenConfigPanel";
+import { WaypointData } from "./WaypointData";
 
 /* Navbar stuff */
-export const WaypointData: {
-  [key: string]: {
-    index: number;
-    name: string;
-    icon: ReactElement;
-  };
-} = {
-  FullWaypoint: {
-    index: 0,
-    name: "Pose Waypoint",
-    icon: <Waypoint />
-  },
-  TranslationWaypoint: {
-    index: 1,
-    name: "Translation Waypoint",
-    icon: <Circle />
-  },
-  EmptyWaypoint: {
-    index: 2,
-    name: "Empty Waypoint",
-    icon: <CircleOutlined />
-  }
-};
+export { WaypointData };
 export const NavbarData: {
   [key: string]: {
     index: number;

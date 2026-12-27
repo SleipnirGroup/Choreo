@@ -12,7 +12,7 @@ type Props = {
   enabled: boolean;
   checkboxEnabled?: boolean;
   /** The value of the input */
-  number: number;
+  number: number | null;
   /** The number of decimal places to show when not editing. */
   roundingPrecision?: number;
   setNumber: (newNumber: number) => void;
@@ -52,7 +52,7 @@ class Input extends Component<Props, State> {
     this.setState({
       focused: false,
       editing: false,
-      editedValue: this.props.number.toString()
+      editedValue: this.props.number?.toString() ?? ""
     });
   }
 
@@ -60,9 +60,9 @@ class Input extends Component<Props, State> {
     this.setState({
       focused: true,
       editing: false,
-      editedValue: this.props.number.toString()
+      editedValue: this.props.number?.toString() ?? ""
     });
-    this.inputElemRef.current!.value = this.props.number.toString();
+    this.inputElemRef.current!.value = this.props.number?.toString() ?? "";
   }
 
   editingMode() {
@@ -77,7 +77,7 @@ class Input extends Component<Props, State> {
       return this.state.editedValue;
     } else {
       if (this.state.focused) {
-        return this.props.number.toString();
+        return this.props.number?.toString() ?? "";
       } else {
         return this.getRoundedStr();
       }
@@ -85,6 +85,7 @@ class Input extends Component<Props, State> {
   }
 
   getRoundedStr(): string {
+    if (this.props.number === null) return "";
     const precision = this.props.roundingPrecision ?? 3;
     return (
       Math.round(this.props.number * 10 ** precision) /
@@ -128,6 +129,7 @@ class Input extends Component<Props, State> {
         <input
           ref={this.inputElemRef}
           type="text"
+          aria-label={this.props.title}
           className={
             styles.Number +
             (showNumberWhenDisabled ? " " + styles.ShowWhenDisabled : "")
@@ -185,6 +187,9 @@ class Input extends Component<Props, State> {
         {this.props.showCheckbox ? (
           <Checkbox
             className={styles.Checkbox}
+            slotProps={{
+              input: { "aria-label": `${this.props.title} override` }
+            }}
             checked={this.props.enabled}
             onChange={this.setEnabled}
             disabled={!(this.props.checkboxEnabled ?? true)}

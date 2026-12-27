@@ -1,5 +1,5 @@
-<svg viewBox="-0.5 -0.5 17.541 9.0692" xmlns="http://www.w3.org/2000/svg">
-    <g id="field" transform="scale(1 -1) translate(0 -8.0692)">
+<svg viewBox="-8.7705 -4.5346 17.541 9.0692" xmlns="http://www.w3.org/2000/svg">
+    <g id="field" transform="translate(8.2705 -4.0346) scale(-1 1)">
         <defs>
             <filter id="dark">
                 <feComponentTransfer>

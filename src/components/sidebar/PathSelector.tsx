@@ -42,6 +42,7 @@ class PathSelectorIcon extends Component<
     selected: boolean;
     upToDate: boolean;
     onGenerate: () => void;
+    onRetrySave: () => void;
   },
   object
 > {
@@ -72,14 +73,24 @@ class PathSelectorIcon extends Component<
     }
     if (this.props.saveState == SavingState.ERROR) {
       return (
-        <PriorityHigh
+        <IconButton
           className={styles.SidebarIcon}
-          htmlColor={
-            this.props.selected
-              ? "var(--select-yellow)"
-              : "var(--accent-purple)"
-          }
-        ></PriorityHigh>
+          aria-label="Retry trajectory save"
+          title="Retry trajectory save"
+          onClick={(event) => {
+            event.preventDefault();
+            event.stopPropagation();
+            this.props.onRetrySave();
+          }}
+        >
+          <PriorityHigh
+            htmlColor={
+              this.props.selected
+                ? "var(--select-yellow)"
+                : "var(--accent-purple)"
+            }
+          />
+        </IconButton>
       );
     }
     if (this.props.upToDate) {
@@ -194,6 +205,7 @@ class PathSelectorOption extends Component<OptionProps, OptionState> {
           saveState={this.getPath().ui.savingState}
           upToDate={this.getPath().ui.upToDate}
           onGenerate={() => doc.generatePath(this.props.uuid)}
+          onRetrySave={() => this.getPath().retrySave()}
           generating={this.getPath().ui.generating}
         ></PathSelectorIcon>
         <Tooltip

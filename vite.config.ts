@@ -14,7 +14,13 @@ export default defineConfig(async () => ({
     port: 1420,
     strictPort: true,
     watch: {
-      ignored: ["target/**"]
+      ignored: [
+        "**/target/**",
+        "**/build/**",
+        "**/build-*/**",
+        "**/b-*/**",
+        "**/.venv/**"
+      ]
     }
   },
   // to make use of `TAURI_DEBUG` and other env variables

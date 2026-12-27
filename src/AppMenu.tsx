@@ -19,11 +19,10 @@ import {
 import IconButton from "@mui/material/IconButton";
 import Tooltip from "@mui/material/Tooltip";
 import { path } from "@tauri-apps/api";
-import { ask } from "@tauri-apps/plugin-dialog";
 import { observer } from "mobx-react";
 import { Component } from "react";
 import {
-  newProject,
+  newProjectSelectFeedback,
   saveProjectDialog,
   uiState,
   openDiagnosticZipWithInfo,
@@ -161,18 +160,7 @@ class AppMenu extends Component<Props, State> {
             {/* New Project */}
             <ListItemButton
               onClick={async () => {
-                if (
-                  uiState.hasSaveLocation ||
-                  !(await ask("Do you want to save this project first?", {
-                    title: "Choreo",
-                    kind: "warning"
-                  }))
-                ) {
-                  await newProject();
-                } else {
-                  await saveProjectDialog();
-                  await newProject();
-                }
+                await newProjectSelectFeedback();
               }}
             >
               <ListItemIcon>

@@ -33,6 +33,11 @@ import FieldConstraintAddLayer from "./constraintDisplay/FieldConstraintAddLayer
 import FieldConstraintDisplayLayer from "./constraintDisplay/FieldConstraintDisplayLayer";
 import * as FieldDimensions from "./fields/FieldDimensions";
 import Field2026 from "./fields/FieldImage2026.svg";
+import {
+  allianceFlipTransform,
+  fieldImageTransform,
+  fieldViewBox
+} from "./fieldLayout";
 
 type Props = object;
 
@@ -50,8 +55,6 @@ class FieldOverlayRoot extends Component<Props, State> {
     zoom: 1,
     fieldMatrix: DOMMatrixIdentity
   };
-  canvasHeightMeters!: number;
-  canvasWidthMeters!: number;
   svgRef: React.RefObject<SVGSVGElement | null>;
   frameRef: React.RefObject<SVGGElement | null>;
   constructor(props: Props) {
@@ -205,8 +208,6 @@ class FieldOverlayRoot extends Component<Props, State> {
     });
   }
   render() {
-    this.canvasHeightMeters = FieldDimensions.FIELD_WIDTH + 1;
-    this.canvasWidthMeters = FieldDimensions.FIELD_LENGTH + 1;
     const layers = uiState.layers;
     const constraintSelected = uiState.isConstraintSelected();
     const eventMarkerSelected = uiState.isEventMarkerSelected();
@@ -214,9 +215,7 @@ class FieldOverlayRoot extends Component<Props, State> {
     return (
       <svg
         ref={this.svgRef}
-        viewBox={`${-0.5} ${0.5 - this.canvasHeightMeters} ${
-          this.canvasWidthMeters
-        } ${this.canvasHeightMeters}`}
+        viewBox={fieldViewBox}
         xmlns="http://www.w3.org/2000/svg"
         style={{
           width: "100%",
@@ -241,9 +240,7 @@ class FieldOverlayRoot extends Component<Props, State> {
             {/* Background */}
             {layers[ViewLayers.Field] && (
               <>
-                <g
-                  transform={`scale(1 -1) translate(-0.5, ${-FieldDimensions.FIELD_WIDTH - 0.5})`}
-                >
+                <g transform={fieldImageTransform}>
                   <Field2026></Field2026>
                 </g>
               </>
@@ -336,10 +333,7 @@ class FieldOverlayRoot extends Component<Props, State> {
               <FieldEventMarkers></FieldEventMarkers>
             </g>
             {layers[ViewLayers.FlippedPath] && (
-              <g
-                id="flippedPath"
-                transform="translate(16.541 8.0692) rotate(180)"
-              >
+              <g id="flippedPath" transform={allianceFlipTransform}>
                 <use
                   x="0"
                   y="0"
@@ -414,10 +408,7 @@ class FieldOverlayRoot extends Component<Props, State> {
               )}
             </g>
             {layers[ViewLayers.FlippedPath] && (
-              <g
-                id="flippedRobot"
-                transform={`translate(${FieldDimensions.FIELD_LENGTH} ${FieldDimensions.FIELD_WIDTH}) rotate(180)`}
-              >
+              <g id="flippedRobot" transform={allianceFlipTransform}>
                 <use
                   x="0"
                   y="0"

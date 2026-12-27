@@ -8,6 +8,16 @@
   --top-nav-height: 64px;
   --sidebar-width: 300px;
   --divider-gray: rgba(255, 255, 255, 0.12);
+  --expression-font-family: "Roboto Mono Variable", monospace;
+  --expression-font-size: 14px;
+  --expression-text-color: #e6edf3;
+  --expression-number-color: #d7b8ff;
+  --expression-string-color: #b5d99c;
+  --expression-function-color: #9dc8ff;
+  --expression-boolean-color: #d7b8ff;
+  --expression-type-color: #9dc8ff;
+  --expression-keyword-color: #d7b8ff;
+  --expression-comment-color: #a4b0ba;
   user-select: none;
   -webkit-user-select: none;
   cursor: default;

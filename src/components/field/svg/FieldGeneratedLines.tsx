@@ -16,7 +16,7 @@ function FieldGeneratedLines() {
   // to trigger rerenders when mutating the in-progress trajectory in place
   const _ = path.ui.generationIterationNumber;
   trajectory.forEach((sample) => {
-    generatedPathString += `${sample.x},${sample.y} `;
+    generatedPathString += `${sample.pose.translation.x},${sample.pose.translation.y} `;
   });
   const key = uiState.selectedPathGradient as keyof typeof PathGradients;
   const pathGradient = PathGradients[key];
@@ -44,7 +44,7 @@ function FieldGeneratedLines() {
             }
             const nextSample = samples[i + 1];
 
-            const args: PathGradientArgs<any> = {
+            const args: PathGradientArgs = {
               samples: path.ui.generating
                 ? path.ui.generationProgress
                 : path.trajectory.samples,
@@ -52,16 +52,17 @@ function FieldGeneratedLines() {
               section: path.ui.generating
                 ? 0
                 : (path.trajectory.getIdxOfFullTrajectory(i) ?? [0, 0])[0],
-              documentModel: doc
+              floorSpeed:
+                doc.robotConfig.wheelMaxVelocity * doc.robotConfig.radius.value
             };
             // 0 t = red, 1 t = green
             return (
               <line
                 key={i}
-                x1={sample.x}
-                y1={sample.y}
-                x2={nextSample.x}
-                y2={nextSample.y}
+                x1={sample.pose.translation.x}
+                y1={sample.pose.translation.y}
+                x2={nextSample.pose.translation.x}
+                y2={nextSample.pose.translation.y}
                 strokeWidth={0.05}
                 stroke={pathGradient.function(args)}
               ></line>

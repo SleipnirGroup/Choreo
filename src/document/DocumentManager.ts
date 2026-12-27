@@ -107,7 +107,8 @@ export type EnvConstructors = {
     data: Partial<DataMap[K]["props"]>,
     enabled: boolean,
     from: IWaypointScope,
-    to?: IWaypointScope
+    to?: IWaypointScope,
+    uuid?: string
   ) => IConstraintStore;
 };
 function getConstructors(vars: () => IVariables): EnvConstructors {
@@ -178,7 +179,7 @@ function getConstructors(vars: () => IVariables): EnvConstructors {
         x: vars().createExpression(waypoint.x, "Length"),
         y: vars().createExpression(waypoint.y, "Length"),
         heading: vars().createExpression(waypoint.heading, "Angle"),
-        uuid: crypto.randomUUID()
+        uuid: waypoint.uuid
       });
       return w;
     },
@@ -204,12 +205,13 @@ function getConstructors(vars: () => IVariables): EnvConstructors {
       data: Partial<DataMap[K]["props"]>,
       enabled: boolean,
       from: IWaypointScope,
-      to?: IWaypointScope
+      to?: IWaypointScope,
+      uuid?: string
     ) => {
       const store = ConstraintStore.create({
         from,
         to,
-        uuid: crypto.randomUUID(),
+        uuid: uuid ?? crypto.randomUUID(),
         //@ts-expect-error more constraint stuff not quite working
         data: constraintDataConstructors[type](data),
         enabled
@@ -240,7 +242,7 @@ const env = {
   history: () => doc.history,
   vars: () => doc.variables,
   renameVariable: renameVariable,
-  exporter: async (uuid: string) => writeTrajectory(uuid).catch(tracing.error),
+  exporter: (uuid: string) => writeTrajectory(uuid),
   create: getConstructors(() => doc.variables)
 };
 export type Env = typeof env;
@@ -428,7 +430,15 @@ export async function setupEventListeners() {
   tauriWindow
     .getCurrentWindow()
     .listen(TauriEvent.WINDOW_CLOSE_REQUESTED, async () => {
-      if (!(await canSave())) {
+      if (uiState.hasSaveLocation) {
+        try {
+          await flushCurrentProject();
+        } catch (error) {
+          tracing.error(error);
+          toast.error(`Could not save before closing: ${String(error)}`);
+          return;
+        }
+      } else {
         if (
           await ask("Save project?", {
             title: "Choreo",
@@ -497,7 +507,7 @@ export async function setupEventListeners() {
     doc.redo();
   });
   hotkeys("command+n,ctrl+n", { keydown: true }, () => {
-    newProject();
+    void newProjectSelectFeedback();
   });
   hotkeys("command+=,ctrl+=", () => {
     doc.zoomIn();
@@ -608,8 +618,8 @@ export async function setupEventListeners() {
       select(newWaypoint);
     } else {
       const newWaypoint = doc.pathlist.activePath.addWaypoint();
-      newWaypoint.x.set(5);
-      newWaypoint.y.set(5);
+      newWaypoint.x.set(0);
+      newWaypoint.y.set(0);
       newWaypoint.heading.set(0);
       select(newWaypoint);
     }
@@ -634,7 +644,7 @@ export async function openProjectSelectFeedback() {
       kind: "warning"
     }))
   ) {
-    await saveProjectDialog();
+    if (!(await saveProjectDialog())) return;
   }
   await Commands.openProjectDialog().then((filepath) =>
     openProject(filepath).catch((err) => {
@@ -645,14 +655,20 @@ export async function openProjectSelectFeedback() {
 }
 
 export async function openProject(projectPath: OpenFilePayload) {
+  await flushCurrentProject();
+  const originalFingerprint = projectFingerprint();
   // Capture the state prior to the deserialization
   const originalRoot = await Commands.getDeployRoot();
+  if (projectFingerprint() !== originalFingerprint) {
+    throw new Error("The project changed while opening. Please try again.");
+  }
   const originalSnapshot = getSnapshot(doc);
   const originalUiState = getSnapshot(uiState);
   const originalHistory = getSnapshot(doc.history);
   const originalLastOpenedItem = localStorage.getItem(
     LocalStorageKeys.LAST_OPENED_FILE_LOCATION
   );
+  let modified = false;
   try {
     const dir = projectPath.dir;
     const name = projectPath.name.split(".")[0];
@@ -687,6 +703,10 @@ export async function openProject(projectPath: OpenFilePayload) {
     if (project === undefined) {
       throw "Internal error. Check console logs.";
     }
+    if (projectFingerprint() !== originalFingerprint) {
+      throw new Error("The project changed while opening. Please try again.");
+    }
+    modified = true;
     doc.deserializeChor(project);
     pathNamesReactionDisposer?.(); // prevents the reaction from triggering for every addPath()
     doc.pathlist.deleteAll();
@@ -705,15 +725,19 @@ export async function openProject(projectPath: OpenFilePayload) {
     uiState.setProjectSavingTime(new Date());
   } catch (e) {
     await Commands.setDeployRoot(originalRoot);
-    if (originalLastOpenedItem != null) {
-      localStorage.setItem(
-        LocalStorageKeys.LAST_OPENED_FILE_LOCATION,
-        originalLastOpenedItem
-      );
+    if (modified) {
+      if (originalLastOpenedItem != null) {
+        localStorage.setItem(
+          LocalStorageKeys.LAST_OPENED_FILE_LOCATION,
+          originalLastOpenedItem
+        );
+      } else {
+        localStorage.removeItem(LocalStorageKeys.LAST_OPENED_FILE_LOCATION);
+      }
+      applySnapshot(doc, originalSnapshot);
+      applySnapshot(uiState, originalUiState);
+      applySnapshot(doc.history, originalHistory);
     }
-    applySnapshot(doc, originalSnapshot);
-    applySnapshot(uiState, originalUiState);
-    applySnapshot(doc.history, originalHistory);
     throw e;
   }
 }
@@ -752,14 +776,43 @@ function getSelectedConstraint() {
   });
 }
 
+export async function newProjectSelectFeedback() {
+  try {
+    if (
+      !uiState.hasSaveLocation &&
+      (await ask("Do you want to save this project first?", {
+        title: "Choreo",
+        kind: "warning"
+      })) &&
+      !(await saveProjectDialog())
+    ) {
+      return;
+    }
+    await newProject();
+  } catch (error) {
+    tracing.error(error);
+    toast.error(`Could not create a new project: ${String(error)}`);
+  }
+}
+
 export async function newProject(promptForCodegen: boolean = true) {
+  await flushCurrentProject();
+  const originalFingerprint = projectFingerprint();
+  const originalRoot = await Commands.getDeployRoot();
+  const newChor = await Commands.defaultProject();
+  if (projectFingerprint() !== originalFingerprint) {
+    throw new Error("The project changed while opening. Please try again.");
+  }
+  await Commands.setDeployRoot("");
+  if (projectFingerprint() !== originalFingerprint) {
+    await Commands.setDeployRoot(originalRoot);
+    throw new Error("The project changed while opening. Please try again.");
+  }
   applySnapshot(uiState, {
     settingsTab: 0,
     layers: ViewLayerDefaults,
     projectSavingState: SavingState.NO_LOCATION
   });
-  await Commands.setDeployRoot("");
-  const newChor = await Commands.defaultProject();
   doc.deserializeChor(newChor);
   uiState.loadPathGradientFromLocalStorage();
   doc.pathlist.deleteAll();
@@ -810,12 +863,22 @@ export async function renamePath(uuid: string, newName: string) {
 }
 
 export async function deletePath(uuid: string) {
-  if (uiState.hasSaveLocation) {
+  const expectedRoot = uiState.projectDir;
+  if (uiState.hasSaveLocation && expectedRoot !== undefined) {
     const trajectory = doc.pathlist.paths.get(uuid);
     if (trajectory) {
-      await Commands.deleteTrajectory(trajectory.serialize)
-        .finally(() => doc.pathlist.deletePath(uuid))
-        .catch(tracing.error);
+      try {
+        await Commands.deleteTrajectory(trajectory.serialize, expectedRoot);
+      } catch (error) {
+        tracing.error(error);
+        const detail =
+          typeof error === "object" && error !== null && "content" in error
+            ? String(error.content)
+            : String(error);
+        toast.error(`Could not delete trajectory: ${detail}`);
+        return;
+      }
+      doc.pathlist.deletePath(uuid);
     }
   } else {
     doc.pathlist.deletePath(uuid);
@@ -823,12 +886,13 @@ export async function deletePath(uuid: string) {
 }
 
 export async function writeTrajectory(uuid: string) {
-  if (await canSave()) {
+  const expectedRoot = uiState.projectDir;
+  if (expectedRoot !== undefined) {
     const trajectory = doc.pathlist.paths.get(uuid);
     if (trajectory === undefined) {
       throw `Tried to export trajectory with unknown uuid ${uuid}`;
     }
-    await Commands.writeTrajectory(trajectory.serialize);
+    await Commands.writeTrajectory(trajectory.serialize, expectedRoot);
   } else {
     tracing.warn("Can't save trajectory, skipping");
   }
@@ -844,38 +908,81 @@ export async function writeAllTrajectories() {
       writeTrajectory(uuid)
     );
     const pathNames = doc.pathlist.pathNames;
-    await Promise.allSettled(promises).then((results) => {
-      results.map((result, i) => {
-        if (result.status === "rejected") {
-          tracing.error(pathNames[i], ":", result.reason);
-        }
-      });
+    const results = await Promise.allSettled(promises);
+    const failures: unknown[] = [];
+    results.forEach((result, i) => {
+      if (result.status === "rejected") {
+        tracing.error(pathNames[i], ":", result.reason);
+        failures.push(result.reason);
+      }
     });
+    if (failures.length > 0) {
+      throw new AggregateError(failures, "Could not save all trajectories");
+    }
   }
 }
 
-export async function saveProject() {
-  if (await canSave()) {
+function projectFingerprint(): string {
+  return JSON.stringify({
+    project: doc.serializeChor(),
+    paths: [...doc.pathlist.paths.values()].map((path) => ({
+      uuid: path.uuid,
+      trajectory: path.serialize
+    }))
+  });
+}
+
+async function flushCurrentProject(): Promise<void> {
+  if (!uiState.hasSaveLocation) return;
+  const before = projectFingerprint();
+  if (!(await saveProject())) {
+    throw new Error("Could not save the project before switching.");
+  }
+  await writeAllTrajectories();
+  if (projectFingerprint() !== before) {
+    throw new Error("The project changed while saving. Please try again.");
+  }
+}
+
+export async function saveProject(): Promise<boolean> {
+  const expectedRoot = uiState.projectDir;
+  if (expectedRoot !== undefined) {
+    const project = doc.serializeChor();
+    const savedSnapshot = JSON.stringify(project);
+    const isCurrent = () =>
+      uiState.projectDir === expectedRoot &&
+      JSON.stringify(doc.serializeChor()) === savedSnapshot;
     try {
-      const tasks = [
-        Commands.writeProject(doc.serializeChor()),
-        genJavaFiles()
-      ];
-      await toast.promise(Promise.all(tasks), {
+      const save = async () => {
+        await Commands.writeProject(project, expectedRoot);
+        if (isCurrent()) await genJavaFiles();
+      };
+      await toast.promise(save(), {
         error: {
-          render(toastProps: ToastContentProps<ChoreoError>) {
-            return `Project save fail. Alert developers: (${toastProps.data!.type}) ${toastProps.data!.content}`;
+          render(toastProps: ToastContentProps<unknown>) {
+            const error = toastProps.data;
+            const detail =
+              typeof error === "object" && error !== null && "content" in error
+                ? String(error.content)
+                : String(error);
+            return `Project save failed: ${detail}`;
           }
         }
       });
-      uiState.setProjectSavingState(SavingState.SAVED);
-      uiState.setProjectSavingTime(new Date());
+      const current = isCurrent();
+      if (current) {
+        uiState.setProjectSavingState(SavingState.SAVED);
+        uiState.setProjectSavingTime(new Date());
+      }
+      return current;
     } catch {
-      uiState.setProjectSavingState(SavingState.ERROR);
+      if (isCurrent()) uiState.setProjectSavingState(SavingState.ERROR);
+      return false;
     }
   } else {
     tracing.warn("Can't save project, skipping");
     uiState.setProjectSavingState(SavingState.NO_LOCATION);
+    return false;
   }
 }
 
@@ -946,6 +1053,24 @@ export async function saveProjectDialog() {
 
   tracing.info("Saving to", dir, name);
 
+  try {
+    await flushCurrentProject();
+    const originalFingerprint = projectFingerprint();
+    const originalRoot = await Commands.getDeployRoot();
+    if (projectFingerprint() !== originalFingerprint) {
+      throw new Error("The project changed while saving. Please try again.");
+    }
+    await Commands.setDeployRoot(dir);
+    if (projectFingerprint() !== originalFingerprint) {
+      await Commands.setDeployRoot(originalRoot);
+      throw new Error("The project changed while saving. Please try again.");
+    }
+  } catch (error) {
+    tracing.error(error);
+    toast.error(`Could not change save location: ${String(error)}`);
+    return false;
+  }
+
   localStorage.setItem(
     LocalStorageKeys.LAST_OPENED_FILE_LOCATION,
     JSON.stringify({ dir, name })
@@ -953,15 +1078,23 @@ export async function saveProjectDialog() {
 
   doc.setName(name);
 
-  await Commands.setDeployRoot(dir).catch(tracing.error);
-
   uiState.setSaveFileDir(dir);
   uiState.setProjectName(name);
 
-  await saveProject();
+  if (!(await saveProject())) return false;
 
   // save all trajectories
-  await writeAllTrajectories();
+  const savedFingerprint = projectFingerprint();
+  try {
+    await writeAllTrajectories();
+  } catch (error) {
+    toast.error(`Could not save all trajectories: ${String(error)}`);
+    return false;
+  }
+  if (projectFingerprint() !== savedFingerprint) {
+    toast.error("The project changed while saving. Please try again.");
+    return false;
+  }
 
   toast.success(`Saved ${name}. Future changes will now be auto-saved.`);
   return true;

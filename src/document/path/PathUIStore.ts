@@ -1,5 +1,8 @@
 import { types, getEnv, Instance } from "mobx-state-tree";
-import { DifferentialSample, type SwerveSample } from "../schema/DocumentTypes";
+import type {
+  WpiDifferentialSample,
+  WpiHolonomicSample
+} from "@choreo/document";
 import { Env } from "../DocumentManager";
 import { SavingState } from "../UIStateStore";
 
@@ -8,7 +11,7 @@ export const PathUIStore = types
     visibleWaypointsStart: types.number,
     visibleWaypointsEnd: types.number,
     generationProgress: types.frozen<
-      Array<SwerveSample> | Array<DifferentialSample>
+      Array<WpiHolonomicSample> | Array<WpiDifferentialSample>
     >([]),
     generating: false,
     generationIterationNumber: 0,
@@ -42,7 +45,7 @@ export const PathUIStore = types
       });
     },
     setInProgressTrajectory(
-      trajectory: Array<SwerveSample> | Array<DifferentialSample>
+      trajectory: Array<WpiHolonomicSample> | Array<WpiDifferentialSample>
     ) {
       getEnv<Env>(self).withoutUndo(() => {
         self.generationProgress = trajectory;

@@ -37,7 +37,10 @@ class SaveStatusIndicator extends Component<Props, State> {
     return tooltips[this.props.savingState] ?? "";
   }
   isDisabled() {
-    return this.props.savingState != SavingState.NO_LOCATION;
+    return (
+      this.props.savingState !== SavingState.NO_LOCATION &&
+      this.props.savingState !== SavingState.ERROR
+    );
   }
   render() {
     return (
@@ -45,6 +48,7 @@ class SaveStatusIndicator extends Component<Props, State> {
         <Tooltip title={this.getTooltip()}>
           <span>
             <IconButton
+              aria-label={this.getTooltip()}
               disabled={this.isDisabled()}
               onClick={() => {
                 const state = this.props.savingState;

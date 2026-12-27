@@ -1,10 +1,12 @@
 import { IReactionDisposer, reaction } from "mobx";
+import type { WaypointID } from "@choreo/document";
 import {
   IAnyStateTreeNode,
   Instance,
   destroy,
   getEnv,
   getParentOfType,
+  isAlive,
   types
 } from "mobx-state-tree";
 import {
@@ -12,7 +14,6 @@ import {
   Expr,
   TRAJ_SCHEMA_VERSION,
   Waypoint,
-  WaypointUUID,
   type ChoreoPath,
   type Trajectory
 } from "../schema/DocumentTypes";
@@ -26,11 +27,12 @@ import { ChoreoPathStore } from "./ChoreoPathStore";
 import { ChoreoTrajectoryStore } from "./ChoreoTrajectoryStore";
 import { PathUIStore } from "./PathUIStore";
 import { findUUIDIndex } from "./utils";
-import { ChoreoError, Commands } from "../tauriCommands";
+import { Commands } from "../tauriCommands";
+import { tracing } from "../tauriTracing";
 import { SavingState } from "../UIStateStore";
 import { toast, ToastContentProps } from "react-toastify";
 export function waypointIDToText(
-  id: WaypointUUID | undefined,
+  id: WaypointID | undefined,
   points: IHolonomicWaypointStore[]
 ) {
   if (id == undefined) return "?";
@@ -135,7 +137,10 @@ export const HolonomicPathStore = types
       addWaypoint(waypoint?: Partial<Waypoint<Expr>>): IHolonomicWaypointStore {
         self.params.waypoints.push(
           getEnv<Env>(self).create.WaypointStore(
-            Object.assign({ ...DEFAULT_WAYPOINT }, waypoint)
+            Object.assign(
+              { ...DEFAULT_WAYPOINT, uuid: crypto.randomUUID() },
+              waypoint
+            )
           )
         );
         if (self.params.waypoints.length === 1) {
@@ -202,30 +207,47 @@ export const HolonomicPathStore = types
     let robotConfigListenerDisposer: IReactionDisposer;
     let exporter: Env["exporter"] = (uuid) => getEnv(self)?.exporter(uuid);
     let debounceId: ReturnType<typeof setTimeout> | undefined = undefined;
-    const afterCreate = () => {
-      const performSave = () => {
-        if (!uiState.hasSaveLocation) {
-          return;
-        }
-        self.ui.setSavingState(SavingState.SAVING);
-        toast.promise(
+    let revision = 0;
+    const performSave = () => {
+      clearTimeout(debounceId);
+      if (!uiState.hasSaveLocation) {
+        return;
+      }
+      const savingRevision = revision;
+      const pathName = self.name;
+      self.ui.setSavingState(SavingState.SAVING);
+      void toast
+        .promise(
           exporter(self.uuid)
             .then(() => {
-              self.ui.setSavingState(SavingState.SAVED);
+              if (isAlive(self) && revision === savingRevision) {
+                self.ui.setSavingState(SavingState.SAVED);
+              }
             })
-            .catch((e) => {
-              self.ui.setSavingState(SavingState.ERROR);
+            .catch((error: unknown) => {
+              if (isAlive(self) && revision === savingRevision) {
+                self.ui.setSavingState(SavingState.ERROR);
+              }
+              throw error;
             }),
           {
             error: {
-              render(toastProps: ToastContentProps<ChoreoError>) {
-                return `"${self.name}" save fail. Alert developers: (${toastProps.data!.type}) ${toastProps.data!.content}`;
+              render(toastProps: ToastContentProps<unknown>) {
+                const error = toastProps.data;
+                const detail =
+                  typeof error === "object" &&
+                  error !== null &&
+                  "content" in error
+                    ? String(error.content)
+                    : String(error);
+                return `"${pathName}" save failed: ${detail}`;
               }
             }
           }
-        );
-      };
-
+        )
+        .catch(tracing.error);
+    };
+    const afterCreate = () => {
       // Anything accessed in self.serialize will cause the trajectory to be marked stale
       // this is a reaction, not an autorun so that the effect does not happen
       // when mobx first runs it to determine dependencies.
@@ -234,6 +256,7 @@ export const HolonomicPathStore = types
           return self.serialize;
         },
         (ser) => {
+          revision++;
           self.checkUpToDate();
           clearTimeout(debounceId);
           debounceId = setTimeout(performSave, 50);
@@ -262,7 +285,8 @@ export const HolonomicPathStore = types
     return {
       afterCreate,
       disableExport,
-      beforeDestroy
+      beforeDestroy,
+      retrySave: performSave
     };
   });
 // TS complains of circular dependencies if we directly alias this
