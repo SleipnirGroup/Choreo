@@ -320,7 +320,6 @@ export function useExpressionAssistance({
     analysis?.status !== "valid"
       ? diagnosticCompletion?.argumentDiagnostic
       : undefined;
-  const preview = analysis?.preview;
   const mismatch = analysis?.mismatch;
   const selectedDiagnostic = selectDiagnostic({
     analysis,
@@ -407,7 +406,6 @@ export function useExpressionAssistance({
     analysis,
     analysisPending,
     argumentMismatch,
-    preview,
     mismatch,
     selectedDiagnostic,
     diagnostic,

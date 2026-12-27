@@ -308,7 +308,12 @@ function sizeEdits(
   if (delta === 0) {
     return [];
   }
-  const scale = drag.geometry.type === "Rectangle" ? 2 : 1;
+  const scale =
+    drag.geometry.type === "Rectangle" ||
+    drag.geometry.representation === "polygon-rectangle" ||
+    drag.geometry.representation === "rectangle-corners"
+      ? 2
+      : 1;
   const minimum =
     mode === "radius" || drag.geometry.type === "Ellipse" ? 0.001 : 0;
   return [

@@ -449,6 +449,7 @@ function Demo() {
           onApply={(source) => changeVariables(source, true)}
           diagnostics={variables.diagnostics}
           completionProvider={variableCompletion}
+          typeHintsEnabled={variables.published}
         />
         <div
           role="status"

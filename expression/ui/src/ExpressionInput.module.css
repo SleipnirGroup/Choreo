@@ -2,7 +2,7 @@
   box-sizing: border-box;
   width: 100%;
   min-width: 0;
-  font-size: 13px;
+  border-bottom: 1px solid currentColor;
   text-align: left;
 }
 
@@ -21,7 +21,16 @@
   font: inherit;
 }
 
+.ExpressionEditor :global(.cm-scroller),
+.ExpressionEditor :global(.cm-content),
+.ExpressionEditor :global(.cm-line),
+.ExpressionEditor :global(.cm-line *) {
+  font-family: var(--expression-font-family, inherit);
+  font-size: var(--expression-font-size, inherit);
+}
+
 .ExpressionEditor :global(.cm-editor .cm-content) {
+  color: var(--expression-text-color, inherit);
   white-space: pre;
   caret-color: var(--expression-caret-color, currentColor);
 }
@@ -45,6 +54,18 @@
 
 .ExpressionEditor :global(.cm-expression-boolean) {
   color: var(--expression-boolean-color, #b080d0);
+}
+
+.ExpressionEditor :global(.cm-expression-type) {
+  color: var(--expression-type-color, #5686c2);
+}
+
+.ExpressionEditor :global(.cm-expression-keyword) {
+  color: var(--expression-keyword-color, #b080d0);
+}
+
+.ExpressionEditor :global(.cm-expression-comment) {
+  color: var(--expression-comment-color, #888);
 }
 
 .ExpressionEditor :global(.cm-expression-hint)::before {
