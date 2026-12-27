@@ -126,14 +126,13 @@ int main(int argc, char** argv) {
           "differential config must round-trip");
     auto dimensionalConfig = differential.get<choreo::document::RobotConfig>();
     dimensionalConfig.radius = wpi::units::centimeter_t{10};
-    dimensionalConfig.differential->trackwidth =
-        wpi::units::centimeter_t{60};
+    dimensionalConfig.differential->trackwidth = wpi::units::centimeter_t{60};
     const json dimensionalJson{dimensionalConfig};
-    Check(dimensionalJson.at("radius").get_number() == 0.1 &&
-              dimensionalJson.at("differential")
-                      .at("trackwidth")
-                      .get_number() == 0.6,
-          "config quantities must serialize as SI values");
+    Check(
+        dimensionalJson.at("radius").get_number() == 0.1 &&
+            dimensionalJson.at("differential").at("trackwidth").get_number() ==
+                0.6,
+        "config quantities must serialize as SI values");
     invalid = differential;
     invalid["differential"]["trackwidth"] = 0;
     Rejects<choreo::document::RobotConfig>(invalid);

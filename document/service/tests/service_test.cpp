@@ -68,9 +68,7 @@ int main() {
               config.at("mass").get_number() == 5 &&
               std::abs(config.at("motor").at("freeSpeed").get_number() -
                        2 * std::numbers::pi) < 1e-9 &&
-              config.at("differential")
-                      .at("trackwidth")
-                      .get_number() == 0.5,
+              config.at("differential").at("trackwidth").get_number() == 0.5,
           "incorrect evaluated config");
 
   auto trajectory = Json::parse_or_throw(R"json({

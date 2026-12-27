@@ -187,9 +187,7 @@ class SchemaTests(unittest.TestCase):
         self.assert_valid(check, config)
         config["swerve"]["positions"]["vertices"].pop()
         self.assertFalse(check.is_valid(config))
-        config["swerve"]["positions"] = polygon(
-            (0, 0), (2, 0), (1, 1), (2, 2), (0, 2)
-        )
+        config["swerve"]["positions"] = polygon((0, 0), (2, 0), (1, 1), (2, 2), (0, 2))
         self.assert_valid(check, config)
         config = robot_config("Swerve")
         config["bumpers"]["vertices"].append(config["bumpers"]["vertices"][0])
