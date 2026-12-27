@@ -83,8 +83,8 @@ TEST_CASE("Reject malformed v4 trajectory output") {
 TEST_CASE("A failed cached load cannot throw when requesting a split") {
   using Cache = Choreo::TrajectoryCache<wpi::math::HolonomicSample>;
   Cache::Clear();
-  CHECK_FALSE(Cache::LoadTrajectory("missing-choreo-test-path"));
-  CHECK_FALSE(Cache::LoadTrajectory("missing-choreo-test-path", 0));
+  CHECK(!Cache::LoadTrajectory("missing-choreo-test-path"));
+  CHECK(!Cache::LoadTrajectory("missing-choreo-test-path", 0));
   Cache::Clear();
 }
 

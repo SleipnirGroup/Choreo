@@ -124,7 +124,7 @@ def test_rejects_legacy_missing_wrong_type_and_malformed_output():
         choreo.load_swerve_trajectory_string(json.dumps(data))
     data = document()
     data["events"][0]["enabled"] = "false"
-    with pytest.raises(ValueError, match="enabled flag"):
+    with pytest.raises(TypeError, match="enabled flag"):
         choreo.load_swerve_trajectory_string(json.dumps(data))
     data = document()
     data["events"][0]["name"] = " "

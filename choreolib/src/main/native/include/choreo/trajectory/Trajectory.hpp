@@ -280,7 +280,7 @@ class Trajectory {
   ///     the given index.
   std::optional<Trajectory<SampleType>> GetSplit(int splitIndex) const {
     // Assumption: splits[splitIndex] is a valid index of samples.
-    if (splitIndex < 0 || splitIndex >= splits.size()) {
+    if (splitIndex < 0 || static_cast<size_t>(splitIndex) >= splits.size()) {
       return std::nullopt;
     }
 
