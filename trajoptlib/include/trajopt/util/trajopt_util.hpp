@@ -82,6 +82,16 @@ inline std::vector<double> angle_linspace(double start, double end,
   return linspace(start, start + angle_modulus(end - start), num_samples);
 }
 
+/// Unwraps a sequence of angles in place so each angle is within π of the
+/// previous one.
+///
+/// @param angles Angles in radians.
+inline void unwrap_angles(std::vector<double>& angles) {
+  for (size_t i = 1; i < angles.size(); ++i) {
+    angles[i] = angles[i - 1] + angle_modulus(angles[i] - angles[i - 1]);
+  }
+}
+
 /// Returns the time a trapezoid profile takes to travel a given distance from
 /// rest to rest.
 ///

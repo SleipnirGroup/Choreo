@@ -183,6 +183,11 @@ inline Solution generate_spline_initial_guess(
       }
     }
   }
+
+  if constexpr (std::same_as<Solution, DifferentialSolution>) {
+    unwrap_angles(initial_guess.heading);
+  }
+
   return initial_guess;
 }
 
