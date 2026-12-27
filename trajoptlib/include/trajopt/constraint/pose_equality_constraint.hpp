@@ -2,8 +2,6 @@
 
 #pragma once
 
-#include <utility>
-
 #include <Eigen/Geometry>
 #include <sleipnir/autodiff/matrix.hpp>
 #include <sleipnir/autodiff/pose2.hpp>
@@ -20,8 +18,8 @@ class TRAJOPT_DLLEXPORT PoseEqualityConstraint {
   /// Constructs a PoseEqualityConstraint.
   ///
   /// @param pose The robot's pose.
-  explicit PoseEqualityConstraint(Eigen::Isometry2d pose)
-      : m_pose{std::move(pose)} {}
+  explicit PoseEqualityConstraint(const Eigen::Isometry2d& pose)
+      : m_pose{pose} {}
 
   /// Applies this constraint to the given problem.
   ///

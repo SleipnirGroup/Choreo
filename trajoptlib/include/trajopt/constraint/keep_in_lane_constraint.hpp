@@ -12,19 +12,19 @@
 
 namespace trajopt {
 
-/// Lane Constraint.
+/// Keep-in lane constraint.
 ///
-/// Specifies the robot must stay between two lines.
-class TRAJOPT_DLLEXPORT LaneConstraint {
+/// Specifies that the robot's center must stay between two lines on the field.
+class TRAJOPT_DLLEXPORT KeepInLaneConstraint {
  public:
-  /// Constructs a LaneConstraint.
+  /// Constructs a KeepInLaneConstraint.
   ///
   /// @param center_line_start Start point of the center line.
   /// @param center_line_end End point of the center line.
   /// @param tolerance Distance from center line to lane edge. Passing zero
   ///     creates a line constraint.
-  LaneConstraint(Eigen::Vector2d center_line_start,
-                 Eigen::Vector2d center_line_end, double tolerance)
+  KeepInLaneConstraint(const Eigen::Vector2d& center_line_start,
+                       const Eigen::Vector2d& center_line_end, double tolerance)
       : m_center_line_start{center_line_start},
         m_center_line_direction{
             (center_line_end - center_line_start).normalized()},

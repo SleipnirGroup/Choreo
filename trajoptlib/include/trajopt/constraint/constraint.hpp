@@ -11,16 +11,14 @@
 #include <sleipnir/optimization/problem.hpp>
 
 #include "trajopt/constraint/angular_velocity_max_magnitude_constraint.hpp"
-#include "trajopt/constraint/lane_constraint.hpp"
-#include "trajopt/constraint/line_point_constraint.hpp"
+#include "trajopt/constraint/keep_in_circle_constraint.hpp"
+#include "trajopt/constraint/keep_in_lane_constraint.hpp"
+#include "trajopt/constraint/keep_in_polygon_constraint.hpp"
+#include "trajopt/constraint/keep_out_circle_constraint.hpp"
 #include "trajopt/constraint/linear_acceleration_max_magnitude_constraint.hpp"
 #include "trajopt/constraint/linear_velocity_direction_constraint.hpp"
 #include "trajopt/constraint/linear_velocity_max_magnitude_constraint.hpp"
 #include "trajopt/constraint/point_at_constraint.hpp"
-#include "trajopt/constraint/point_line_constraint.hpp"
-#include "trajopt/constraint/point_line_region_constraint.hpp"
-#include "trajopt/constraint/point_point_max_constraint.hpp"
-#include "trajopt/constraint/point_point_min_constraint.hpp"
 #include "trajopt/constraint/pose_equality_constraint.hpp"
 #include "trajopt/constraint/translation_equality_constraint.hpp"
 
@@ -44,16 +42,14 @@ concept ConstraintLike = requires(
 using Constraint = std::variant<
     // clang-format off
     AngularVelocityMaxMagnitudeConstraint,
-    LaneConstraint,
-    LinePointConstraint,
+    KeepInCircleConstraint,
+    KeepInLaneConstraint,
+    KeepInPolygonConstraint,
+    KeepOutCircleConstraint,
     LinearAccelerationMaxMagnitudeConstraint,
     LinearVelocityDirectionConstraint,
     LinearVelocityMaxMagnitudeConstraint,
     PointAtConstraint,
-    PointLineConstraint,
-    PointLineRegionConstraint,
-    PointPointMaxConstraint,
-    PointPointMinConstraint,
     PoseEqualityConstraint,
     TranslationEqualityConstraint
     // clang-format on

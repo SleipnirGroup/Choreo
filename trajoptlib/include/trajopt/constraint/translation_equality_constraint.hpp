@@ -2,8 +2,6 @@
 
 #pragma once
 
-#include <utility>
-
 #include <Eigen/Core>
 #include <sleipnir/autodiff/matrix.hpp>
 #include <sleipnir/autodiff/pose2.hpp>
@@ -20,8 +18,8 @@ class TRAJOPT_DLLEXPORT TranslationEqualityConstraint {
   /// Constructs a TranslationEqualityConstraint.
   ///
   /// @param translation The robot's translation.
-  explicit TranslationEqualityConstraint(Eigen::Vector2d translation)
-      : m_translation{std::move(translation)} {}
+  explicit TranslationEqualityConstraint(const Eigen::Vector2d& translation)
+      : m_translation{translation} {}
 
   /// Applies this constraint to the given problem.
   ///

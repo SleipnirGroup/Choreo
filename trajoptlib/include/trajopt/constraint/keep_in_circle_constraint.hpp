@@ -3,7 +3,6 @@
 #pragma once
 
 #include <cassert>
-#include <utility>
 
 #include <Eigen/Core>
 #include <sleipnir/autodiff/matrix.hpp>
@@ -15,25 +14,21 @@
 
 namespace trajopt {
 
-/// Point-point maximum constraint.
+/// Keep-in circle constraint.
 ///
-/// Specifies the required maximum distance between a point on the robot's frame
-/// and a point on the field.
-class TRAJOPT_DLLEXPORT PointPointMaxConstraint {
+/// Specifies that a point on the robot's frame must stay inside a circle on the
+/// field.
+class TRAJOPT_DLLEXPORT KeepInCircleConstraint {
  public:
-  /// Constructs a PointPointMaxConstraint.
+  /// Constructs a KeepInCircleConstraint.
   ///
   /// @param robot_point Robot point.
-  /// @param field_point Field point.
-  /// @param max_distance Maximum distance between robot line and field point.
-  ///     Must be nonnegative.
-  explicit PointPointMaxConstraint(Eigen::Vector2d robot_point,
-                                   Eigen::Vector2d field_point,
-                                   double max_distance)
-      : m_robot_point{std::move(robot_point)},
-        m_field_point{std::move(field_point)},
-        m_max_distance{max_distance} {
-    assert(max_distance >= 0.0);
+  /// @param center The circle's center.
+  /// @param radius The circle's radius. Must be nonnegative.
+  explicit KeepInCircleConstraint(const Eigen::Vector2d& robot_point,
+                                  const Eigen::Vector2d& center, double radius)
+      : m_robot_point{robot_point}, m_center{center}, m_radius{radius} {
+    assert(radius >= 0.0);
   }
 
   /// Applies this constraint to the given problem.
@@ -50,18 +45,17 @@ class TRAJOPT_DLLEXPORT PointPointMaxConstraint {
       [[maybe_unused]] const slp::Real<double>& angular_velocity,
       [[maybe_unused]] const slp::RealVector<double>& linear_acceleration,
       [[maybe_unused]] const slp::Real<double>& angular_acceleration) {
-    auto bumper_corner =
-        pose.translation() +
-        pose.rotation() * slp::RealVector<double>{m_robot_point};
-    auto dx = m_field_point.x() - bumper_corner[0];
-    auto dy = m_field_point.y() - bumper_corner[1];
-    problem.subject_to(dx * dx + dy * dy <= m_max_distance * m_max_distance);
+    auto point = pose.translation() +
+                 pose.rotation() * slp::RealVector<double>{m_robot_point};
+    auto dx = m_center.x() - point[0];
+    auto dy = m_center.y() - point[1];
+    problem.subject_to(dx * dx + dy * dy <= m_radius * m_radius);
   }
 
  private:
   Eigen::Vector2d m_robot_point;
-  Eigen::Vector2d m_field_point;
-  double m_max_distance;
+  Eigen::Vector2d m_center;
+  double m_radius;
 };
 
 }  // namespace trajopt

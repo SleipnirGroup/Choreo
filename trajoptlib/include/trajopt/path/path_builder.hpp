@@ -16,18 +16,18 @@
 
 #include "trajopt/constraint/angular_velocity_max_magnitude_constraint.hpp"
 #include "trajopt/constraint/constraint.hpp"
-#include "trajopt/constraint/lane_constraint.hpp"
-#include "trajopt/constraint/line_point_constraint.hpp"
+#include "trajopt/constraint/keep_in_circle_constraint.hpp"
+#include "trajopt/constraint/keep_in_lane_constraint.hpp"
+#include "trajopt/constraint/keep_in_polygon_constraint.hpp"
+#include "trajopt/constraint/keep_out_circle_constraint.hpp"
 #include "trajopt/constraint/linear_acceleration_max_magnitude_constraint.hpp"
 #include "trajopt/constraint/linear_velocity_direction_constraint.hpp"
 #include "trajopt/constraint/linear_velocity_max_magnitude_constraint.hpp"
 #include "trajopt/constraint/point_at_constraint.hpp"
-#include "trajopt/constraint/point_line_region_constraint.hpp"
-#include "trajopt/constraint/point_point_max_constraint.hpp"
-#include "trajopt/constraint/point_point_min_constraint.hpp"
 #include "trajopt/constraint/pose_equality_constraint.hpp"
 #include "trajopt/constraint/translation_equality_constraint.hpp"
 #include "trajopt/path/path.hpp"
+#include "trajopt/util/bumper.hpp"
 #include "trajopt/util/generate_linear_initial_guess.hpp"
 #include "trajopt/util/generate_spline_initial_guess.hpp"
 #include "trajopt/util/symbol_exports.hpp"
@@ -56,11 +56,8 @@ class TRAJOPT_DLLEXPORT PathBuilder {
   /// @param right Distance in meters from center to right bumper edge.
   /// @param back Distance in meters from center to back bumper edge.
   void set_bumpers(double front, double left, double right, double back) {
-    bumpers.emplace_back(KeepOutRegion{.safety_distance = 0.01,
-                                       .points = {{+front, +left},
-                                                  {-back, +left},
-                                                  {-back, -right},
-                                                  {+front, -right}}});
+    bumpers.emplace_back(
+        Bumper{.front = front, .left = left, .right = right, .back = back});
   }
 
   /// Sets the number of discrete samples for each trajectory segment.
@@ -206,11 +203,11 @@ class TRAJOPT_DLLEXPORT PathBuilder {
   void wpt_keep_in_circle(size_t index, const Eigen::Vector2d& center,
                           double radius) {
     for (const auto& bumper : bumpers) {
-      for (const auto& point : bumper.points) {
-        wpt_constraint(index, PointPointMaxConstraint{point, center, radius});
+      for (const auto& corner : bumper.corners()) {
+        wpt_constraint(index, KeepInCircleConstraint{corner, center, radius});
       }
     }
-    wpt_constraint(index, PointPointMaxConstraint{{0.0, 0.0}, center, radius});
+    wpt_constraint(index, KeepInCircleConstraint{{0.0, 0.0}, center, radius});
   }
 
   /// Applies a keep-in polygon constraint to a waypoint.
@@ -222,18 +219,12 @@ class TRAJOPT_DLLEXPORT PathBuilder {
   ///     counterclockwise).
   void wpt_keep_in_polygon(size_t index,
                            std::span<Eigen::Vector2d> field_points) {
-    for (size_t i = 0; i < field_points.size(); ++i) {
-      size_t j = (i + 1) % field_points.size();
-      wpt_constraint(
-          index,
-          PointLineRegionConstraint{
-              {0.0, 0.0}, field_points[i], field_points[j], Side::ABOVE});
-      for (const auto& bumper : bumpers) {
-        for (const auto& corner : bumper.points) {
-          wpt_constraint(
-              index, PointLineRegionConstraint{corner, field_points[i],
-                                               field_points[j], Side::ABOVE});
-        }
+    std::vector<Eigen::Vector2d> polygon{field_points.begin(),
+                                         field_points.end()};
+    wpt_constraint(index, KeepInPolygonConstraint{{0.0, 0.0}, polygon});
+    for (const auto& bumper : bumpers) {
+      for (const auto& corner : bumper.corners()) {
+        wpt_constraint(index, KeepInPolygonConstraint{corner, polygon});
       }
     }
   }
@@ -249,8 +240,8 @@ class TRAJOPT_DLLEXPORT PathBuilder {
   void wpt_keep_in_lane(size_t index, const Eigen::Vector2d& center_line_start,
                         const Eigen::Vector2d& center_line_end,
                         double tolerance) {
-    wpt_constraint(
-        index, LaneConstraint{center_line_start, center_line_end, tolerance});
+    wpt_constraint(index, KeepInLaneConstraint{center_line_start,
+                                               center_line_end, tolerance});
   }
 
   /// Applies a keep-out circle constraint to a waypoint.
@@ -263,14 +254,7 @@ class TRAJOPT_DLLEXPORT PathBuilder {
   void wpt_keep_out_circle(size_t index, const Eigen::Vector2d& center,
                            double radius) {
     for (const auto& bumper : bumpers) {
-      for (size_t i = 0; i < bumper.points.size(); ++i) {
-        size_t j = (i + 1) % bumper.points.size();
-        wpt_constraint(index, PointPointMinConstraint{bumper.points.at(i),
-                                                      center, radius});
-        wpt_constraint(
-            index, LinePointConstraint{bumper.points.at(i), bumper.points.at(j),
-                                       center, radius});
-      }
+      wpt_constraint(index, KeepOutCircleConstraint{bumper, center, radius});
     }
   }
 
@@ -329,8 +313,8 @@ class TRAJOPT_DLLEXPORT PathBuilder {
   /// @param heading_tolerance The heading tolerance.
   /// @param flip Whether to point away from the field point.
   void sgmt_point_at(size_t from_index, size_t to_index,
-                     Eigen::Vector2d field_point, double heading_tolerance,
-                     bool flip) {
+                     const Eigen::Vector2d& field_point,
+                     double heading_tolerance, bool flip) {
     sgmt_constraint(from_index, to_index,
                     PointAtConstraint{field_point, heading_tolerance, flip});
   }
@@ -346,10 +330,9 @@ class TRAJOPT_DLLEXPORT PathBuilder {
   void sgmt_keep_in_circle(size_t from_index, size_t to_index,
                            const Eigen::Vector2d& center, double radius) {
     for (const auto& bumper : bumpers) {
-      for (size_t i = 0; i < bumper.points.size(); ++i) {
-        sgmt_constraint(
-            from_index, to_index,
-            PointPointMaxConstraint{bumper.points.at(i), center, radius});
+      for (const auto& corner : bumper.corners()) {
+        sgmt_constraint(from_index, to_index,
+                        KeepInCircleConstraint{corner, center, radius});
       }
     }
   }
@@ -364,19 +347,14 @@ class TRAJOPT_DLLEXPORT PathBuilder {
   ///     counterclockwise).
   void sgmt_keep_in_polygon(size_t from_index, size_t to_index,
                             std::span<Eigen::Vector2d> field_points) {
-    for (size_t i = 0; i < field_points.size(); ++i) {
-      size_t j = (i + 1) % field_points.size();
-      sgmt_constraint(
-          from_index, to_index,
-          PointLineRegionConstraint{
-              {0.0, 0.0}, field_points[i], field_points[j], Side::ABOVE});
-      for (const auto& bumper : bumpers) {
-        for (const auto& corner : bumper.points) {
-          sgmt_constraint(
-              from_index, to_index,
-              PointLineRegionConstraint{corner, field_points[i],
-                                        field_points[j], Side::ABOVE});
-        }
+    std::vector<Eigen::Vector2d> polygon{field_points.begin(),
+                                         field_points.end()};
+    sgmt_constraint(from_index, to_index,
+                    KeepInPolygonConstraint{{0.0, 0.0}, polygon});
+    for (const auto& bumper : bumpers) {
+      for (const auto& corner : bumper.corners()) {
+        sgmt_constraint(from_index, to_index,
+                        KeepInPolygonConstraint{corner, polygon});
       }
     }
   }
@@ -396,7 +374,7 @@ class TRAJOPT_DLLEXPORT PathBuilder {
                          double tolerance) {
     sgmt_constraint(
         from_index, to_index,
-        LaneConstraint{center_line_start, center_line_end, tolerance});
+        KeepInLaneConstraint{center_line_start, center_line_end, tolerance});
   }
 
   /// Applies a keep-out circle constraint between two waypoints.
@@ -408,18 +386,10 @@ class TRAJOPT_DLLEXPORT PathBuilder {
   /// @param center The circle's center.
   /// @param radius The circle's radius.
   void sgmt_keep_out_circle(size_t from_index, size_t to_index,
-                            Eigen::Vector2d center, double radius) {
+                            const Eigen::Vector2d& center, double radius) {
     for (const auto& bumper : bumpers) {
-      for (size_t i = 0; i < bumper.points.size(); ++i) {
-        size_t j = (i + 1) % bumper.points.size();
-        sgmt_constraint(
-            from_index, to_index,
-            PointPointMinConstraint{bumper.points.at(i), center, radius});
-        sgmt_constraint(
-            from_index, to_index,
-            LinePointConstraint{bumper.points.at(i), bumper.points.at(j),
-                                center, radius});
-      }
+      sgmt_constraint(from_index, to_index,
+                      KeepOutCircleConstraint{bumper, center, radius});
     }
   }
 
@@ -460,25 +430,11 @@ class TRAJOPT_DLLEXPORT PathBuilder {
   }
 
  private:
-  /// Represents a physical keep-out region that the robot must avoid by a
-  /// certain distance. Arbitrary polygons can be expressed with this class, and
-  /// keep-out circles can also be created by only using one point with a safety
-  /// distance.
-  ///
-  /// Keep-out points must be wound either clockwise or counterclockwise.
-  struct TRAJOPT_DLLEXPORT KeepOutRegion {
-    /// Minimum distance from the keep-out region the robot must maintain.
-    double safety_distance;
-
-    /// The list of points that make up this keep-out region.
-    std::vector<Eigen::Vector2d> points;
-  };
-
   /// The path.
   Path<Drivetrain, Solution> path;
 
   /// The list of bumpers.
-  std::vector<KeepOutRegion> bumpers;
+  std::vector<Bumper> bumpers;
 
   /// The initial guess points.
   std::vector<std::vector<Eigen::Isometry2d>> initial_guess_points;
