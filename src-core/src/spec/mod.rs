@@ -8,6 +8,7 @@ pub mod project_schema_version;
 pub mod traj_schema_version;
 pub mod trajectory;
 pub mod upgraders;
+pub mod v4;
 
 #[derive(Serialize, Deserialize, Clone, Debug)]
 pub struct OpenFilePayload {
