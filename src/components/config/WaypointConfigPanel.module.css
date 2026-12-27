@@ -1,9 +1,11 @@
 .WaypointPanel {
-  overflow-x: hidden;
+  overflow-x: auto;
   position: absolute;
   top: 0;
   padding: 8px;
   width: max-content;
+  max-width: calc(100% - 56px);
+  box-sizing: border-box;
   background-color: var(--background-light-gray);
   color: white;
   display: flex;

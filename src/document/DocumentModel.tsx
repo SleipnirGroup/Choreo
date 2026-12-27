@@ -2,13 +2,15 @@ import { Event, UnlistenFn, listen } from "@tauri-apps/api/event";
 import { Instance, getParent, types } from "mobx-state-tree";
 import { UndoManager } from "mst-middlewares";
 import { toast } from "react-toastify";
+import type {
+  WpiDifferentialSample,
+  WpiHolonomicSample
+} from "@choreo/document";
 import {
-  DifferentialSample,
   ProgressUpdate,
   Project,
   PROJECT_SCHEMA_VERSION,
   SampleType,
-  SwerveSample,
   Trajectory
 } from "./schema/DocumentTypes";
 import { ConstraintStore, IConstraintStore } from "./ConstraintStore";
@@ -240,8 +242,8 @@ export const DocumentStore = types
           event.payload!.type === "differentialTrajectory"
         ) {
           const samples = event.payload.update as
-            | SwerveSample[]
-            | DifferentialSample[];
+            | WpiHolonomicSample[]
+            | WpiDifferentialSample[];
           pathStore.ui.setInProgressTrajectory(samples);
           pathStore.ui.setIterationNumber(
             pathStore.ui.generationIterationNumber + 1

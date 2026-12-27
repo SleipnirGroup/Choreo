@@ -1,7 +1,7 @@
 {
   "build": {
-    "beforeDevCommand": "vite",
-    "beforeBuildCommand": "vite build",
+    "beforeDevCommand": "node build-native.cjs --prepare && pnpm exec vite",
+    "beforeBuildCommand": "node build-native.cjs && pnpm exec vite build",
     "beforeBundleCommand": "node copy-sidecar.cjs choreo-cli ./target",
     "frontendDist": "../dist",
     "devUrl": "http://localhost:1420"
@@ -21,7 +21,8 @@
       "icons/icon.icns",
       "icons/icon.ico"
     ],
-    "externalBin": ["../target/choreo-cli"]
+    "externalBin": ["../target/choreo-cli"],
+    "resources": { "../target/choreo-native/": "native/" }
   },
   "productName": "Choreo",
   "version": "2027.0.0-alpha-3",

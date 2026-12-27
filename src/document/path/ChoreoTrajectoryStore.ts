@@ -1,11 +1,9 @@
 import { getEnv, Instance, types } from "mobx-state-tree";
-import {
-  DifferentialSample,
-  SampleType,
-  type SwerveSample,
-  Output,
-  RobotConfig
-} from "../schema/DocumentTypes";
+import type {
+  WpiDifferentialSample,
+  WpiHolonomicSample
+} from "@choreo/document";
+import { SampleType, Output, RobotConfig } from "../schema/DocumentTypes";
 import { Env } from "../DocumentManager";
 import { Commands } from "../tauriCommands";
 
@@ -17,7 +15,7 @@ export const ChoreoTrajectoryStore = types
     config: types.maybeNull(types.frozen<RobotConfig<number>>()),
     sampleType: types.maybe(types.frozen<SampleType>()),
     waypoints: types.frozen<number[]>(),
-    samples: types.frozen<SwerveSample[] | DifferentialSample[]>(),
+    samples: types.frozen<WpiHolonomicSample[] | WpiDifferentialSample[]>(),
     splits: types.frozen<number[]>()
   })
   .views((self) => ({
@@ -26,7 +24,7 @@ export const ChoreoTrajectoryStore = types
     }
   }))
   .views((self) => ({
-    get fullTrajectory(): SwerveSample[] | DifferentialSample[] {
+    get fullTrajectory(): WpiHolonomicSample[] | WpiDifferentialSample[] {
       return self.samples;
     },
     get isSwerve(): boolean {
@@ -75,7 +73,7 @@ export const ChoreoTrajectoryStore = types
         return 0;
       }
       const last = self.samples[self.samples.length - 1];
-      return last.t;
+      return last.time;
     },
     get serialize(): Output {
       return {
@@ -102,11 +100,11 @@ export const ChoreoTrajectoryStore = types
       self.splits = ser.splits;
       self.samples = ser.samples;
     },
-    setSwerveSamples(samples: SwerveSample[]) {
+    setSwerveSamples(samples: WpiHolonomicSample[]) {
       self.sampleType = "Swerve";
       self.samples = samples;
     },
-    setDifferentialSamples(samples: DifferentialSample[]) {
+    setDifferentialSamples(samples: WpiDifferentialSample[]) {
       self.sampleType = "Differential";
       self.samples = samples;
     },

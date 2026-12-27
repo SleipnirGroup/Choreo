@@ -22,12 +22,15 @@ type DeployPath = Arc<Mutex<PathBuf>>;
 /// A name of a trajectory without the file extension.
 type TrajectoryFileName = String;
 
+mod atomic;
 mod diagnostics;
 
 pub mod formatter;
 pub mod upgrader;
+pub mod v4;
+pub mod variables;
 
-pub use diagnostics::{create_diagnostic_file, get_log_lines};
+pub use diagnostics::{create_diagnostic_file, create_v4_diagnostic_file, get_log_lines};
 
 async fn write_serializable<T: Serialize + Send>(contents: T, file: &Path) -> ChoreoResult<()> {
     let json = formatter::to_string_pretty(&contents)?;

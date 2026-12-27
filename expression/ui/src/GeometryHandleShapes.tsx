@@ -761,6 +761,12 @@ export default function GeometryHandleShape(props: ShapeProps) {
         <EllipsePoseSizeHandles {...props} />
       );
     case "Polygon":
+      if (props.geometry.representation === "polygon-rectangle") {
+        return <RectanglePoseSizeHandles {...props} />;
+      }
+      if (props.geometry.representation === "rectangle-corners") {
+        return <RectangleCornerHandles {...props} />;
+      }
       return props.geometry.representation ===
         "regular-polygon-inscribed-circle" ||
         props.geometry.representation ===

@@ -3,116 +3,188 @@
 package choreo;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertInstanceOf;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
-import choreo.trajectory.EventMarker;
-import choreo.trajectory.SwerveSample;
-import choreo.trajectory.Trajectory;
-import java.util.List;
+import com.google.gson.JsonObject;
+import com.google.gson.JsonParseException;
+import com.google.gson.JsonParser;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.concurrent.TimeUnit;
+import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
+import org.wpilib.hardware.hal.HAL;
+import org.wpilib.math.trajectory.DifferentialSample;
+import org.wpilib.math.trajectory.HolonomicSample;
 
 public class ChoreoTests {
-  public static final String TRAJECTORY =
-"""
-{
- "name":"New Path",
- "version":3,
- "snapshot":{
-  "waypoints":[
-    {"x":0.0, "y":0.0, "heading":0.0, "intervals":9, "split":false, "fixTranslation":true, "fixHeading":true, "overrideIntervals":false},
-    {"x":1.0, "y":0.0, "heading":0.0, "intervals":9, "split":false, "fixTranslation":false, "fixHeading":false, "overrideIntervals":false},
-    {"x":2.0, "y":0.0, "heading":0.0, "intervals":9, "split":false, "fixTranslation":false, "fixHeading":false, "overrideIntervals":false},
-    {"x":3.0, "y":0.0, "heading":0.0, "intervals":40, "split":false, "fixTranslation":true, "fixHeading":true, "overrideIntervals":false}],
-  "constraints":[
-    {"from":"first", "to":null, "data":{"type":"StopPoint", "props":{}}},
-    {"from":"last", "to":null, "data":{"type":"StopPoint", "props":{}}},
-    {"from":1, "to":2, "data":{"type":"PointAt", "props":{"x":1.5, "y":4.0, "tolerance":0.017453292519943295, "flip":false}}}]
- },
- "params":{
-  "waypoints":[
-    {"x":["0 m",0.0], "y":["0 m",0.0], "heading":["0 deg",0.0], "intervals":9, "split":false, "fixTranslation":true, "fixHeading":true, "overrideIntervals":false},
-    {"x":["1 m",1.0], "y":["0 m",0.0], "heading":["0 deg",0.0], "intervals":9, "split":false, "fixTranslation":false, "fixHeading":false, "overrideIntervals":false},
-    {"x":["2 m",2.0], "y":["0 m",0.0], "heading":["0 deg",0.0], "intervals":9, "split":false, "fixTranslation":false, "fixHeading":false, "overrideIntervals":false},
-    {"x":["3 m",3.0], "y":["0 m",0.0], "heading":["0 rad",0.0], "intervals":40, "split":false, "fixTranslation":true, "fixHeading":true, "overrideIntervals":false}],
-  "constraints":[
-    {"from":"first", "to":null, "data":{"type":"StopPoint", "props":{}}},
-    {"from":"last", "to":null, "data":{"type":"StopPoint", "props":{}}},
-    {"from":1, "to":2, "data":{"type":"PointAt", "props":{"x":["1.5 m",1.5], "y":["4 m",4.0], "tolerance":["1 deg",0.017453292519943295], "flip":false}}}]
- },
- "trajectory":{
-   "config":{
-    "frontLeft":{
-        "x":0.2794,
-        "y":0.2794
-    },
-    "backLeft":{
-        "x":-0.2794,
-        "y":0.2794
-    },
-    "mass":68.0388555,
-    "inertia":6.0,
-    "gearing":6.5,
-    "radius":0.0508,
-    "vmax":628.3185307179587,
-    "tmax":1.2,
-    "cof":1.5,
-    "bumper":{
-        "front":0.4064,
-        "side":0.4064,
-        "back":0.4064
-    },
-    "differentialTrackWidth":0.5588
-  },
-  "sampleType":"Swerve",
-  "waypoints":[0.0,0.1,0.2,0.3],
-  "samples":[
-    {"t":0.0, "x":0.0, "y":0.0, "heading":0.0, "vx":0.0, "vy":0.0, "omega":0.0, "ax":0.0, "ay":0.0, "alpha":0.0, "fx":[0.0,0.0,0.0,0.0], "fy":[0.0,0.0,0.0,0.0]},
-    {"t":1.0, "x":0.5, "y":0.1, "heading":0.2, "vx":3.0, "vy":3.0, "omega":10.0, "ax":20.0, "ay":20.0, "alpha":30.0, "fx":[100.0,200.0,300.0,400.0], "fy":[-100.0,-200.0,-300.0,-400.0]}
-  ],
-  "splits":[0],
-  "forcesAvailable":false
- },
- "events":[
-  {"name":"testEvent", "from":{"target":0, "targetTimestamp":0, "offset":{"exp":"0 s", "val":0.0}}, "event":null}
- ]
-}
-""";
+  private static final String TRAJECTORY =
+      """
+      {
+        "name": "Path",
+        "version": 4,
+        "output": {
+          "sampleType": "Holonomic",
+          "intervals": [1, 1],
+          "waypoints": [0, 1, 2],
+          "splits": [0, 1],
+          "trajectory": {
+            "samples": [
+              {"time":0,"pose":{"translation":{"x":0,"y":0},"rotation":{"radians":0}},
+               "velocity":{"vx":1,"vy":0,"omega":0},"acceleration":{"ax":0,"ay":0,"alpha":0}},
+              {"time":1,"pose":{"translation":{"x":1,"y":0},"rotation":{"radians":0}},
+               "velocity":{"vx":1,"vy":0,"omega":0},"acceleration":{"ax":0,"ay":0,"alpha":0}},
+              {"time":2,"pose":{"translation":{"x":2,"y":0},"rotation":{"radians":0}},
+               "velocity":{"vx":1,"vy":0,"omega":0},"acceleration":{"ax":0,"ay":0,"alpha":0}}
+            ]
+          }
+        },
+        "events": [
+          {"name":"Middle","enabled":true,"from":{"targetTime":1,"offset":{"val":0}}},
+          {"name":"Offset","enabled":true,"from":{"targetTime":1,"offset":{"val":0.5}}},
+          {"name":"Disabled","enabled":false},
+          {"name":"Unresolved","enabled":true,"from":{"targetTime":null,"offset":{"val":0}}},
+          {"name":"OutOfRange","enabled":true,"from":{"targetTime":2,"offset":{"val":1}}}
+        ]
+      }
+      """;
 
-  private Trajectory<SwerveSample> CORRECT_SWERVE_TRAJECTORY =
-      new Trajectory<SwerveSample>(
-          "New Path",
-          List.of(
-              new SwerveSample(
-                  0.0,
-                  0.0,
-                  0.0,
-                  0.0,
-                  0.0,
-                  0.0,
-                  0.0,
-                  0.0,
-                  0.0,
-                  0.0,
-                  new double[] {0.0, 0.0, 0.0, 0.0},
-                  new double[] {0.0, 0.0, 0.0, 0.0}),
-              new SwerveSample(
-                  1.0,
-                  0.5,
-                  0.1,
-                  0.2,
-                  3.0,
-                  3.0,
-                  10.0,
-                  20.0,
-                  20.0,
-                  30.0,
-                  new double[] {100.0, 200.0, 300.0, 400.0},
-                  new double[] {-100.0, -200.0, -300.0, -400.0})),
-          List.of(0),
-          List.of(new EventMarker(0.0, "testEvent")));
+  @BeforeAll
+  static void initializeHal() {
+    assertTrue(HAL.initialize());
+  }
 
   @Test
-  public void testDeserializeSwerveTrajectory() {
-    var deserializedSwerveTrajectory = Choreo.loadTrajectoryString(TRAJECTORY);
-    assertEquals(CORRECT_SWERVE_TRAJECTORY, deserializedSwerveTrajectory);
+  void loadsHolonomicSamplesEventsAndSplits() {
+    var trajectory = Choreo.loadTrajectoryString(TRAJECTORY);
+    assertEquals(HolonomicSample.class, trajectory.samples().getFirst().getClass());
+    assertEquals(3, trajectory.samples().size());
+    assertEquals(0.5, trajectory.sampleAt(0.5, false).orElseThrow().pose.getX(), 1e-9);
+    assertEquals(2, trajectory.events().size());
+    var split = trajectory.getSplit(1).orElseThrow();
+    assertEquals(0, split.samples().getFirst().time, 1e-9);
+    assertEquals(1, split.getTotalTime(), 1e-9);
+    assertEquals(2, split.events().size());
+    assertEquals(0, split.events().get(0).timestamp, 1e-9);
+    assertEquals(0.5, split.events().get(1).timestamp, 1e-9);
+  }
+
+  @Test
+  void loadsAndInterpolatesDifferentialSamples() {
+    JsonObject document = JsonParser.parseString(TRAJECTORY).getAsJsonObject();
+    JsonObject output = document.getAsJsonObject("output");
+    output.addProperty("sampleType", "Differential");
+    for (var element : output.getAsJsonObject("trajectory").getAsJsonArray("samples")) {
+      element.getAsJsonObject().addProperty("leftVelocity", 1);
+      element.getAsJsonObject().addProperty("rightVelocity", 1);
+    }
+    var trajectory = Choreo.loadTrajectoryString(document.toString());
+    assertInstanceOf(DifferentialSample.class, trajectory.samples().getFirst());
+    var middle =
+        assertInstanceOf(DifferentialSample.class, trajectory.sampleAt(0.5, false).orElseThrow());
+    assertEquals(0.5, middle.pose.getX(), 1e-6);
+    assertEquals(1, middle.leftVelocity, 1e-9);
+    assertEquals(1, middle.rightVelocity, 1e-9);
+    assertInstanceOf(DifferentialSample.class, trajectory.mirrorX().samples().getFirst());
+  }
+
+  @Test
+  void rejectsMalformedOutput() {
+    assertThrows(
+        JsonParseException.class,
+        () -> Choreo.loadTrajectoryString(TRAJECTORY.replace("\"version\": 4", "\"version\": 3")));
+    assertThrows(
+        JsonParseException.class,
+        () ->
+            Choreo.loadTrajectoryString(
+                TRAJECTORY.replace("\"intervals\": [1, 1]", "\"intervals\": [2, 1]")));
+    assertThrows(
+        JsonParseException.class,
+        () ->
+            Choreo.loadTrajectoryString(
+                TRAJECTORY.replace("\"waypoints\": [0, 1, 2]", "\"waypoints\": [0, 1.5, 2]")));
+    assertThrows(
+        JsonParseException.class,
+        () ->
+            Choreo.loadTrajectoryString(
+                TRAJECTORY.replace("\"splits\": [0, 1]", "\"splits\": [0, 2]")));
+    assertThrows(
+        JsonParseException.class,
+        () -> Choreo.loadTrajectoryString(TRAJECTORY.replace("\"vx\":1", "\"vx\":1e309")));
+    assertThrows(
+        JsonParseException.class,
+        () ->
+            Choreo.loadTrajectoryString(
+                TRAJECTORY.replace(
+                    "\"sampleType\": \"Holonomic\"", "\"sampleType\": \"Mecanum\"")));
+  }
+
+  @Test
+  void loadsActualGeneratorOutput(@TempDir Path directory) throws Exception {
+    String generator = System.getenv("CHOREO_GENERATOR");
+    String fixture = System.getenv("CHOREO_GENERATOR_FIXTURE");
+    assumeTrue(generator != null && fixture != null);
+    run(directory, fixture, directory.toString());
+    JsonObject project =
+        JsonParser.parseString(Files.readString(directory.resolve("schema-project.json")))
+            .getAsJsonObject();
+    JsonObject trajectory =
+        JsonParser.parseString(Files.readString(directory.resolve("schema-trajectory.json")))
+            .getAsJsonObject();
+    var waypoints = trajectory.getAsJsonObject("params").getAsJsonArray("waypoints");
+    waypoints.get(0).getAsJsonObject().addProperty("intervals", 10);
+    waypoints.get(0).getAsJsonObject().addProperty("overrideIntervals", true);
+    waypoints
+        .get(1)
+        .getAsJsonObject()
+        .getAsJsonObject("pose")
+        .getAsJsonObject("val")
+        .getAsJsonObject("translation")
+        .addProperty("x", 1);
+    Path trajectoryPath = directory.resolve("input.traj");
+    Files.writeString(trajectoryPath, trajectory.toString());
+    for (boolean differential : new boolean[] {false, true}) {
+      if (differential) {
+        JsonObject config = project.getAsJsonObject("config");
+        config.addProperty("driveType", "Differential");
+        config.remove("swerve");
+        JsonObject drive = new JsonObject();
+        drive.addProperty("trackwidth", 0.6);
+        config.add("differential", drive);
+      }
+      Path projectPath = directory.resolve("input.chor");
+      Path outputPath = directory.resolve("output.traj");
+      Files.writeString(projectPath, project.toString());
+      run(
+          directory,
+          generator,
+          "--chor",
+          projectPath.toString(),
+          "--trajectory",
+          trajectoryPath.toString(),
+          "--output",
+          outputPath.toString());
+      var loaded = Choreo.loadTrajectoryString(Files.readString(outputPath));
+      assertEquals(11, loaded.samples().size());
+      assertEquals(
+          differential ? DifferentialSample.class : HolonomicSample.class,
+          loaded.samples().getFirst().getClass());
+    }
+  }
+
+  private static void run(Path directory, String... command) throws Exception {
+    Path log = directory.resolve("native.log");
+    Process process =
+        new ProcessBuilder(command).redirectErrorStream(true).redirectOutput(log.toFile()).start();
+    if (!process.waitFor(120, TimeUnit.SECONDS)) {
+      process.destroyForcibly();
+      throw new AssertionError("Native command timed out: " + command[0]);
+    }
+    String output = Files.readString(log);
+    assertEquals(0, process.exitValue(), "Native command failed: " + output);
   }
 }

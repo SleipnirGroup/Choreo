@@ -31,6 +31,12 @@
     "tauri": "tauri"
   },
   "dependencies": {
+    "@choreo/document": "workspace:*",
+    "@choreo/document-service": "workspace:*",
+    "@choreo/expression-language": "workspace:*",
+    "@choreo/expression-lsp": "workspace:*",
+    "@choreo/expression-ui": "workspace:*",
+    "@choreo/expression-ui-lsp": "workspace:*",
     "@emotion/styled": "^11.14.1",
     "@fontsource-variable/roboto-mono": "^5.2.8",
     "@fontsource/roboto": "^5.2.9",
@@ -53,7 +59,6 @@
     "vite-plugin-svgr": "^4.5.0"
   },
   "devDependencies": {
-    "@choreo/expression-ui": "workspace:*",
     "@eslint/eslintrc": "^3.3.3",
     "@eslint/js": "^9.39.2",
     "@playwright/test": "1.65.1",

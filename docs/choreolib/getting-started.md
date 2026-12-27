@@ -35,7 +35,7 @@ To use ChoreoLib in your robot code, it must first be installed as a vendor libr
 
 ## Setting up the Drive Subsystem
 
-Across all of ChoreoLib's APIs, your robot's drive subsystem is expected to be set up to handle trajectory following. Due to its complexity, the task of implementing how to follow a trajectory is left up to the user. This approach allows you to implement hooks for telemetry, vendor specific features such as [wheel force feedforwards](https://github.com/CrossTheRoadElec/Phoenix6-Examples/blob/main/java/SwerveWithChoreo/src/main/java/frc/robot/subsystems/CommandSwerveDrivetrain.java#L196-L215) with CTRE's swerve API, or additional feedback from external systems like vision-based game piece detection.
+Across all of ChoreoLib's APIs, your robot's drive subsystem is expected to be set up to handle trajectory following. Due to its complexity, the task of implementing how to follow a trajectory is left up to the user. The WPILib samples contain pose, velocity, and acceleration; they do not contain wheel forces.
 
 In general, trajectory followers accept trajectory "samples" that represent the state of a trajectory at a specific point in time. Below are some basic example implementations of trajectory followers.
 
@@ -44,7 +44,7 @@ In general, trajectory followers accept trajectory "samples" that represent the 
 
 === "Swerve"
 
-    The `SwerveSample` ([Java](/api/choreolib/java/choreo/trajectory/SwerveSample.html), [C++](/api/choreolib/cpp/classchoreo_1_1SwerveSample.html)) class represents a single swerve drive sample along a trajectory. This example applies a given sample's velocity to the drivetrain, as well as additional feedback based on the robot's distance from the sample to "push" the robot back to the trajectory, if it is off-course.
+    WPILib's `HolonomicSample` represents a single swerve drive sample. This example applies a given sample's velocity to the drivetrain, as well as additional feedback based on the robot's distance from the sample to "push" the robot back to the trajectory, if it is off-course.
 
     === "Java"
 
@@ -61,19 +61,19 @@ In general, trajectory followers accept trajectory "samples" that represent the 
                 headingController.enableContinuousInput(-Math.PI, Math.PI);
             }
 
-            public void followTrajectory(SwerveSample sample) {
+            public void followTrajectory(HolonomicSample sample) {
                 // Get the current pose of the robot
                 Pose2d pose = getPose();
 
-                // Generate the next velocities for the robot
-                ChassisVelocities velocities = new ChassisVelocities(
-                    sample.vx + xController.calculate(pose.getX(), sample.x),
-                    sample.vy + yController.calculate(pose.getY(), sample.y),
-                    sample.omega + headingController.calculate(pose.getRotation().getRadians(), sample.heading)
+                // Generate the next speeds for the robot
+                ChassisVelocities speeds = new ChassisVelocities(
+                    sample.velocity.vx + xController.calculate(pose.getX(), sample.pose.getX()),
+                    sample.velocity.vy + yController.calculate(pose.getY(), sample.pose.getY()),
+                    sample.velocity.omega + headingController.calculate(pose.getRotation().getRadians(), sample.pose.getRotation().getRadians())
                 );
 
-                // Apply the generated velocities
-                driveFieldRelative(velocities);
+                // Apply the generated speeds
+                driveFieldRelative(speeds);
             }
         }
         ```
@@ -87,35 +87,35 @@ In general, trajectory followers accept trajectory "samples" that represent the 
                 headingController.EnableContinuousInput(-M_PI, M_PI);
             };
 
-            void Drive::FollowTrajectory(const choreo::SwerveSample& sample) {
+            void Drive::FollowTrajectory(const wpi::math::HolonomicSample& sample) {
                 // Get the current pose of the robot
                 wpi::math::Pose2d pose = GetPose();
 
                 // Calculate feedback velocities
-                wpi::units::meters_per_second_t xFeedback{xController.Calculate(pose.X().value(), sample.x.value())};
-                wpi::units::meters_per_second_t yFeedback{yController.Calculate(pose.Y().value(), sample.y.value())};
+                wpi::units::meters_per_second_t xFeedback{xController.Calculate(pose.X().value(), sample.pose.X().value())};
+                wpi::units::meters_per_second_t yFeedback{yController.Calculate(pose.Y().value(), sample.pose.Y().value())};
                 wpi::units::radians_per_second_t headingFeedback{
-                    headingController.Calculate(pose.Rotation().Radians().value(), sample.heading.value())
+                    headingController.Calculate(pose.Rotation().Radians().value(), sample.pose.Rotation().Radians().value())
                 };
 
-                // Generate the next velocities for the robot
-                wpi::math::ChassisVelocities velocities{
-                    sample.vx + xFeedback,
-                    sample.vy + yFeedback,
-                    sample.omega + headingFeedback
+                // Generate the next speeds for the robot
+                wpi::math::ChassisVelocities speeds{
+                    sample.velocity.vx + xFeedback,
+                    sample.velocity.vy + yFeedback,
+                    sample.velocity.omega + headingFeedback
                 };
 
-                // Apply the generated velocities
-                DriveFieldRelative(velocities);
+                // Apply the generated speeds
+                DriveFieldRelative(speeds);
             };
             ```
 
         === "Header"
 
             ```cpp title="Drive.h"
-            class Drive : public frc2::SubsystemBase {
+            class Drive : public wpi::cmd::SubsystemBase {
                 public:
-                    void FollowTrajectory(const choreo::SwerveSample& sample);
+                    void FollowTrajectory(const wpi::math::HolonomicSample& sample);
 
                 private:
                     wpi::math::PIDController xController{10.0, 0.0, 0.0};
@@ -144,20 +144,20 @@ In general, trajectory followers accept trajectory "samples" that represent the 
                 # Get the current pose of the robot
                 pose = self.get_pose()
 
-                # Generate the next velocities for the robot
-                velocities = ChassisVelocities(
-                    sample.vx + self.x_controller.calculate(pose.X(), sample.x),
-                    sample.vy + self.y_controller.calculate(pose.Y(), sample.y),
-                    sample.omega + self.heading_controller.calculate(pose.rotation().radians(), sample.heading)
+                # Generate the next speeds for the robot
+                speeds = ChassisVelocities(
+                    sample.velocity.vx + self.x_controller.calculate(pose.x, sample.pose.x),
+                    sample.velocity.vy + self.y_controller.calculate(pose.y, sample.pose.y),
+                    sample.velocity.omega + self.heading_controller.calculate(pose.rotation().radians(), sample.pose.rotation().radians())
                 )
 
-                # Apply the generated velocities
-                self.drive_field_relative(velocities)
+                # Apply the generated speeds
+                self.drive_field_relative(speeds)
         ```
 
 === "Differential (Tank)"
 
-    The `DifferentialSample` ([Java](/api/choreolib/java/choreo/trajectory/DifferentialSample.html), [C++](/api/choreolib/cpp/classchoreo_1_1DifferentialSample.html)) class represents a single differential drive sample along a trajectory. This example applies a given sample's velocity to the drivetrain, as well as additional feedback based on the robot's distance from the sample to "push" the robot back to the trajectory, if it is off-course.
+    WPILib's `DifferentialSample` represents a single differential drive sample. This example applies a given sample's velocity to the drivetrain, as well as additional feedback based on the robot's distance from the sample to "push" the robot back to the trajectory, if it is off-course.
 
     === "Java"
 
@@ -169,23 +169,15 @@ In general, trajectory followers accept trajectory "samples" that represent the 
                 // Get the current pose of the robot
                 Pose2d pose = getPose();
 
-                // Get the velocity feedforward specified by the sample
-                ChassisVelocities ff = sample.getChassisVelocities();
+                // Generate the next speeds for the robot
+                ChassisVelocities speeds = controller.calculate(pose, sample);
 
-                // Generate the next velocities for the robot
-                ChassisVelocities velocities = controller.calculate(
-                    pose,
-                    sample.getPose(),
-                    ff.vxMetersPerSecond,
-                    ff.omegaRadiansPerSecond
-                );
+                // Apply the generated speeds
+                drive(speeds);
 
-                // Apply the generated velocities
-                drive(velocities);
-
-                // Or, if you don't drive via ChassisVelocities
-                DifferentialDriveWheelVelocities wheelVelocities = kinematics.toWheelVelocities(velocities); // (1)
-                drive(wheelVelocities.leftMetersPerSecond, wheelVelocities.rightMetersPerSecond);
+                // Or, if you don't drive via ChassisSpeeds
+                DifferentialDriveWheelVelocities wheelSpeeds = kinematics.toWheelVelocities(speeds); // (1)
+                drive(wheelSpeeds.left, wheelSpeeds.right);
             }
         }
         ```
@@ -197,27 +189,19 @@ In general, trajectory followers accept trajectory "samples" that represent the 
         === "Source"
 
             ```cpp title="Drive.cpp"
-            void Drive::FollowTrajectory(const choreo::DifferentialSample& sample) {
+            void Drive::FollowTrajectory(const wpi::math::DifferentialSample& sample) {
                 // Get the current pose of the robot
                 wpi::math::Pose2d pose = GetPose();
 
-                // Get the velocity feedforward specified by the sample
-                wpi::math::ChassisVelocities ff = sample.GetChassisVelocities();
+                // Generate the next speeds for the robot
+                wpi::math::ChassisVelocities speeds = controller.Calculate(pose, sample);
 
-                // Generate the next velocities for the robot
-                wpi::math::ChassisVelocities velocities = controller.Calculate(
-                    pose,
-                    sample.GetPose(),
-                    ff.vx,
-                    ff.vy
-                );
+                // Apply the generated speeds
+                Drive(speeds);
 
-                // Apply the generated velocities
-                Drive(velocities);
-
-                // Or, if you don't drive via ChassisVelocities
-                wpi::math::DifferentialDriveWheelVelocities wheelVelocities = kinematics.ToWheelVelocities(velocities); // (1)
-                Drive(wheelVelocities.left, wheelVelocities.right);
+                // Or, if you don't drive via ChassisSpeeds
+                wpi::math::DifferentialDriveWheelVelocities wheelSpeeds = kinematics.ToWheelVelocities(speeds); // (1)
+                Drive(wheelSpeeds.left, wheelSpeeds.right);
             };
             ```
 
@@ -226,9 +210,9 @@ In general, trajectory followers accept trajectory "samples" that represent the 
         === "Header"
 
             ```cpp title="Drive.h"
-            class Drive : public frc2::SubsystemBase {
+            class Drive : public wpi::cmd::SubsystemBase {
                 public:
-                    void FollowTrajectory(const choreo::DifferentialSample& sample);
+                    void FollowTrajectory(const wpi::math::DifferentialSample& sample);
 
                 private:
                     wpi::math::LTVUnicycleController controller{0.02_s};
@@ -251,23 +235,15 @@ In general, trajectory followers accept trajectory "samples" that represent the 
                 # Get the current pose of the robot
                 pose = self.get_pose()
 
-                # Get the velocity feedforward specified by the sample
-                ff = sample.get_chassis_velocities()
+                # Generate the next speeds for the robot
+                speeds = self.controller.calculate(pose, sample)
 
-                # Generate the next velocities for the robot
-                velocities = self.controller.calculate(
-                    pose,
-                    sample.get_pose(),
-                    ff.vx,
-                    ff.omega
-                )
+                # Apply the generated speeds
+                self.drive(speeds)
 
-                # Apply the generated velocities
-                self.drive(velocities)
-
-                # Or, if you don't drive via ChassisVelocities
-                wheel_velocities = self.kinematics.to_wheel_velocities(velocities) # (1)
-                self.drive(wheel_velocities.left, wheel_velocities.right)
+                # Or, if you don't drive via ChassisSpeeds
+                wheelSpeeds = self.kinematics.to_wheel_velocities(speeds) # (1)
+                self.drive(wheelSpeeds.left, wheelSpeeds.right)
         ```
 
         1. For more information about differential drive kinematics, see [WPILib's documentation](https://docs.wpilib.org/en/stable/docs/software/kinematics-and-odometry/differential-drive-kinematics.html). In this example, we assume you have created an instance of `DifferentialDriveKinematics`, named `kinematics`.

@@ -4,9 +4,8 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "generate": "node scripts/generate-types.mjs && node ../scripts/generate-cpp-enums.mjs",
-    "check-generated": "node scripts/generate-types.mjs --check && node ../scripts/generate-cpp-enums.mjs --check",
-    "test-codegen": "node --test ../scripts/tests/generate-cpp-enums.test.mjs",
+    "generate": "node scripts/generate-types.mjs",
+    "check-generated": "node scripts/generate-types.mjs --check",
     "typecheck": "tsc --noEmit -p tsconfig.json"
   },
   "devDependencies": {

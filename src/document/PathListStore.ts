@@ -1,5 +1,10 @@
 import { Instance, getEnv, types } from "mobx-state-tree";
-import { Trajectory } from "./schema/DocumentTypes";
+import {
+  Trajectory,
+  type ExprOrNumber,
+  type Waypoint
+} from "./schema/DocumentTypes";
+import type { WaypointID } from "@choreo/document";
 import { Env } from "./DocumentManager";
 import {
   HolonomicPathStore,
@@ -151,8 +156,14 @@ export const PathListStore = types
                 "first",
                 "last",
                 {
-                  x: { exp: "0 m", val: 0.0 },
-                  y: { exp: "0 m", val: 0.0 },
+                  x: {
+                    exp: `${-FieldDimensions.FIELD_LENGTH / 2} m`,
+                    val: -FieldDimensions.FIELD_LENGTH / 2
+                  },
+                  y: {
+                    exp: `${-FieldDimensions.FIELD_WIDTH / 2} m`,
+                    val: -FieldDimensions.FIELD_WIDTH / 2
+                  },
                   w: {
                     exp: `${FieldDimensions.FIELD_LENGTH} m`,
                     val: FieldDimensions.FIELD_LENGTH
@@ -210,7 +221,45 @@ export const PathListStore = types
           }
           const newuuid = self.addPath(oldPath.name, false);
           const path = self.paths.get(newuuid);
-          const copyOfOldPath = { ...oldPath.serialize, name: path!.name };
+          const copyOfOldPath = structuredClone(oldPath.serialize);
+          copyOfOldPath.name = path!.name;
+          const waypointIds = new Map<string, string>();
+          const constraintIds = new Map<string, string>();
+          const remap = (ids: Map<string, string>, id: string) => {
+            let next = ids.get(id);
+            if (next === undefined) {
+              next = crypto.randomUUID();
+              ids.set(id, next);
+            }
+            return next;
+          };
+          const remapWaypoints = (waypoints: Waypoint<ExprOrNumber>[]) => {
+            waypoints.forEach((point) => {
+              point.uuid = remap(waypointIds, point.uuid);
+            });
+          };
+          remapWaypoints(copyOfOldPath.params.waypoints);
+          remapWaypoints(copyOfOldPath.snapshot.waypoints);
+          const remapReference = (id: WaypointID): WaypointID =>
+            typeof id === "string"
+              ? id
+              : { uuid: waypointIds.get(id.uuid) ?? id.uuid };
+          for (const parameters of [
+            copyOfOldPath.params,
+            copyOfOldPath.snapshot
+          ]) {
+            for (const constraint of parameters.constraints) {
+              constraint.uuid = remap(constraintIds, constraint.uuid);
+              constraint.from = remapReference(constraint.from);
+              if (constraint.to !== undefined)
+                constraint.to = remapReference(constraint.to);
+            }
+          }
+          for (const marker of copyOfOldPath.events) {
+            if (marker.from.target !== undefined) {
+              marker.from.target = remapReference(marker.from.target);
+            }
+          }
           path!.deserialize(copyOfOldPath);
         }
       }

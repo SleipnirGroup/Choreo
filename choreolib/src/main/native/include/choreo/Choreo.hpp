@@ -5,6 +5,7 @@
 #include <concepts>
 #include <format>
 #include <optional>
+#include <stdexcept>
 #include <string>
 #include <string_view>
 #include <unordered_map>
@@ -15,8 +16,6 @@
 #include <wpi/util/MemoryBuffer.hpp>
 #include <wpi/util/json.hpp>
 
-#include "choreo/trajectory/DifferentialSample.hpp"
-#include "choreo/trajectory/SwerveSample.hpp"
 #include "choreo/trajectory/Trajectory.hpp"
 #include "choreo/trajectory/TrajectorySample.hpp"
 #include "choreo/util/TrajSchemaVersion.hpp"
@@ -79,10 +78,10 @@ class Choreo {
       std::string_view trajectoryJsonString, std::string_view trajectoryName) {
     wpi::util::json json =
         wpi::util::json::parse_or_throw(trajectoryJsonString);
-    auto version = json["version"].get_int();
-    if (version != kTrajSchemaVersion) {
-      throw std::format("{}.traj: Wrong version {}. Expected {}",
-                        trajectoryName, version, kTrajSchemaVersion);
+    const auto& version = json.at("version");
+    if (!version.is_number() || version.get_number() != kTrajSchemaVersion) {
+      throw std::invalid_argument(std::format(
+          "{}.traj: Expected version {}", trajectoryName, kTrajSchemaVersion));
     }
     Trajectory<SampleType> trajectory;
     from_json(json, trajectory);
@@ -136,8 +135,9 @@ class Choreo {
 
       if (!cache.contains(key)) {
         if (cache.contains(std::string{trajectoryName})) {
+          const auto& trajectory = cache.at(std::string{trajectoryName});
           cache[key] =
-              cache[std::string{trajectoryName}].value().GetSplit(splitIndex);
+              trajectory ? trajectory->GetSplit(splitIndex) : std::nullopt;
         } else {
           auto possibleTrajectory = LoadTrajectory(trajectoryName);
           cache[std::string{trajectoryName}] = possibleTrajectory;

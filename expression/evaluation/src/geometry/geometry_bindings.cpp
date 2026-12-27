@@ -197,6 +197,17 @@ void configure_geometry_bindings(chaiscript::ChaiScript& engine) {
   engine.add(chaiscript::user_type<wpi::util::array<Translation, 2>>(),
              "EllipseFocalPoints");
   engine.add(chaiscript::user_type<Polygon>(), "Polygon");
+  BIND_LAMBDA(Polygon, [](const Rectangle& rectangle) {
+    const auto x = rectangle.XWidth() / 2;
+    const auto y = rectangle.YWidth() / 2;
+    const auto rotation = rectangle.Center().Rotation();
+    const auto center = rectangle.Center().Translation();
+    return Polygon{std::vector<Translation>{
+        center + Translation{x, y}.RotateBy(rotation),
+        center + Translation{x, -y}.RotateBy(rotation),
+        center + Translation{-x, -y}.RotateBy(rotation),
+        center + Translation{-x, y}.RotateBy(rotation)}};
+  });
   BIND_LAMBDA(Inscribed, [](const Pose& center, meter_t radius,
                             const units::precise_measurement& vertices) {
     return regular_polygon(center, radius, vertices, true);
@@ -375,6 +386,9 @@ void configure_geometry_bindings(chaiscript::ChaiScript& engine) {
   BIND_SCALING(Transform);
 
   BIND_CONSTRUCTOR(Rectangle, const Pose&, meter_t, meter_t);
+  BIND_LAMBDA(Rectangle, [](meter_t width, meter_t height) {
+    return Rectangle{Pose{}, width, height};
+  });
   // The corner pose heading aligns the rectangle's local x axis; the opposite
   // corner is in the same frame as the corner pose.
   BIND_LAMBDA(Rectangle, [](const Pose& corner, const Translation& opposite) {

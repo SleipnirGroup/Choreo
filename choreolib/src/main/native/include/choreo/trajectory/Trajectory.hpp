@@ -3,26 +3,61 @@
 #pragma once
 
 #include <algorithm>
+#include <cmath>
+#include <iterator>
 #include <optional>
 #include <ranges>
+#include <stdexcept>
 #include <string>
 #include <string_view>
+#include <type_traits>
 #include <utility>
 #include <vector>
 
+#include <wpi/math/trajectory/HolonomicTrajectory.hpp>
 #include <wpi/units/time.hpp>
 #include <wpi/util/json.hpp>
 
-#include "choreo/trajectory/DifferentialSample.hpp"
 #include "choreo/trajectory/EventMarker.hpp"
-#include "choreo/trajectory/SwerveSample.hpp"
 #include "choreo/trajectory/TrajectorySample.hpp"
+#include "choreo/util/AllianceFlipperUtil.hpp"
 
 namespace choreo {
 
+namespace detail {
+
+wpi::math::DifferentialSample InterpolateDifferential(
+    const wpi::math::DifferentialSample& start,
+    const wpi::math::DifferentialSample& end, double fraction);
+
+template <TrajectorySample SampleType, typename Flipper>
+SampleType TransformSample(const SampleType& sample, Flipper flipper) {
+  double xSign = flipper.FlipX(1_m).value();
+  double ySign = flipper.FlipY(1_m).value();
+  double angularSign = xSign * ySign;
+  auto result = sample;
+  result.pose = wpi::math::Pose2d{
+      flipper.FlipX(sample.pose.X()), flipper.FlipY(sample.pose.Y()),
+      wpi::math::Rotation2d{
+          flipper.FlipHeading(sample.pose.Rotation().Radians())}};
+  result.velocity = {xSign * sample.velocity.vx, ySign * sample.velocity.vy,
+                     angularSign * sample.velocity.omega};
+  result.acceleration = {xSign * sample.acceleration.ax,
+                         ySign * sample.acceleration.ay,
+                         angularSign * sample.acceleration.alpha};
+  if constexpr (std::same_as<SampleType, wpi::math::DifferentialSample>) {
+    if (angularSign < 0) {
+      std::swap(result.leftVelocity, result.rightVelocity);
+    }
+  }
+  return result;
+}
+
+}  // namespace detail
+
 /// A trajectory loaded from Choreo.
 ///
-/// @tparam SampleType DifferentialSample or SwerveSample.
+/// @tparam SampleType WPILib DifferentialSample or HolonomicSample.
 template <TrajectorySample SampleType>
 class Trajectory {
  public:
@@ -48,7 +83,8 @@ class Trajectory {
   Trajectory<SampleType> MirrorX() const {
     std::vector<SampleType> mirroredStates;
     for (const auto& state : samples) {
-      mirroredStates.push_back(state.MirrorX());
+      mirroredStates.push_back(
+          detail::TransformSample(state, util::MirroredFlipper{}));
     }
     return Trajectory<SampleType>(name, mirroredStates, std::vector(splits),
                                   std::vector(events));
@@ -62,7 +98,8 @@ class Trajectory {
   Trajectory<SampleType> MirrorY() const {
     std::vector<SampleType> mirroredStates;
     for (const auto& state : samples) {
-      mirroredStates.push_back(state.MirrorY());
+      mirroredStates.push_back(
+          detail::TransformSample(state, util::MirroredYFlipper{}));
     }
     return Trajectory<SampleType>(name, mirroredStates, std::vector(splits),
                                   std::vector(events));
@@ -76,7 +113,8 @@ class Trajectory {
   Trajectory<SampleType> RotateAround() const {
     std::vector<SampleType> mirroredStates;
     for (const auto& state : samples) {
-      mirroredStates.push_back(state.RotateAround());
+      mirroredStates.push_back(
+          detail::TransformSample(state, util::RotateAroundFlipper{}));
     }
     return Trajectory<SampleType>(name, mirroredStates, std::vector(splits),
                                   std::vector(events));
@@ -94,7 +132,10 @@ class Trajectory {
     if (samples.size() == 0) {
       return {};
     }
-    return mirrorForRedAlliance ? samples.front().Flipped() : samples.front();
+    return mirrorForRedAlliance
+               ? detail::TransformSample(samples.front(),
+                                         util::GetFlipperForYear())
+               : samples.front();
   }
 
   /// Returns the last SampleType in the trajectory.
@@ -109,7 +150,9 @@ class Trajectory {
     if (samples.size() == 0) {
       return {};
     }
-    return mirrorForRedAlliance ? samples.back().Flipped() : samples.back();
+    return mirrorForRedAlliance ? detail::TransformSample(
+                                      samples.back(), util::GetFlipperForYear())
+                                : samples.back();
   }
 
   /// Return an interpolated sample of the trajectory at the given timestamp.
@@ -125,8 +168,9 @@ class Trajectory {
   std::optional<SampleType> SampleAt(wpi::units::second_t timestamp,
                                      bool mirrorForRedAlliance = false) const {
     if (auto state = SampleInternal(timestamp)) {
-      return mirrorForRedAlliance ? state.value().template Flipped<Year>()
-                                  : state;
+      return mirrorForRedAlliance ? detail::TransformSample(
+                                        *state, util::GetFlipperForYear<Year>())
+                                  : *state;
     } else {
       return {};
     }
@@ -146,9 +190,11 @@ class Trajectory {
       return {};
     }
     if (mirrorForRedAlliance) {
-      return samples.front().template Flipped<Year>().GetPose();
+      return detail::TransformSample(samples.front(),
+                                     util::GetFlipperForYear<Year>())
+          .pose;
     } else {
-      return samples.front().GetPose();
+      return samples.front().pose;
     }
   }
 
@@ -166,9 +212,11 @@ class Trajectory {
       return {};
     }
     if (mirrorForRedAlliance) {
-      return samples.back().template Flipped<Year>().GetPose();
+      return detail::TransformSample(samples.back(),
+                                     util::GetFlipperForYear<Year>())
+          .pose;
     } else {
-      return samples.back().GetPose();
+      return samples.back().pose;
     }
   }
 
@@ -180,7 +228,7 @@ class Trajectory {
     if (samples.size() == 0) {
       return 0_s;
     }
-    return GetFinalSample().value().GetTimestamp();
+    return samples.back().time;
   }
 
   /// Returns the vector of poses corresponding to the trajectory.
@@ -189,7 +237,7 @@ class Trajectory {
   std::vector<wpi::math::Pose2d> GetPoses() const {
     std::vector<wpi::math::Pose2d> poses;
     for (const auto& sample : samples) {
-      poses.push_back(sample.GetPose());
+      poses.push_back(sample.pose);
     }
     return poses;
   }
@@ -202,7 +250,8 @@ class Trajectory {
   Trajectory<SampleType> Flipped() const {
     std::vector<SampleType> flippedStates;
     for (const auto& state : samples) {
-      flippedStates.push_back(state.template Flipped<Year>());
+      flippedStates.push_back(
+          detail::TransformSample(state, util::GetFlipperForYear<Year>()));
     }
     return Trajectory<SampleType>(name, flippedStates, std::vector(splits),
                                   std::vector(events));
@@ -236,9 +285,17 @@ class Trajectory {
     }
 
     int start = splits[splitIndex];
-    int end = (splitIndex + 1 < splits.size()) ? splits[splitIndex + 1] + 1
-                                               : samples.size();
-
+    if (start < 0 || static_cast<size_t>(start) >= samples.size()) {
+      throw std::invalid_argument("Invalid trajectory split indices");
+    }
+    size_t end = samples.size();
+    if (static_cast<size_t>(splitIndex) + 1 < splits.size()) {
+      int next = splits[splitIndex + 1];
+      if (next <= start || static_cast<size_t>(next) >= samples.size()) {
+        throw std::invalid_argument("Invalid trajectory split indices");
+      }
+      end = static_cast<size_t>(next) + 1;
+    }
     auto sublist =
         std::vector<SampleType>(samples.begin() + start, samples.begin() + end);
     // Empty section should not be achievable (would mean malformed splits
@@ -248,12 +305,14 @@ class Trajectory {
           name + "[" + std::to_string(splitIndex) + "]", {}, {}, {}};
     }
     // Now we know sublist.size() >= 1
-    wpi::units::second_t startTime = sublist.front().GetTimestamp();
-    wpi::units::second_t endTime = sublist.back().GetTimestamp();
+    wpi::units::second_t startTime = sublist.front().time;
+    wpi::units::second_t endTime = sublist.back().time;
 
     auto offsetSamples =
         sublist | std::views::transform([startTime](const SampleType& s) {
-          return s.OffsetBy(-startTime);
+          auto sample = s;
+          sample.time -= startTime;
+          return sample;
         });
 
     auto filteredEvents =
@@ -321,47 +380,38 @@ class Trajectory {
     if (samples.size() == 1) {
       return samples[0];
     }
-    if (timestamp < samples[0].GetTimestamp()) {
+    if (timestamp <= samples[0].time) {
       return GetInitialSample();
     }
     if (timestamp >= GetTotalTime()) {
       return GetFinalSample();
     }
 
-    int low = 0;
-    int high = samples.size() - 1;
-
-    while (low != high) {
-      int mid = (low + high) / 2;
-      if (samples[mid].GetTimestamp() < timestamp) {
-        low = mid + 1;
-      } else {
-        high = mid;
-      }
+    auto upper =
+        std::ranges::upper_bound(samples, timestamp, {}, &SampleType::time);
+    if (upper == samples.end()) {
+      return samples.back();
     }
-
-    if (low == 0) {
-      return samples[low];
+    const auto& behind = *std::prev(upper);
+    if (behind.time == timestamp) {
+      return behind;
     }
-
-    SampleType behindState = samples[low - 1];
-    SampleType aheadState = samples[low];
-
-    if ((aheadState.GetTimestamp() - behindState.GetTimestamp()) < 1e-6_s) {
-      return aheadState;
+    double fraction = (timestamp - behind.time) / (upper->time - behind.time);
+    if constexpr (std::same_as<SampleType, wpi::math::DifferentialSample>) {
+      return detail::InterpolateDifferential(behind, *upper, fraction);
+    } else {
+      static const wpi::math::HolonomicTrajectory interpolator{
+          std::vector<wpi::math::HolonomicSample>{
+              wpi::math::HolonomicSample{}}};
+      return interpolator.Interpolate(behind, *upper, fraction);
     }
-
-    return behindState.Interpolate(aheadState, timestamp);
   }
 };
 
-void to_json(wpi::util::json& json, const Trajectory<SwerveSample>& trajectory);
 void from_json(const wpi::util::json& json,
-               Trajectory<SwerveSample>& trajectory);
+               Trajectory<wpi::math::HolonomicSample>& trajectory);
 
-void to_json(wpi::util::json& json,
-             const Trajectory<DifferentialSample>& trajectory);
 void from_json(const wpi::util::json& json,
-               Trajectory<DifferentialSample>& trajectory);
+               Trajectory<wpi::math::DifferentialSample>& trajectory);
 
 }  // namespace choreo

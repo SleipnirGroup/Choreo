@@ -7,10 +7,7 @@ import static choreo.util.ChoreoAlert.allianceNotReady;
 import choreo.Choreo.TrajectoryLogger;
 import choreo.auto.AutoFactory.AllianceContext;
 import choreo.auto.AutoFactory.AutoBindings;
-import choreo.trajectory.DifferentialSample;
-import choreo.trajectory.SwerveSample;
 import choreo.trajectory.Trajectory;
-import choreo.trajectory.TrajectorySample;
 import choreo.util.ChoreoAlert;
 import choreo.util.ChoreoAlert.MultiAlert;
 import choreo.util.ChoreoAllianceFlipUtil;
@@ -28,6 +25,8 @@ import org.wpilib.command2.button.Trigger;
 import org.wpilib.math.geometry.Pose2d;
 import org.wpilib.math.geometry.Rotation2d;
 import org.wpilib.math.geometry.Translation2d;
+import org.wpilib.math.trajectory.DifferentialSample;
+import org.wpilib.math.trajectory.HolonomicSample;
 import org.wpilib.system.Timer;
 import org.wpilib.util.Alert.Level;
 
@@ -58,11 +57,11 @@ public class AutoTrajectory {
           causes -> "Unable to get initial pose for trajectories " + causes + ".", Level.HIGH);
 
   final String name;
-  final Trajectory<? extends TrajectorySample<?>> trajectory;
-  final TrajectoryLogger<? extends TrajectorySample<?>> trajectoryLogger;
+  final Trajectory<? extends HolonomicSample> trajectory;
+  final TrajectoryLogger<? extends HolonomicSample> trajectoryLogger;
   final Supplier<Pose2d> poseSupplier;
   final Consumer<Pose2d> resetOdometry;
-  final Consumer<? extends TrajectorySample<?>> controller;
+  final Consumer<? extends HolonomicSample> controller;
   final AllianceContext allianceCtx;
   final Subsystem driveSubsystem;
   final AutoRoutine routine;
@@ -93,7 +92,7 @@ public class AutoTrajectory {
    * @param routine Event loop.
    * @param bindings {@link AutoFactory}
    */
-  <SampleType extends TrajectorySample<SampleType>> AutoTrajectory(
+  <SampleType extends HolonomicSample> AutoTrajectory(
       String name,
       Trajectory<SampleType> trajectory,
       Supplier<Pose2d> poseSupplier,
@@ -125,17 +124,17 @@ public class AutoTrajectory {
       return;
     }
     var sample = sampleOpt.get();
-    if (sample instanceof SwerveSample) {
-      TrajectoryLogger<SwerveSample> swerveLogger =
-          (TrajectoryLogger<SwerveSample>) trajectoryLogger;
-      Trajectory<SwerveSample> swerveTrajectory = (Trajectory<SwerveSample>) trajectory;
-      swerveLogger.accept(swerveTrajectory, starting);
-    } else if (sample instanceof DifferentialSample) {
+    if (sample instanceof DifferentialSample) {
       TrajectoryLogger<DifferentialSample> differentialLogger =
           (TrajectoryLogger<DifferentialSample>) trajectoryLogger;
       Trajectory<DifferentialSample> differentialTrajectory =
           (Trajectory<DifferentialSample>) trajectory;
       differentialLogger.accept(differentialTrajectory, starting);
+    } else {
+      TrajectoryLogger<HolonomicSample> swerveLogger =
+          (TrajectoryLogger<HolonomicSample>) trajectoryLogger;
+      Trajectory<HolonomicSample> swerveTrajectory = (Trajectory<HolonomicSample>) trajectory;
+      swerveLogger.accept(swerveTrajectory, starting);
     }
     ;
   }
@@ -160,12 +159,12 @@ public class AutoTrajectory {
       return;
     }
     var sample = sampleOpt.get();
-    if (sample instanceof SwerveSample swerveSample) {
-      var swerveController = (Consumer<SwerveSample>) this.controller;
-      swerveController.accept(swerveSample);
-    } else if (sample instanceof DifferentialSample differentialSample) {
+    if (sample instanceof DifferentialSample differentialSample) {
       var differentialController = (Consumer<DifferentialSample>) this.controller;
       differentialController.accept(differentialSample);
+    } else {
+      var swerveController = (Consumer<HolonomicSample>) this.controller;
+      swerveController.accept(sample);
     }
   }
 
@@ -181,12 +180,12 @@ public class AutoTrajectory {
       var sampleOpt = trajectory.getFinalSample(allianceCtx.doFlip());
       if (sampleOpt.isPresent()) {
         var sample = sampleOpt.get();
-        if (sample instanceof SwerveSample swerveSample) {
-          var swerveController = (Consumer<SwerveSample>) this.controller;
-          swerveController.accept(swerveSample);
-        } else if (sample instanceof DifferentialSample differentialSample) {
+        if (sample instanceof DifferentialSample differentialSample) {
           var differentialController = (Consumer<DifferentialSample>) this.controller;
           differentialController.accept(differentialSample);
+        } else {
+          var swerveController = (Consumer<HolonomicSample>) this.controller;
+          swerveController.accept(sample);
         }
       }
     }
@@ -266,8 +265,7 @@ public class AutoTrajectory {
    * @return The underlying {@link Trajectory} object.
    */
   @SuppressWarnings("unchecked")
-  public <SampleType extends TrajectorySample<SampleType>>
-      Trajectory<SampleType> getRawTrajectory() {
+  public <SampleType extends HolonomicSample> Trajectory<SampleType> getRawTrajectory() {
     return (Trajectory<SampleType>) trajectory;
   }
 
@@ -280,7 +278,7 @@ public class AutoTrajectory {
    * @return this auto trajectory, mirrored to the other alliance.
    */
   @SuppressWarnings("unchecked")
-  public <SampleType extends TrajectorySample<SampleType>> AutoTrajectory mirrorX() {
+  public <SampleType extends HolonomicSample> AutoTrajectory mirrorX() {
     return new AutoTrajectory(
         name,
         (Trajectory<SampleType>) trajectory.mirrorX(),
@@ -303,7 +301,7 @@ public class AutoTrajectory {
    * @return this auto trajectory, mirrored left-to-right from the driver's perspective.
    */
   @SuppressWarnings("unchecked")
-  public <SampleType extends TrajectorySample<SampleType>> AutoTrajectory mirrorY() {
+  public <SampleType extends HolonomicSample> AutoTrajectory mirrorY() {
     return new AutoTrajectory(
         name,
         (Trajectory<SampleType>) trajectory.mirrorY(),
@@ -326,7 +324,7 @@ public class AutoTrajectory {
    * @return this auto trajectory, rotated 180 degrees around the field center.
    */
   @SuppressWarnings("unchecked")
-  public <SampleType extends TrajectorySample<SampleType>> AutoTrajectory rotateAround() {
+  public <SampleType extends HolonomicSample> AutoTrajectory rotateAround() {
     return new AutoTrajectory(
         name,
         (Trajectory<SampleType>) trajectory.rotateAround(),
@@ -656,7 +654,7 @@ public class AutoTrajectory {
               // don't mirror here because the poses are mirrored themselves
               // this also lets atPose be called before the alliance is ready
               .sampleAt(event.timestamp, false)
-              .map(TrajectorySample::getPose);
+              .map(sample -> sample.pose);
       if (poseOpt.isPresent()) {
         trig = trig.or(atPose(poseOpt.get(), toleranceMeters, toleranceRadians));
         foundEvent = true;
@@ -734,7 +732,7 @@ public class AutoTrajectory {
               // don't mirror here because the translations are mirrored themselves
               // this also lets atTranslation be called before the alliance is ready
               .sampleAt(event.timestamp, false)
-              .map(TrajectorySample::getPose)
+              .map(sample -> sample.pose)
               .map(Pose2d::getTranslation);
       if (translationOpt.isPresent()) {
         trig = trig.or(atTranslation(translationOpt.get(), toleranceMeters));
@@ -792,7 +790,7 @@ public class AutoTrajectory {
       Pose2d pose =
           trajectory
               .sampleAt(times[i], false)
-              .map(TrajectorySample::getPose)
+              .map(sample -> sample.pose)
               .get(); // the event times are guaranteed to be valid
       poses[i] = pose;
     }

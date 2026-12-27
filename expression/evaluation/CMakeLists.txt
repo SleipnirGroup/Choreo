@@ -139,6 +139,7 @@ if(CHOREO_EXPRESSION_EVALUATION_BUILD_TESTS)
             geometry_offset_ambiguous_locked
             circle_radius_geometry_edit
             flat_rectangle_constructor_edits
+            polygon_rectangle_constructor_edits
             flat_ellipse_constructor_edits
             regular_polygon_inscribed_circle
             regular_polygon_maximum_vertices
@@ -193,6 +194,8 @@ if(CHOREO_EXPRESSION_EVALUATION_BUILD_TESTS)
             draft_analysis_incomplete_array
             variable_definition_expression_kinds
             variable_document_declarations
+            incremental_variable_document
+            incremental_variable_document_published_base
             variable_document_recovery_and_duplicates
             variable_document_partial_dependencies
             variable_document_replaces_previous_definitions

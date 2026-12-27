@@ -1,6 +1,8 @@
 import {
   ExpressionSyntaxError,
+  parseDeclarationDocument,
   tokenize,
+  type DeclarationNode,
   type ExpressionInlayHint
 } from "@choreo/expression-language";
 import { StateEffect, StateField } from "@codemirror/state";
@@ -137,8 +139,7 @@ export function diagnosticDecorations(
  * @param view - CodeMirror view containing the draft.
  * @returns Syntax decorations for the parsed tokens.
  */
-function syntaxDecorations(view: EditorView): DecorationSet {
-  const source = view.state.doc.toString();
+function syntaxRanges(source: string, offset = 0) {
   let tokens;
   try {
     tokens = tokenize(source);
@@ -146,34 +147,35 @@ function syntaxDecorations(view: EditorView): DecorationSet {
     if (!(error instanceof ExpressionSyntaxError)) throw error;
     tokens = tokenize(source.slice(0, error.offset));
   }
-  return Decoration.set(
-    tokens.flatMap((token) => {
-      let category: string | undefined;
-      if (
-        token.kind === "number" ||
-        token.kind === "string" ||
-        token.kind === "operator"
-      ) {
-        category = token.kind;
-      } else if (token.kind === "identifier") {
-        category =
-          token.text === "true" || token.text === "false"
-            ? "boolean"
-            : /^\s*\(/.test(source.slice(token.to))
-              ? "function"
-              : "identifier";
-      }
-      return category
-        ? [
-            Decoration.mark({ class: `cm-expression-${category}` }).range(
-              token.from,
-              token.to
-            )
-          ]
-        : [];
-    }),
-    true
-  );
+  return tokens.flatMap((token) => {
+    let category: string | undefined;
+    if (
+      token.kind === "number" ||
+      token.kind === "string" ||
+      token.kind === "operator"
+    ) {
+      category = token.kind;
+    } else if (token.kind === "identifier") {
+      category =
+        token.text === "true" || token.text === "false"
+          ? "boolean"
+          : /^\s*\(/.test(source.slice(token.to))
+            ? "function"
+            : "identifier";
+    }
+    return category
+      ? [
+          Decoration.mark({ class: `cm-expression-${category}` }).range(
+            offset + token.from,
+            offset + token.to
+          )
+        ]
+      : [];
+  });
+}
+
+function syntaxDecorations(view: EditorView): DecorationSet {
+  return Decoration.set(syntaxRanges(view.state.doc.toString()), true);
 }
 
 /** CodeMirror extension highlighting expression tokens without evaluation. */
@@ -187,6 +189,66 @@ export const expressionHighlighting = ViewPlugin.fromClass(
 
     update(update: ViewUpdate): void {
       if (update.docChanged) this.decorations = syntaxDecorations(update.view);
+    }
+  },
+  { decorations: (plugin) => plugin.decorations }
+);
+
+function declarationDecorations(view: EditorView): DecorationSet {
+  const source = view.state.doc.toString();
+  const comments: { from: number; to: number }[] = [];
+  const masked = source.replace(
+    /"(?:\\.|[^"\\])*"?|'(?:\\.|[^'\\])*'?|\/\/[^\r\n]*|\/\*[\s\S]*?(?:\*\/|$)/g,
+    (match: string, offset: number) => {
+      if (!match.startsWith("//") && !match.startsWith("/*")) return match;
+      comments.push({ from: offset, to: offset + match.length });
+      return match.replace(/[^\r\n]/g, " ");
+    }
+  );
+  const ranges = comments.map(({ from, to }) =>
+    Decoration.mark({ class: "cm-expression-comment" }).range(from, to)
+  );
+  function collect(nodes: DeclarationNode[]) {
+    for (const node of nodes) {
+      if (node.kind === "namespace") {
+        ranges.push(
+          Decoration.mark({ class: "cm-expression-keyword" }).range(
+            node.from,
+            node.from + "namespace".length
+          )
+        );
+        collect(node.declarations);
+      } else {
+        if (node.type) {
+          ranges.push(
+            Decoration.mark({ class: "cm-expression-type" }).range(
+              node.type.from,
+              node.type.to
+            )
+          );
+        }
+        if (node.initializerSpan) {
+          const { from, to } = node.initializerSpan;
+          ranges.push(...syntaxRanges(masked.slice(from, to), from));
+        }
+      }
+    }
+  }
+  collect(parseDeclarationDocument(source).declarations);
+  return Decoration.set(ranges, true);
+}
+
+export const declarationHighlighting = ViewPlugin.fromClass(
+  class {
+    decorations: DecorationSet;
+
+    constructor(view: EditorView) {
+      this.decorations = declarationDecorations(view);
+    }
+
+    update(update: ViewUpdate): void {
+      if (update.docChanged)
+        this.decorations = declarationDecorations(update.view);
     }
   },
   { decorations: (plugin) => plugin.decorations }

@@ -363,6 +363,7 @@ function defaultArgument(name: string, type: string): string {
       ? "Translation(1 m, 1 m)"
       : "Translation(0 m, 0 m)";
   if (type === "Pose") return "Pose()";
+  if (type === "Rectangle") return "Rectangle(1 m, 1 m)";
   if (type === "Quantity") return "0";
   return name === "radius" ? "1" : "0";
 }
@@ -374,6 +375,7 @@ const preferred: Record<string, string[]> = {
   Translation: ["x", "y"],
   Rotation: ["angle"],
   Rectangle: ["x", "y", "width", "height"],
+  Polygon: ["rectangle"],
   Ellipse: ["x", "y", "xSemiAxis", "ySemiAxis"],
   Inscribed: ["x", "y", "heading", "radius", "vertexCount"],
   Circumscribed: ["x", "y", "heading", "radius", "vertexCount"]

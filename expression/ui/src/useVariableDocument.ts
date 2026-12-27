@@ -17,19 +17,23 @@ export interface UseVariableDocumentOptions {
   debounceMs?: number;
 }
 
+/** Source and monotonic revision owned by the host document. */
+export interface VariableDocumentRevision {
+  source: string;
+  revision: number;
+}
+
 /**
- * Parses and publishes document revisions, ignoring aborted or stale results.
- * The provider must serialize context-changing requests even after an abort.
+ * Publishes a host-owned source without maintaining another editable document.
+ * The provider serializes context-changing requests even after an abort.
  */
-export function useVariableDocument(
+export function usePublishedVariableDocument(
   client: VariableDocumentProvider,
-  { initialSource = "", debounceMs = 150 }: UseVariableDocumentOptions = {}
+  document: VariableDocumentRevision,
+  debounceMs = 150
 ) {
-  const [document, setDocument] = useState({
-    source: initialSource,
-    revision: 0
-  });
   const current = useRef(document);
+  current.current = document;
   const currentClient = useRef(client);
   const clientGeneration = useRef(0);
   if (currentClient.current !== client) clientGeneration.current += 1;
@@ -37,10 +41,14 @@ export function useVariableDocument(
   const debounce = useRef(debounceMs);
   debounce.current = debounceMs;
   const request = useRef<AbortController | null>(null);
+  const [attempt, setAttempt] = useState(0);
+  const currentAttempt = useRef(attempt);
   const [result, setResult] = useState<{
     client: VariableDocumentProvider;
     clientGeneration: number;
+    source: string;
     revision: number;
+    attempt: number;
     hasPublished: boolean;
     diagnostics?: VariablesDocumentDiagnostic[];
     error?: string;
@@ -52,7 +60,9 @@ export function useVariableDocument(
   const matching =
     result?.client === client &&
     result.clientGeneration === clientGeneration.current &&
-    result.revision === document.revision
+    result.source === document.source &&
+    result.revision === document.revision &&
+    result.attempt === attempt
       ? result
       : null;
   const published =
@@ -78,36 +88,33 @@ export function useVariableDocument(
     return { source: document.source, items };
   }, [document.source, matching, parsed]);
 
-  function update(source: string, force = false) {
-    if (!force && source === current.current.source) return;
-    request.current?.abort();
-    const next = { source, revision: current.current.revision + 1 };
-    current.current = next;
-    setDocument(next);
-  }
-
   useEffect(() => {
     const controller = new AbortController();
     const generation = clientGeneration.current;
     request.current = controller;
+    const { source, revision } = document;
+    const isCurrent = () =>
+      !controller.signal.aborted &&
+      currentClient.current === client &&
+      clientGeneration.current === generation &&
+      current.current.source === source &&
+      current.current.revision === revision &&
+      currentAttempt.current === attempt;
     const timer = window.setTimeout(() => {
       void Promise.resolve()
         .then(() => {
           controller.signal.throwIfAborted();
-          return client.setVariableDocument(document.source, controller.signal);
+          return client.setVariableDocument(source, controller.signal);
         })
         .then(
           (items) => {
-            if (
-              !controller.signal.aborted &&
-              currentClient.current === client &&
-              clientGeneration.current === generation &&
-              current.current.revision === document.revision
-            ) {
+            if (isCurrent()) {
               setResult((previous) => ({
                 client,
                 clientGeneration: generation,
-                revision: document.revision,
+                source,
+                revision,
+                attempt,
                 hasPublished:
                   items.length === 0 ||
                   (previous?.client === client &&
@@ -122,16 +129,13 @@ export function useVariableDocument(
             }
           },
           (error: unknown) => {
-            if (
-              !controller.signal.aborted &&
-              currentClient.current === client &&
-              clientGeneration.current === generation &&
-              current.current.revision === document.revision
-            ) {
+            if (isCurrent()) {
               setResult((previous) => ({
                 client,
                 clientGeneration: generation,
-                revision: document.revision,
+                source,
+                revision,
+                attempt,
                 hasPublished:
                   previous?.client === client &&
                   previous.clientGeneration === generation &&
@@ -147,15 +151,57 @@ export function useVariableDocument(
       controller.abort();
       if (request.current === controller) request.current = null;
     };
-  }, [client, document]);
+  }, [client, document.source, document.revision, attempt]);
 
   return {
-    source: document.source,
     diagnostics,
     published,
     hasPublished,
     updating: matching === null,
     error: matching?.error,
+    cancel: () => request.current?.abort(),
+    retry: () => {
+      request.current?.abort();
+      currentAttempt.current += 1;
+      setAttempt(currentAttempt.current);
+    }
+  };
+}
+
+/**
+ * Parses and publishes document revisions, ignoring aborted or stale results.
+ * The provider must serialize context-changing requests even after an abort.
+ */
+export function useVariableDocument(
+  client: VariableDocumentProvider,
+  { initialSource = "", debounceMs = 150 }: UseVariableDocumentOptions = {}
+) {
+  const [document, setDocument] = useState({
+    source: initialSource,
+    revision: 0
+  });
+  const current = useRef(document);
+  const publication = usePublishedVariableDocument(
+    client,
+    document,
+    debounceMs
+  );
+
+  function update(source: string, force = false) {
+    if (!force && source === current.current.source) return;
+    publication.cancel();
+    const next = { source, revision: current.current.revision + 1 };
+    current.current = next;
+    setDocument(next);
+  }
+
+  return {
+    source: document.source,
+    diagnostics: publication.diagnostics,
+    published: publication.published,
+    hasPublished: publication.hasPublished,
+    updating: publication.updating,
+    error: publication.error,
     revision: document.revision,
     update,
     apply: (source: string) => update(source, true)

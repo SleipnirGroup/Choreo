@@ -130,3 +130,36 @@ set(wpilib_hash_tunables_osxuniversal
 set(wpilib_hash_tunables_osxuniversaldebug
     bbab42cf2bca3a6c29a6ced06810d2d1cb810f4608ca750d240af4aa60687d2d
 )
+set(wpilib_hash_wpinet_headers
+    7fa526447950364959772a5c88f39024e5a51c6c5cf51fdc44199e944ec7e4bb
+)
+set(wpilib_hash_wpinet_windowsx86-64
+    c5a6eca5d1423b544d29e7c1eff35c09b398d6dfb201f0a00449805a476fe1b3
+)
+set(wpilib_hash_wpinet_windowsx86-64debug
+    23c78f83e01997ac4f9a3bd485b8419e83e68da04c24b74503a94c7f9d7cc368
+)
+set(wpilib_hash_wpinet_windowsarm64
+    668eeb123cf8f386b058fdfbba5baad0c85eeac3c3a204b09fbe39f04cf9e280
+)
+set(wpilib_hash_wpinet_windowsarm64debug
+    785d6244747cf78944dc0956c5f9eef896931bac15456eff01d5c657419555d2
+)
+set(wpilib_hash_wpinet_linuxx86-64
+    351723be7e9d55d9a86948a9a227b9963da64c7765acbce5c5b83274a4669c9f
+)
+set(wpilib_hash_wpinet_linuxx86-64debug
+    94f688ae0b2acabc5de1f66d0fcbb081bd6d593f95a7424a5d74d139dfe92edf
+)
+set(wpilib_hash_wpinet_linuxarm64
+    4ebe615d870b8e73767390be61600e09fcf94652adff2bc950074efed6bdf0fe
+)
+set(wpilib_hash_wpinet_linuxarm64debug
+    89aac76e08ae98429db28f2fab8c801d6b1f02c49fe8fe51530c1c07d8292abb
+)
+set(wpilib_hash_wpinet_osxuniversal
+    0aa0be0db1a218dcf2b2df0fe119cd032f2564bdba7f9bc043bff8a1ae94efc7
+)
+set(wpilib_hash_wpinet_osxuniversaldebug
+    0c0c2c67cb5df9fd226649e796f4a35633da21374ed062f4e4c2474a9315b8eb
+)

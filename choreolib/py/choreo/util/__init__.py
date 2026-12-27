@@ -1,7 +1,12 @@
 import math
 from enum import Enum
 
-from choreo.util.field_dimensions import FIELD_LENGTH, FIELD_WIDTH
+from choreo.util.field_dimensions import (
+    FIELD_LENGTH as FIELD_LENGTH,
+)
+from choreo.util.field_dimensions import (
+    FIELD_WIDTH as FIELD_WIDTH,
+)
 
 
 class FlipperType(Enum):
@@ -22,7 +27,7 @@ class MirroredFlipper:
         Returns:
             The flipped X coordinate.
         """
-        return FIELD_LENGTH - x
+        return -x
 
     @staticmethod
     def flip_y(y: float) -> float:
@@ -74,7 +79,7 @@ class MirroredYFlipper:
         Returns:
             The flipped Y coordinate.
         """
-        return FIELD_WIDTH - y
+        return -y
 
     @staticmethod
     def flip_heading(heading: float) -> float:
@@ -102,7 +107,7 @@ class RotateAroundFlipper:
         Returns:
             The flipped X coordinate.
         """
-        return FIELD_LENGTH - x
+        return -x
 
     @staticmethod
     def flip_y(y: float) -> float:
@@ -114,7 +119,7 @@ class RotateAroundFlipper:
         Returns:
             The flipped Y coordinate.
         """
-        return FIELD_WIDTH - y
+        return -y
 
     @staticmethod
     def flip_heading(heading: float) -> float:

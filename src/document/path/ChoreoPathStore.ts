@@ -19,10 +19,6 @@ import {
   HolonomicWaypointStore,
   IHolonomicWaypointStore
 } from "../HolonomicWaypointStore";
-import {
-  savedWaypointIdToWaypointId,
-  waypointIdToSavedWaypointId
-} from "./utils";
 
 // When adding new fields, consult
 // https://choreo.autos/contributing/schema-upgrade/
@@ -47,13 +43,12 @@ export const ChoreoPathStore = types
         waypoints: self.waypoints.map((w) => w.serialize),
         constraints: self.constraints.flatMap((constraint) => {
           const con = constraint;
-          const from = waypointIdToSavedWaypointId(con.from, self.waypoints)!;
-          const to = waypointIdToSavedWaypointId(con.to, self.waypoints);
           const toReturn: Constraint = {
+            uuid: con.uuid,
             data: con.data.serialize,
             enabled: con.enabled,
-            from,
-            to
+            from: con.from,
+            to: con.to
           };
           return toReturn;
         }),
@@ -67,10 +62,18 @@ export const ChoreoPathStore = types
       enabled: boolean,
       from: IWaypointScope,
       to?: IWaypointScope,
-      data: Partial<DataMap[K]["props"]> = {}
+      data: Partial<DataMap[K]["props"]> = {},
+      uuid?: string
     ): Instance<typeof ConstraintStore> | undefined {
       self.constraints.push(
-        getEnv<Env>(self).create.ConstraintStore(key, data, enabled, from, to)
+        getEnv<Env>(self).create.ConstraintStore(
+          key,
+          data,
+          enabled,
+          from,
+          to,
+          uuid
+        )
       );
       const store = self.constraints[self.constraints.length - 1];
       store.data.deserPartial(data);
@@ -87,7 +90,10 @@ export const ChoreoPathStore = types
     addWaypoint(waypoint?: Partial<Waypoint<Expr>>): IHolonomicWaypointStore {
       self.waypoints.push(
         getEnv<Env>(self).create.WaypointStore(
-          Object.assign({ ...DEFAULT_WAYPOINT }, waypoint)
+          Object.assign(
+            { ...DEFAULT_WAYPOINT, uuid: crypto.randomUUID() },
+            waypoint
+          )
         )
       );
       if (self.waypoints.length === 1) {
@@ -222,22 +228,18 @@ export const ChoreoPathStore = types
     deserialize(ser: ChoreoPath<Expr>) {
       self.waypoints.clear();
       ser.waypoints.forEach((point: Waypoint<Expr>, _index: number): void => {
-        const waypoint = self.addWaypoint();
+        const waypoint = self.addWaypoint(point);
         waypoint.deserialize(point);
       });
       self.constraints.clear();
       ser.constraints.forEach((saved: Constraint) => {
-        const from = savedWaypointIdToWaypointId(saved.from, self.waypoints);
-        if (from === undefined) {
-          return;
-        }
-        const to = savedWaypointIdToWaypointId(saved.to, self.waypoints);
         self.addConstraint(
           saved.data.type,
           saved.enabled,
-          from,
-          to,
-          saved.data.props
+          saved.from,
+          saved.to,
+          saved.data.props,
+          saved.uuid
         );
       });
       self.targetDt.deserialize(ser.targetDt);

@@ -128,3 +128,29 @@
 .ResizeHandle:active {
   background-color: var(--accent-purple);
 }
+
+.FeatureLabel {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 4px;
+  align-items: center;
+  min-width: 0;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.TruncatedLabel {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.EmptyLabel {
+  color: gray;
+  font-style: italic;
+}

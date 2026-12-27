@@ -1,0 +1,19 @@
+{
+  "bundle": {
+    "externalBin": [
+      "../target/choreo-cli",
+      "../target/choreo_generator",
+      "../target/choreo_document_server"
+    ],
+    "resources": null,
+    "macOS": {
+      "frameworks": [
+        "../target/choreo-native/libwpiutil.dylib",
+        "../target/choreo-native/libtelemetry.dylib",
+        "../target/choreo-native/libtunables.dylib",
+        "../target/choreo-native/libwpimath.dylib",
+        "../target/choreo-native/libwpinet.dylib"
+      ]
+    }
+  }
+}

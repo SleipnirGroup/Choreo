@@ -109,14 +109,11 @@ export default function ExpressionInput({
     displayCompletion,
     diagnosticCompletion,
     analysis,
-    analysisPending,
     argumentMismatch,
-    preview,
     mismatch,
     selectedDiagnostic,
     diagnostic,
-    showSignature,
-    analysisError
+    showSignature
   } = useExpressionAssistance({
     text,
     value,
@@ -480,21 +477,6 @@ export default function ExpressionInput({
         {diagnostic && (
           <div id={diagnosticId} className={styles.Diagnostic} role="alert">
             {diagnostic}
-          </div>
-        )}
-        {enabled && provider && (
-          <div
-            className={styles.Preview}
-            role="status"
-            aria-label="Expression preview"
-            aria-busy={analysisPending}
-          >
-            {analysisError
-              ? "Preview unavailable."
-              : analysis
-                ? (preview ?? "Preview unavailable.")
-                : "Evaluating..."}
-            {analysis && analysisPending ? " (updating...)" : ""}
           </div>
         )}
         {assistanceActive && !dismissed && pendingCompletion && (

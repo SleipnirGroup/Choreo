@@ -116,3 +116,39 @@ test("keeps revisions and provider generations fresh and retries errors", async 
   assert.equal((await state()).published, false);
   assert.equal((await state()).hasPublished, false);
 });
+
+test("publishes host-owned edits and undo without accepting stale results", async () => {
+  await page.getByRole("button", { name: "Controlled mode" }).click();
+  await expect.poll(count).toBe(10);
+  await page.evaluate(() => window.variableDocumentCalls[9].resolve([]));
+  await expect.poll(async () => (await state()).published).toBe(true);
+
+  await page.getByRole("button", { name: "Edit host source" }).click();
+  await expect.poll(count).toBe(11);
+  assert.equal((await state()).source, "width: Length = 3 m;");
+  assert.equal((await state()).published, false);
+  assert.equal((await state()).hasPublished, true);
+
+  await page.getByRole("button", { name: "Undo host source" }).click();
+  await expect.poll(count).toBe(12);
+  assert.equal(
+    await page.evaluate(() => window.variableDocumentCalls[10].signal.aborted),
+    true
+  );
+  await page.evaluate(() =>
+    window.variableDocumentCalls[10].resolve([
+      { message: "Stale", start: 0, end: 1 }
+    ])
+  );
+  assert.equal((await state()).updating, true);
+  await page.evaluate(() => window.variableDocumentCalls[11].resolve([]));
+  await expect.poll(async () => (await state()).published).toBe(true);
+  assert.equal((await state()).revision, 3);
+
+  await page.getByRole("button", { name: "Retry publication" }).click();
+  await expect.poll(count).toBe(13);
+  assert.equal((await state()).published, false);
+  await page.evaluate(() => window.variableDocumentCalls[12].resolve([]));
+  await expect.poll(async () => (await state()).published).toBe(true);
+  assert.equal((await state()).revision, 3);
+});

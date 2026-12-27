@@ -15,13 +15,13 @@ code units. Analysis returns presentation-ready preview and diagnostic strings
 and may provide UTF-16 diagnostic positions or ranges for an inline underline.
 Local argument mismatches and native validation errors use their source ranges;
 errors without a known location remain in the message below the editor. Error
-messages and evaluation status appear below the editor; signature help and
+messages appear below the editor; signature help and
 CodeMirror completion suggestions use separate caret-positioned tooltips.
 Completion signatures appear directly in the suggestion list. While updated
 suggestions are pending, the previous list remains visible but cannot be applied.
-Analysis also runs without focus. Previous diagnostics and previews remain
-visible while analysis updates, with the preview marked as updating; diagnostic
-underlines follow edits until a new result replaces them.
+Analysis also runs without focus. Previous diagnostics remain visible while
+analysis updates; diagnostic underlines follow edits until a new result replaces
+them. Single-line editors have an underline, which turns red for invalid input.
 Completion edits may include numbered `edit.tabstops`, whose ranges are
 relative to the inserted text. The input selects the first stop and supports
 Tab/Shift+Tab navigation; editing a stop adjusts later ranges, and Tab after
@@ -37,11 +37,11 @@ Popup colors can be
 customized on the editor's ancestors with the `--expression-popup-*`,
 `--expression-detail-color`, and `--expression-selection-background` CSS
 properties.
-Token, hint, diagnostic, and preview colors can be customized with `--expression-number-color`,
+Token, hint, and diagnostic colors can be customized with `--expression-number-color`,
 `--expression-string-color`, `--expression-function-color`,
 `--expression-boolean-color`, `--expression-hint-color`,
-`--expression-diagnostic-color`, `--expression-invalid-color`, and
-`--expression-preview-color`. The caret follows the editor text color by
+`--expression-diagnostic-color`, and `--expression-invalid-color`.
+The caret follows the editor text color by
 default and can be overridden with `--expression-caret-color`.
 
 The package exports TypeScript source and CSS modules. Consumers need a
@@ -97,6 +97,9 @@ displayed by the editor; stale responses and edits are discarded. The optional
 last published catalog and supplies declaration types, units, variables,
 namespaces, functions, and constructor snippets. Earlier syntactically valid
 draft declarations are also offered provisionally, even before publication.
+Set `typeHintsEnabled` only while the current source is published to display
+inferred type hints for declarations without annotations. Hints are cleared
+while a draft is being evaluated or is invalid.
 Typing a new declaration name offers a snippet with editable type and
 initializer placeholders.
 Replace the provider when the
@@ -138,6 +141,7 @@ const completionProvider = useMemo(
   onApply={document.apply}
   diagnostics={document.diagnostics}
   completionProvider={completionProvider}
+  typeHintsEnabled={document.published}
 />;
 ```
 
@@ -183,7 +187,7 @@ same expression. The geometry follows the text draft; handle edits update the
 editor. A released handle retains its preview until the rewritten expression
 has been analyzed. While geometry analysis refreshes after text edits, the
 previous overlay remains visible but cannot be edited. Expressions without
-supported geometry still show editor assistance and evaluation previews. The
+supported geometry still show editor assistance and diagnostics. The
 example context defines `width = 2 m`. Press Ctrl+Space for completion, Tab to navigate snippet
 arguments, Enter to save, or Escape to discard changes.
 The Variables editor starts with `width: Length = 2 m;`. Edits are parsed
@@ -214,7 +218,9 @@ component previews locally and does not mutate referenced variables.
 The overlay delegates rendering to type- and style-specific components while
 sharing pointer handling and the public `GeometryHandles` interface.
 Geometry analysis identifies the evaluated type and its representation:
-`rectangle-corners` for `Rectangle(corner, oppositeCorner)`, `circle` for the translation
+`polygon-rectangle` for a polygon built from a center-and-size rectangle,
+`rectangle-corners` for `Rectangle(corner, oppositeCorner)` (including inside
+`Polygon(...)`), `circle` for the translation
 and radius ellipse constructor, `regular-polygon-inscribed-circle` and
 `regular-polygon-circumscribed-circle` for circle-based regular polygons, and
 `standard` otherwise. Representation is

@@ -21,6 +21,7 @@ import {
   Decoration,
   EditorView,
   keymap,
+  WidgetType,
   type DecorationSet
 } from "@codemirror/view";
 import type { DeclarationCompletionRequest } from "@choreo/expression-language";
@@ -31,6 +32,7 @@ import {
   type SnippetSession
 } from "./expressionSnippet";
 import expressionStyles from "./ExpressionInput.module.css";
+import { declarationHighlighting } from "./expressionDecorations";
 import styles from "./VariablesDocumentEditor.module.css";
 
 /** Supplies document completion edits with UTF-16 offsets. */
@@ -39,6 +41,11 @@ export interface VariableDocumentCompletionProvider {
     request: DeclarationCompletionRequest,
     signal: AbortSignal
   ): Promise<CompletionResult>;
+  /** Returns inferred declaration types for the published source. */
+  typeHints?(
+    source: string,
+    signal: AbortSignal
+  ): Promise<{ position: number; label: string }[]>;
 }
 
 /** A diagnostic range is measured in UTF-16 code units, with an exclusive end. */
@@ -64,6 +71,8 @@ export interface VariablesDocumentEditorProps {
   };
   /** Optional, stable completion provider for the current context. */
   completionProvider?: VariableDocumentCompletionProvider;
+  /** True only when the current source is the provider's published context. */
+  typeHintsEnabled?: boolean;
   /** Whether the document can be edited and applied. Defaults to true. */
   enabled?: boolean;
   /** Additional class on the editable element. */
@@ -114,6 +123,37 @@ const diagnosticField = StateField.define<{
     EditorView.decorations.from(field, (value) => value.decorations)
 });
 
+class TypeHintWidget extends WidgetType {
+  constructor(private readonly label: string) {
+    super();
+  }
+
+  eq(other: TypeHintWidget) {
+    return this.label === other.label;
+  }
+
+  toDOM() {
+    const element = document.createElement("span");
+    element.className = "cm-variable-type-hint";
+    element.dataset.label = `: ${this.label}`;
+    element.setAttribute("aria-hidden", "true");
+    return element;
+  }
+}
+
+const setTypeHints = StateEffect.define<DecorationSet>();
+const typeHintField = StateField.define<DecorationSet>({
+  create: () => Decoration.none,
+  update(value, transaction) {
+    let updated = transaction.docChanged ? Decoration.none : value;
+    for (const effect of transaction.effects) {
+      if (effect.is(setTypeHints)) updated = effect.value;
+    }
+    return updated;
+  },
+  provide: (field) => EditorView.decorations.from(field)
+});
+
 /**
  * Multiline source editor. The host owns parsing, diagnostics and applying changes.
  * Enter inserts a newline; Ctrl/Meta+Enter requests an apply without validating.
@@ -125,6 +165,7 @@ export default function VariablesDocumentEditor({
   onApply,
   diagnostics,
   completionProvider,
+  typeHintsEnabled = false,
   enabled = true,
   inputClassName
 }: VariablesDocumentEditorProps) {
@@ -137,6 +178,7 @@ export default function VariablesDocumentEditor({
   const completionRequest = useRef<AbortController | null>(null);
   const snippet = useRef<SnippetSession | null>(null);
   const [completionError, setCompletionError] = useState<string | null>(null);
+  const [typeHintError, setTypeHintError] = useState<string | null>(null);
   const configuration = useRef(new Compartment());
   const historyConfiguration = useRef(new Compartment());
   const diagnosticId = useId();
@@ -154,6 +196,8 @@ export default function VariablesDocumentEditor({
           EditorState.lineSeparator.of("\n"),
           historyConfiguration.current.of(history()),
           diagnosticField,
+          typeHintField,
+          declarationHighlighting,
           EditorState.phrases.of({ Completions: "Variable completions" }),
           autocompletion({
             activateOnTypingDelay: 75,
@@ -421,6 +465,54 @@ export default function VariablesDocumentEditor({
   }, [diagnostics]);
 
   useLayoutEffect(() => {
+    const editor = editorRef.current;
+    if (!editor) return;
+    editor.dispatch({ effects: setTypeHints.of(Decoration.none) });
+    setTypeHintError(null);
+    if (!typeHintsEnabled || !completionProvider?.typeHints) return;
+    const controller = new AbortController();
+    void completionProvider.typeHints(value, controller.signal).then(
+      (hints) => {
+        if (controller.signal.aborted || editor.state.doc.toString() !== value)
+          return;
+        if (
+          hints.some(
+            ({ position, label }) =>
+              !Number.isInteger(position) ||
+              position < 0 ||
+              position > value.length ||
+              typeof label !== "string"
+          )
+        ) {
+          setTypeHintError("Invalid inferred type hint.");
+          return;
+        }
+        editor.dispatch({
+          effects: setTypeHints.of(
+            Decoration.set(
+              hints.map(({ position, label }) =>
+                Decoration.widget({
+                  widget: new TypeHintWidget(label),
+                  side: 1
+                }).range(position)
+              ),
+              true
+            )
+          )
+        });
+      },
+      (error: unknown) => {
+        if (!controller.signal.aborted) {
+          setTypeHintError(
+            error instanceof Error ? error.message : String(error)
+          );
+        }
+      }
+    );
+    return () => controller.abort();
+  }, [value, completionProvider, typeHintsEnabled]);
+
+  useLayoutEffect(() => {
     editorRef.current?.dispatch({
       effects: configuration.current.reconfigure([
         EditorState.readOnly.of(!enabled),
@@ -450,7 +542,10 @@ export default function VariablesDocumentEditor({
 
   return (
     <div className={styles.Control}>
-      <div ref={containerRef} className={styles.Editor} />
+      <div
+        ref={containerRef}
+        className={`${styles.Editor} ${expressionStyles.ExpressionEditor}`}
+      />
       {visibleDiagnostics.length > 0 && (
         <ul
           id={diagnosticId}
@@ -463,6 +558,7 @@ export default function VariablesDocumentEditor({
         </ul>
       )}
       {completionError && <p role="alert">{completionError}</p>}
+      {typeHintError && <p role="alert">{typeHintError}</p>}
       <button
         type="button"
         disabled={!enabled}

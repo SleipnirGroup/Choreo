@@ -2,36 +2,80 @@
 
 package choreo.trajectory;
 
+import choreo.util.ChoreoAllianceFlipUtil;
+import choreo.util.ChoreoAllianceFlipUtil.Flipper;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
 import org.wpilib.math.geometry.Pose2d;
+import org.wpilib.math.trajectory.DifferentialSample;
+import org.wpilib.math.trajectory.DifferentialTrajectory;
+import org.wpilib.math.trajectory.HolonomicSample;
+import org.wpilib.math.trajectory.HolonomicTrajectory;
 
 /**
  * A trajectory loaded from Choreo.
  *
- * @param <SampleType> DifferentialSample or SwerveSample.
+ * @param <SampleType> WPILib DifferentialSample or HolonomicSample.
  */
-public class Trajectory<SampleType extends TrajectorySample<SampleType>> {
+public class Trajectory<SampleType extends HolonomicSample> {
   private final String name;
+  private final Class<SampleType> sampleType;
   private final List<SampleType> samples;
   private final List<Integer> splits;
   private final List<EventMarker> events;
+  private final org.wpilib.math.trajectory.Trajectory<? extends HolonomicSample> sampler;
 
   /**
    * Constructs a Trajectory with the specified parameters.
    *
    * @param name The name of the trajectory.
+   * @param sampleType The WPILib sample class.
    * @param samples The samples of the trajectory.
    * @param splits The indices of the splits in the trajectory.
    * @param events The events in the trajectory.
    */
   public Trajectory(
-      String name, List<SampleType> samples, List<Integer> splits, List<EventMarker> events) {
+      String name,
+      Class<SampleType> sampleType,
+      List<SampleType> samples,
+      List<Integer> splits,
+      List<EventMarker> events) {
     this.name = name;
-    this.samples = samples;
-    this.splits = splits;
-    this.events = events;
+    this.sampleType = sampleType;
+    this.samples = List.copyOf(samples);
+    this.splits = List.copyOf(splits);
+    this.events = List.copyOf(events);
+    if (sampleType != HolonomicSample.class && sampleType != DifferentialSample.class) {
+      throw new IllegalArgumentException("Unsupported trajectory sample type: " + sampleType);
+    }
+    if (samples.stream().anyMatch(sample -> sample.getClass() != sampleType)) {
+      throw new IllegalArgumentException("Trajectory samples must match the declared sample type");
+    }
+    if (!samples.isEmpty() && samples.get(0).time != 0) {
+      throw new IllegalArgumentException("The first trajectory sample must have time zero");
+    }
+    for (int i = 0; i < samples.size(); i++) {
+      if (!Double.isFinite(samples.get(i).time)
+          || (i > 0 && samples.get(i - 1).time > samples.get(i).time)) {
+        throw new IllegalArgumentException("Trajectory sample times must be finite and ordered");
+      }
+    }
+    for (int i = 0; i < splits.size(); i++) {
+      if (splits.get(i) < 0
+          || splits.get(i) >= samples.size()
+          || (i > 0 && splits.get(i - 1) >= splits.get(i))) {
+        throw new IllegalArgumentException("Invalid trajectory split indices");
+      }
+    }
+    if (samples.isEmpty()) {
+      sampler = null;
+    } else if (sampleType == DifferentialSample.class) {
+      sampler =
+          new DifferentialTrajectory(samples.stream().map(DifferentialSample.class::cast).toList());
+    } else {
+      sampler = new HolonomicTrajectory(new ArrayList<HolonomicSample>(samples));
+    }
   }
 
   /**
@@ -83,7 +127,8 @@ public class Trajectory<SampleType extends TrajectorySample<SampleType>> {
       return Optional.empty();
     }
     final var sample = samples.get(0);
-    return Optional.of(mirrorForRedAlliance ? sample.flipped() : sample);
+    return Optional.of(
+        mirrorForRedAlliance ? transform(sample, ChoreoAllianceFlipUtil.getFlipper()) : sample);
   }
 
   /**
@@ -99,49 +144,15 @@ public class Trajectory<SampleType extends TrajectorySample<SampleType>> {
       return Optional.empty();
     }
     final var sample = samples.get(samples.size() - 1);
-    return Optional.of(mirrorForRedAlliance ? sample.flipped() : sample);
+    return Optional.of(
+        mirrorForRedAlliance ? transform(sample, ChoreoAllianceFlipUtil.getFlipper()) : sample);
   }
 
   private Optional<SampleType> sampleInternal(double timestamp) {
-    if (samples.isEmpty()) {
+    if (sampler == null) {
       return Optional.empty();
-    } else if (samples.size() == 1) {
-      return Optional.of(samples.get(0));
     }
-    if (timestamp < samples.get(0).getTimestamp()) {
-      // timestamp oob, return the initial state
-      return getInitialSample(false);
-    }
-    if (timestamp >= getTotalTime()) {
-      // timestamp oob, return the final state
-      return getFinalSample(false);
-    }
-
-    // binary search to find the sample before and ahead of the timestamp
-    int low = 0;
-    int high = samples.size() - 1;
-
-    while (low != high) {
-      int mid = (low + high) / 2;
-      if (samples.get(mid).getTimestamp() < timestamp) {
-        low = mid + 1;
-      } else {
-        high = mid;
-      }
-    }
-
-    if (low == 0) {
-      return Optional.of(samples.get(low));
-    }
-
-    var behindState = samples.get(low - 1);
-    var aheadState = samples.get(low);
-
-    if ((aheadState.getTimestamp() - behindState.getTimestamp()) < 1e-6) {
-      return Optional.of(aheadState);
-    }
-
-    return Optional.of(behindState.interpolate(aheadState, timestamp));
+    return Optional.of(sampleType.cast(sampler.sampleAt(timestamp)));
   }
 
   /**
@@ -156,7 +167,9 @@ public class Trajectory<SampleType extends TrajectorySample<SampleType>> {
    */
   public Optional<SampleType> sampleAt(double timestamp, boolean mirrorForRedAlliance) {
     Optional<SampleType> sample = sampleInternal(timestamp);
-    return mirrorForRedAlliance ? sample.map(SampleType::flipped) : sample;
+    return mirrorForRedAlliance
+        ? sample.map(value -> transform(value, ChoreoAllianceFlipUtil.getFlipper()))
+        : sample;
   }
 
   /**
@@ -171,7 +184,7 @@ public class Trajectory<SampleType extends TrajectorySample<SampleType>> {
     if (samples.isEmpty()) {
       return Optional.empty();
     }
-    return getInitialSample(mirrorForRedAlliance).map(SampleType::getPose);
+    return getInitialSample(mirrorForRedAlliance).map(sample -> sample.pose);
   }
 
   /**
@@ -186,7 +199,7 @@ public class Trajectory<SampleType extends TrajectorySample<SampleType>> {
     if (samples.isEmpty()) {
       return Optional.empty();
     }
-    return getFinalSample(mirrorForRedAlliance).map(SampleType::getPose);
+    return getFinalSample(mirrorForRedAlliance).map(sample -> sample.pose);
   }
 
   /**
@@ -196,7 +209,7 @@ public class Trajectory<SampleType extends TrajectorySample<SampleType>> {
    * @return the total time of the trajectory (the timestamp of the last sample)
    */
   public double getTotalTime() {
-    return getFinalSample(false).map(SampleType::getTimestamp).orElse(0.0);
+    return getFinalSample(false).map(sample -> sample.time).orElse(0.0);
   }
 
   /**
@@ -205,7 +218,7 @@ public class Trajectory<SampleType extends TrajectorySample<SampleType>> {
    * @return the array of poses corresponding to the trajectory.
    */
   public Pose2d[] getPoses() {
-    return samples.stream().map(SampleType::getPose).toArray(Pose2d[]::new);
+    return samples.stream().map(sample -> sample.pose).toArray(Pose2d[]::new);
   }
 
   /**
@@ -214,11 +227,7 @@ public class Trajectory<SampleType extends TrajectorySample<SampleType>> {
    * @return this trajectory, flipped to the other alliance according to the symmetry of the field.
    */
   public Trajectory<SampleType> flipped() {
-    var flippedStates = new ArrayList<SampleType>();
-    for (var state : samples) {
-      flippedStates.add(state.flipped());
-    }
-    return new Trajectory<SampleType>(this.name, flippedStates, this.splits, this.events);
+    return transformed(ChoreoAllianceFlipUtil.getFlipper());
   }
 
   /**
@@ -227,11 +236,7 @@ public class Trajectory<SampleType extends TrajectorySample<SampleType>> {
    * @return this trajectory, mirrored to the other alliance.
    */
   public Trajectory<SampleType> mirrorX() {
-    var flippedStates = new ArrayList<SampleType>();
-    for (var state : samples) {
-      flippedStates.add(state.mirrorX());
-    }
-    return new Trajectory<SampleType>(this.name, flippedStates, this.splits, this.events);
+    return transformed(ChoreoAllianceFlipUtil.getMirrorX());
   }
 
   /**
@@ -240,11 +245,7 @@ public class Trajectory<SampleType extends TrajectorySample<SampleType>> {
    * @return this trajectory, mirrored left-to-right from the driver's perspective.
    */
   public Trajectory<SampleType> mirrorY() {
-    var flippedStates = new ArrayList<SampleType>();
-    for (var state : samples) {
-      flippedStates.add(state.mirrorY());
-    }
-    return new Trajectory<SampleType>(this.name, flippedStates, this.splits, this.events);
+    return transformed(ChoreoAllianceFlipUtil.getMirrorY());
   }
 
   /**
@@ -253,11 +254,36 @@ public class Trajectory<SampleType extends TrajectorySample<SampleType>> {
    * @return this trajectory, rotated 180 degrees around the field center.
    */
   public Trajectory<SampleType> rotateAround() {
-    var flippedStates = new ArrayList<SampleType>();
-    for (var state : samples) {
-      flippedStates.add(state.rotateAround());
+    return transformed(ChoreoAllianceFlipUtil.getRotateAround());
+  }
+
+  private SampleType transform(SampleType sample, Flipper flipper) {
+    return sampleType.cast(flipper.flip(sample));
+  }
+
+  private SampleType offset(SampleType sample, double amount) {
+    if (sample instanceof DifferentialSample differential) {
+      return sampleType.cast(
+          new DifferentialSample(
+              sample.time + amount,
+              sample.pose,
+              sample.velocity,
+              sample.acceleration,
+              differential.leftVelocity,
+              differential.rightVelocity));
     }
-    return new Trajectory<SampleType>(this.name, flippedStates, this.splits, this.events);
+    return sampleType.cast(
+        new HolonomicSample(
+            sample.time + amount, sample.pose, sample.velocity, sample.acceleration));
+  }
+
+  private Trajectory<SampleType> transformed(Flipper flipper) {
+    return new Trajectory<>(
+        name,
+        sampleType,
+        samples.stream().map(sample -> transform(sample, flipper)).toList(),
+        splits,
+        events);
   }
 
   /**
@@ -290,15 +316,16 @@ public class Trajectory<SampleType extends TrajectorySample<SampleType>> {
     if (sublist.size() == 0) {
       return Optional.of(
           new Trajectory<SampleType>(
-              this.name + "[" + splitIndex + "]", List.of(), List.of(), List.of()));
+              this.name + "[" + splitIndex + "]", sampleType, List.of(), List.of(), List.of()));
     }
     // Now we know sublist.size() >= 1
-    double startTime = sublist.get(0).getTimestamp();
-    double endTime = sublist.get(sublist.size() - 1).getTimestamp();
+    double startTime = sublist.get(0).time;
+    double endTime = sublist.get(sublist.size() - 1).time;
     return Optional.of(
         new Trajectory<SampleType>(
             this.name + "[" + splitIndex + "]",
-            sublist.stream().map(s -> s.offsetBy(-startTime)).toList(),
+            sampleType,
+            sublist.stream().map(s -> offset(s, -startTime)).toList(),
             List.of(),
             events.stream()
                 .filter(e -> e.timestamp >= startTime && e.timestamp <= endTime)

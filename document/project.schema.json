@@ -51,71 +51,44 @@
     "DifferentialWheels": {
       "type": "object",
       "properties": {
-        "differential": {
-          "type": "object",
-          "properties": {
-            "trackwidth": {
-              "type": "number",
-              "exclusiveMinimum": 0,
-              "description": "Distance between the left and right wheel contact patches (m)"
-            }
-          },
-          "required": ["trackwidth"],
-          "additionalProperties": false
-        },
-        "swerve": false,
-        "mecanum": false
+        "trackwidth": {
+          "type": "number",
+          "exclusiveMinimum": 0,
+          "description": "Distance between the left and right wheel contact patches (m)"
+        }
       },
-      "required": ["differential"],
+      "required": ["trackwidth"],
       "additionalProperties": false
     },
     "SwerveWheels": {
       "type": "object",
       "properties": {
-        "swerve": {
-          "type": "object",
+        "positions": {
+          "$ref": "./shared.schema.json#/$defs/Polygon2d",
+          "description": "At least three distinct wheel positions in declaration order (m); convexity and winding are not required.",
+          "x-choreo-coordinate-frame": "robot",
           "properties": {
-            "positions": {
-              "$ref": "./shared.schema.json#/$defs/Polygon2d",
-              "description": "At least three distinct wheel positions in declaration order (m); convexity and winding are not required.",
-              "x-choreo-coordinate-frame": "robot",
-              "properties": {
-                "vertices": { "minItems": 3, "uniqueItems": true }
-              }
-            }
-          },
-          "required": ["positions"],
-          "additionalProperties": false
-        },
-        "differential": false,
-        "mecanum": false
+            "vertices": { "minItems": 3, "uniqueItems": true }
+          }
+        }
       },
-      "required": ["swerve"],
+      "required": ["positions"],
       "additionalProperties": false
     },
     "MecanumWheels": {
       "type": "object",
       "properties": {
-        "mecanum": {
-          "type": "object",
+        "positions": {
+          "$ref": "./shared.schema.json#/$defs/Rectangle2d",
+          "description": "Rectangle whose corners define the four wheel positions (m), with positive local x and y widths.",
+          "x-choreo-coordinate-frame": "robot",
           "properties": {
-            "positions": {
-              "$ref": "./shared.schema.json#/$defs/Rectangle2d",
-              "description": "Rectangle whose corners define the four wheel positions (m), with positive local x and y widths.",
-              "x-choreo-coordinate-frame": "robot",
-              "properties": {
-                "xWidth": { "exclusiveMinimum": 0 },
-                "yWidth": { "exclusiveMinimum": 0 }
-              }
-            }
-          },
-          "required": ["positions"],
-          "additionalProperties": false
-        },
-        "differential": false,
-        "swerve": false
+            "xWidth": { "exclusiveMinimum": 0 },
+            "yWidth": { "exclusiveMinimum": 0 }
+          }
+        }
       },
-      "required": ["mecanum"],
+      "required": ["positions"],
       "additionalProperties": false
     },
     "RobotConfig": {
@@ -151,15 +124,9 @@
           "exclusiveMinimum": 0,
           "description": "Wheel coefficient of friction (dimensionless)"
         },
-        "wheels": {
-          "type": "object",
-          "description": "Exactly one drive-type-specific wheel configuration, matching driveType.",
-          "oneOf": [
-            { "$ref": "#/$defs/DifferentialWheels" },
-            { "$ref": "#/$defs/SwerveWheels" },
-            { "$ref": "#/$defs/MecanumWheels" }
-          ]
-        },
+        "differential": { "$ref": "#/$defs/DifferentialWheels" },
+        "swerve": { "$ref": "#/$defs/SwerveWheels" },
+        "mecanum": { "$ref": "#/$defs/MecanumWheels" },
         "bumpers": {
           "$ref": "./shared.schema.json#/$defs/Polygon2d",
           "description": "Implicitly closed convex nonzero-area bumper polygon with distinct vertices and either winding. Convexity and area are validated by Choreo.",
@@ -178,7 +145,6 @@
         "gearing",
         "radius",
         "cof",
-        "wheels",
         "bumpers",
         "motor"
       ],
@@ -187,23 +153,29 @@
         {
           "properties": {
             "driveType": { "const": "Differential" },
-            "wheels": { "$ref": "#/$defs/DifferentialWheels" }
+            "differential": { "$ref": "#/$defs/DifferentialWheels" },
+            "swerve": false,
+            "mecanum": false
           },
-          "required": ["driveType", "wheels"]
+          "required": ["driveType", "differential"]
         },
         {
           "properties": {
             "driveType": { "const": "Swerve" },
-            "wheels": { "$ref": "#/$defs/SwerveWheels" }
+            "swerve": { "$ref": "#/$defs/SwerveWheels" },
+            "differential": false,
+            "mecanum": false
           },
-          "required": ["driveType", "wheels"]
+          "required": ["driveType", "swerve"]
         },
         {
           "properties": {
             "driveType": { "const": "Mecanum" },
-            "wheels": { "$ref": "#/$defs/MecanumWheels" }
+            "mecanum": { "$ref": "#/$defs/MecanumWheels" },
+            "differential": false,
+            "swerve": false
           },
-          "required": ["driveType", "wheels"]
+          "required": ["driveType", "mecanum"]
         }
       ]
     },
@@ -225,7 +197,7 @@
         "namespace": {
           "type": "string",
           "minLength": 1,
-          "description": "Optional explicit Java package or C++ namespace when it cannot be inferred from the output path."
+          "description": "Optional explicit Java package or C++ namespace when it cannot be inferred from the output path; in Python, wraps generated classes in nested namespace classes."
         },
         "genVars": {
           "type": "boolean",

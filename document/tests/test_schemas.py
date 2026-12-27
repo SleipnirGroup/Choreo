@@ -34,7 +34,7 @@ POSITIONS = polygon((1, 1), (1, -1), (-1, -1), (-1, 1))
 
 
 def robot_config(drive):
-    wheels = {
+    drive_config = {
         "Differential": {"differential": {"trackwidth": 1}},
         "Swerve": {"swerve": {"positions": POSITIONS}},
         "Mecanum": {
@@ -57,7 +57,7 @@ def robot_config(drive):
         "gearing": 6,
         "radius": 0.05,
         "cof": 1,
-        "wheels": copy.deepcopy(wheels[drive]),
+        **copy.deepcopy(drive_config[drive]),
         "bumpers": copy.deepcopy(POSITIONS),
         "motor": {
             "freeSpeed": 100,
@@ -142,23 +142,33 @@ class SchemaTests(unittest.TestCase):
                 self.assert_valid(check, robot_config(drive))
                 for other in ("Swerve", "Mecanum", "Differential"):
                     if drive != other:
-                        config = robot_config(drive)
-                        config["wheels"] = robot_config(other)["wheels"]
-                        self.assertFalse(check.is_valid(config))
+                        invalid = robot_config(drive)
+                        invalid.update(
+                            {
+                                key: value
+                                for key, value in robot_config(other).items()
+                                if key in ("differential", "swerve", "mecanum")
+                            }
+                        )
+                        self.assertFalse(check.is_valid(invalid))
                 config = robot_config(drive)
-                config["wheels"] = {}
+                for key in ("differential", "swerve", "mecanum"):
+                    config.pop(key, None)
                 self.assertFalse(check.is_valid(config))
-                config["wheels"] = {"unknown": {}}
+                config["unknownDrive"] = {}
                 self.assertFalse(check.is_valid(config))
 
         config = robot_config("Swerve")
         config["driveType"] = "Mecanum"
         self.assertFalse(check.is_valid(config))
         config = robot_config("Swerve")
-        config["wheels"]["differential"] = {"trackwidth": 1}
+        config["differential"] = {"trackwidth": 1}
         self.assertFalse(check.is_valid(config))
         config = robot_config("Differential")
-        config["wheels"]["differential"]["trackwidth"] = 0
+        config["differential"]["trackwidth"] = 0
+        self.assertFalse(check.is_valid(config))
+        config = robot_config("Swerve")
+        config["wheels"] = {"swerve": config.pop("swerve")}
         self.assertFalse(check.is_valid(config))
 
         for key in ("mass", "inertia", "gearing", "radius", "cof"):
@@ -173,11 +183,11 @@ class SchemaTests(unittest.TestCase):
                 self.assertFalse(check.is_valid(config))
 
         config = robot_config("Swerve")
-        config["wheels"]["swerve"]["positions"]["vertices"].pop()
+        config["swerve"]["positions"]["vertices"].pop()
         self.assert_valid(check, config)
-        config["wheels"]["swerve"]["positions"]["vertices"].pop()
+        config["swerve"]["positions"]["vertices"].pop()
         self.assertFalse(check.is_valid(config))
-        config["wheels"]["swerve"]["positions"] = polygon(
+        config["swerve"]["positions"] = polygon(
             (0, 0), (2, 0), (1, 1), (2, 2), (0, 2)
         )
         self.assert_valid(check, config)
@@ -193,13 +203,13 @@ class SchemaTests(unittest.TestCase):
             for value in (0, -1):
                 with self.subTest(key=key, value=value):
                     invalid = copy.deepcopy(config)
-                    invalid["wheels"]["mecanum"]["positions"][key] = value
+                    invalid["mecanum"]["positions"][key] = value
                     self.assertFalse(check.is_valid(invalid))
         invalid = copy.deepcopy(config)
-        invalid["wheels"]["mecanum"]["positions"] = copy.deepcopy(POSITIONS)
+        invalid["mecanum"]["positions"] = copy.deepcopy(POSITIONS)
         self.assertFalse(check.is_valid(invalid))
         invalid = copy.deepcopy(config)
-        del invalid["wheels"]["mecanum"]["positions"]["center"]
+        del invalid["mecanum"]["positions"]["center"]
         self.assertFalse(check.is_valid(invalid))
 
     def test_project_and_codegen(self):

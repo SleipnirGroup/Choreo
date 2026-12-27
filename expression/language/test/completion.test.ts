@@ -322,6 +322,23 @@ test("constructor overloads preserve distinct parameter types and typed defaults
   );
 });
 
+test("completes polygon-from-rectangle with a valid default", () => {
+  const result = completeExpression(
+    { expression: "Pol", cursor: 3, manual: true },
+    {
+      ...catalog,
+      functions: [fn("Polygon", "Polygon", ["Rectangle"], ["rectangle"])]
+    }
+  );
+  assert.ok(
+    result.items.some(
+      (item) =>
+        item.label === "Polygon(rectangle)" &&
+        item.edit.text === "Polygon(Rectangle(1 m, 1 m))"
+    )
+  );
+});
+
 test("native completion cases: member collisions and cursor sentinel identifiers", () => {
   const withCollisions: ExpressionCatalog = {
     ...catalog,

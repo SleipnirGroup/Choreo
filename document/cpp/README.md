@@ -7,6 +7,8 @@ these types do not implement application-side evaluation, autosave or codegen.
 
 - Projects reference a separate `.chex` variables document and store a nullable
   last-valid evaluated config cache.
+- Evaluated configs store the selected drive-kind object directly alongside
+  the other config properties.
 - Editable scalar and geometry fields retain expression text and a nullable
   last-valid value. Null values allow invalid drafts to round-trip.
 - Config caches contain evaluated SI values. Swerve positions are an ordered

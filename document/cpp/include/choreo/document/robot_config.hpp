@@ -2,12 +2,17 @@
 
 #pragma once
 
+#include <optional>
+
 #include <wpi/units/length.hpp>
 #include <wpi/units/mass.hpp>
 #include <wpi/units/moment_of_inertia.hpp>
+#include <wpi/util/json.hpp>
 
+#include "choreo/document/differential_wheels.hpp"
+#include "choreo/document/mecanum_wheels.hpp"
 #include "choreo/document/motor_config.hpp"
-#include "choreo/document/wheels.hpp"
+#include "choreo/document/swerve_wheels.hpp"
 namespace choreo::document {
 enum class DriveType { Swerve, Differential, Mecanum };
 class RobotConfig {
@@ -18,9 +23,12 @@ class RobotConfig {
   double gearing = 0;
   wpi::units::meter_t radius{0};
   double cof = 0;
-  Wheels wheels;
+  std::optional<DifferentialWheels> differential;
+  std::optional<SwerveWheels> swerve;
+  std::optional<MecanumWheels> mecanum;
   wpi::math::Polygon2d bumpers;
   MotorConfig motor;
+  bool operator==(const RobotConfig& other) const;
   wpi::util::json ToJson() const;
   static RobotConfig FromJson(const wpi::util::json& json);
 };

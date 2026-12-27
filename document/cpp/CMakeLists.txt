@@ -16,6 +16,7 @@ endif()
 
 add_library(
     choreo_document_core
+    STATIC
     src/codegen_config.cpp
     src/constraints/constraint.cpp
     src/constraints/heading_constraint.cpp
@@ -37,7 +38,6 @@ add_library(
     src/trajectory_output.cpp
     src/waypoint.cpp
     src/waypoint_id.cpp
-    src/wheels.cpp
 )
 add_library(choreo::document_core ALIAS choreo_document_core)
 target_compile_features(choreo_document_core PUBLIC cxx_std_23)

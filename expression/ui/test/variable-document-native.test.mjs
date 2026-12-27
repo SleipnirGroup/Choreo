@@ -64,23 +64,49 @@ test(
         `${error.message}\nService error: ${serviceError.join("; ")}`
       );
     }
-    await page
-      .getByRole("combobox", { name: "Shape" })
-      .selectOption("Distance");
-    const preview = page.getByRole("status", { name: "Expression preview" });
-    await expect(preview).toContainText("3");
+    await page.getByRole("combobox", { name: "Shape" }).selectOption("Pose");
+    const components = page.getByText("Component editability");
+    await expect(components).toBeVisible();
+    await components.click();
+    const yComponent = page.locator("details li").filter({ hasText: /^y:/ });
+    await expect(yComponent).toContainText("y: 2 ");
+    const expression = page.getByRole("textbox", {
+      name: "Expression",
+      exact: true
+    });
+    await expression.fill("Polygon(Rectangle(4 m, 2 m))");
+    await expect(
+      page.getByRole("img", { name: "Geometry editor" })
+    ).toHaveAttribute(
+      "data-analyzed-expression",
+      "Polygon(Rectangle(4 m, 2 m))"
+    );
+    await expect(
+      page.locator('[data-geometry-handle="Geometry x size"]')
+    ).toBeVisible();
+    await expect(
+      page.locator('[data-geometry-handle="Geometry y size"]')
+    ).toBeVisible();
+    await expect(page.locator('[data-geometry-handle^="Vertex "]')).toHaveCount(
+      0
+    );
+    await page.locator('[data-geometry-handle="Geometry x size"]').focus();
+    await page.keyboard.press("ArrowRight");
+    await expect(expression).toHaveText("Polygon(Rectangle(4.2 m, 2 m))");
+    await expression.fill("Pose(3 m, width, 30 deg)");
+    await expect(yComponent).toContainText("y: 2 ");
     await page
       .getByRole("textbox", { name: "Variables" })
       .fill("broken: Length = missing;\nwidth: Length = 4 m;");
     await expect(status).toHaveText(
       "Invalid document; using last valid variables."
     );
-    await expect(preview).toContainText("3");
+    await expect(yComponent).toContainText("y: 2 ");
     await expect(page.getByLabel("Document diagnostics")).toBeVisible();
     const editor = page.getByRole("textbox", { name: "Variables" });
     await editor.fill("width: Length = 4 m;");
     await expect(status).toHaveText("Variables updated.");
-    await expect(preview).toContainText("5");
+    await expect(yComponent).toContainText("y: 4 ");
     await editor.fill("width: Length = 4 m;\nheight");
     await expect(
       page.getByRole("option", { name: /height: Number = 0;/ })
@@ -114,7 +140,7 @@ test(
     await expect(page.getByLabel("Document diagnostics")).toContainText(
       "declaration must appear before it is referenced"
     );
-    await expect(preview).toContainText("5");
+    await expect(yComponent).toContainText("y: 4 ");
     await editor.fill(
       "namespace field {\n  track: Length = 4 m;\n  height: Length = field.tra"
     );
@@ -131,5 +157,24 @@ test(
     await expect(page.getByRole("option", { name: /meter/ })).toBeVisible();
     await page.keyboard.press("Tab");
     await expect(editor).toContainText('speed: Quantity("meter');
+    await editor.fill(
+      "width = 2 m;\norigin = Pose(width, 0 m);\nexplicit: Time = 2 s;"
+    );
+    await expect(status).toHaveText("Variables updated.");
+    await expect(editor.locator(".cm-variable-type-hint")).toHaveCount(2);
+    await expect(editor.locator('[data-label=": Length"]')).toHaveCount(1);
+    await expect(editor.locator('[data-label=": Pose"]')).toHaveCount(1);
+    await expect(editor).toContainText("width = 2 m;");
+    await editor.fill(
+      "width = 2 s;\norigin = Pose(width, 0 m);\nexplicit: Time = 2 s;"
+    );
+    await expect(status).toHaveText(
+      "Invalid document; using last valid variables."
+    );
+    await expect(editor.locator(".cm-variable-type-hint")).toHaveCount(0);
+    await editor.fill("width = 2 s;\norigin = Pose(0 m, 0 m);");
+    await expect(status).toHaveText("Variables updated.");
+    await expect(editor.locator('[data-label=": Time"]')).toHaveCount(1);
+    await expect(editor.locator('[data-label=": Pose"]')).toHaveCount(1);
   }
 );

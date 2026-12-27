@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import {
   completeDeclarationDocument,
+  declarationTypeInlayHints,
   type ExpressionCatalog
 } from "../src/index.ts";
 
@@ -148,6 +149,30 @@ test("completes earlier draft declarations that have not been published", () => 
       "namespace robot { track: Length = ; result: Length = robot.tra|; }"
     ).items.every((candidate) => candidate.label !== "robot.track")
   );
+});
+
+test("infers earlier unannotated declarations for completion", () => {
+  const source = "namespace robot { track = 2 m; result = robot.tra|; }";
+  assert.ok(
+    complete(source).items.some(
+      (candidate) => candidate.label === "robot.track"
+    )
+  );
+  assert.ok(
+    complete(
+      "namespace robot { result = robot.tra|; track = 2 m; }"
+    ).items.every((candidate) => candidate.label !== "robot.track")
+  );
+});
+
+test("shows inferred dimensions and geometry without modifying annotations", () => {
+  const source =
+    "// 😀\nnamespace field { width = 2 s; origin = Pose(0 m, 0 m); typed: Length = 1 m; }";
+  const hints = declarationTypeInlayHints(source, catalog);
+  assert.deepEqual(hints, [
+    { position: source.indexOf("width") + "width".length, label: "Time" },
+    { position: source.indexOf("origin") + "origin".length, label: "Pose" }
+  ]);
 });
 
 test("completes the following declaration after a missing semicolon", () => {

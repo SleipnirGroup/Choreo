@@ -1,21 +1,13 @@
 import { Instance, getEnv, getParent, isAlive, types } from "mobx-state-tree";
-import {
-  EventMarker,
-  EventMarkerData,
-  WaypointUUID
-} from "./schema/DocumentTypes";
+import type { WaypointID } from "@choreo/document";
+import { EventMarker, EventMarkerData } from "./schema/DocumentTypes";
 import { CommandStore } from "./CommandStore";
 import { WaypointScope } from "./ConstraintStore";
 import { Env, EnvConstructors } from "./DocumentManager";
 import { ExpressionStore } from "./ExpressionStore";
 import { IChoreoTrajectoryStore } from "./path/ChoreoTrajectoryStore";
 import { IHolonomicPathStore } from "./path/HolonomicPathStore";
-import {
-  findUUIDIndex,
-  getByWaypointID,
-  savedWaypointIdToWaypointId,
-  waypointIdToSavedWaypointId
-} from "./path/utils";
+import { findUUIDIndex, getByWaypointID } from "./path/utils";
 
 // When adding new fields, consult
 // https://choreo.autos/contributing/schema-upgrade/
@@ -60,9 +52,8 @@ export const EventMarkerDataStore = types
   }))
   .views((self) => ({
     get serialize(): EventMarkerData {
-      const points = self.getPath().params.waypoints;
       return {
-        target: waypointIdToSavedWaypointId(self.target, points),
+        target: self.target,
         offset: self.offset.serialize,
         targetTimestamp: self.targetTimestamp
       };
@@ -70,12 +61,11 @@ export const EventMarkerDataStore = types
   }))
   .actions((self) => ({
     deserialize(ser: EventMarkerData) {
-      const points = self.getPath().params.waypoints;
-      self.target = savedWaypointIdToWaypointId(ser.target, points);
-      self.targetTimestamp = self.targetTimestamp ?? undefined;
+      self.target = ser.target;
+      self.targetTimestamp = ser.targetTimestamp;
       self.offset.deserialize(ser.offset);
     },
-    setTarget(target: WaypointUUID) {
+    setTarget(target: WaypointID) {
       self.target = target;
     },
     setTargetTimestamp(timestamp: number | undefined) {
@@ -101,7 +91,7 @@ export const EventMarkerDataStore = types
       } else if (self.offset.value == 0) {
         return true;
       } else {
-        const splitTimes = traj.splits.map((idx) => traj.samples[idx]?.t);
+        const splitTimes = traj.splits.map((idx) => traj.samples[idx]?.time);
         [0, ...splitTimes, traj.getTotalTimeSeconds()].forEach(
           (stopTimestamp) => {
             if (

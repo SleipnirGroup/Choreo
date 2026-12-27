@@ -9,7 +9,11 @@ function(choreo_fetch_prebuilt_wpilib)
         return()
     endif()
 
-    foreach(library wpiutil telemetry tunables)
+    set(libraries wpiutil telemetry tunables wpimath)
+    if(CHOREO_WPILIB_WITH_WPINET)
+        list(APPEND libraries wpinet)
+    endif()
+    foreach(library IN LISTS libraries)
         if(TARGET ${library}::${library} OR TARGET ${library})
             message(
                 FATAL_ERROR
@@ -78,7 +82,7 @@ function(choreo_fetch_prebuilt_wpilib)
         set(configurations RELEASE)
     endif()
 
-    foreach(library wpiutil telemetry tunables wpimath)
+    foreach(library IN LISTS libraries)
         set(classifiers headers)
         foreach(config IN LISTS configurations)
             if(config STREQUAL "DEBUG")
@@ -189,5 +193,11 @@ function(choreo_fetch_prebuilt_wpilib)
             INTERFACE_LINK_LIBRARIES
                 "telemetry::telemetry;tunables::tunables;wpiutil::wpiutil"
     )
+    if(TARGET wpinet::wpinet)
+        set_property(
+            TARGET wpinet::wpinet
+            PROPERTY INTERFACE_LINK_LIBRARIES wpiutil::wpiutil
+        )
+    endif()
     set_property(TARGET wpimath::wpimath PROPERTY CHOREO_PREBUILT_WPILIB TRUE)
 endfunction()

@@ -2,49 +2,8 @@
 
 package choreo.trajectory;
 
-import com.google.gson.JsonDeserializationContext;
-import com.google.gson.JsonDeserializer;
-import com.google.gson.JsonElement;
-import com.google.gson.JsonParseException;
-import java.lang.reflect.Type;
-
 /** A marker for an event in a trajectory. */
 public class EventMarker {
-  /** GSON deserializer for choreolib event markers */
-  public static class Deserializer implements JsonDeserializer<EventMarker> {
-    /** Default constructor. */
-    public Deserializer() {}
-
-    public EventMarker deserialize(
-        JsonElement json, Type typeOfT, JsonDeserializationContext context)
-        throws JsonParseException {
-      try {
-        var targetTimestamp =
-            json.getAsJsonObject()
-                .get("from")
-                .getAsJsonObject()
-                .get("targetTimestamp")
-                .getAsDouble();
-        var offset =
-            json.getAsJsonObject()
-                .get("from")
-                .getAsJsonObject()
-                .get("offset")
-                .getAsJsonObject()
-                .get("val")
-                .getAsDouble();
-        var event = json.getAsJsonObject().get("name").getAsString();
-
-        return new EventMarker(targetTimestamp + offset, event);
-      } catch (IllegalStateException
-          | UnsupportedOperationException
-          | NullPointerException
-          | NumberFormatException e) {
-        return new EventMarker(-1, "");
-      }
-    }
-  }
-
   /** The timestamp of the event. */
   public final double timestamp;
 

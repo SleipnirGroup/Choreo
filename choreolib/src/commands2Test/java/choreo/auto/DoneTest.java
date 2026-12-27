@@ -5,7 +5,6 @@ package choreo.auto;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
-import choreo.trajectory.SwerveSample;
 import choreo.trajectory.Trajectory;
 import choreo.trajectory.TrajectoryTestHelper;
 import org.junit.jupiter.api.Test;
@@ -17,6 +16,7 @@ import org.wpilib.hardware.hal.HAL;
 import org.wpilib.hardware.hal.RobotMode;
 import org.wpilib.math.geometry.Pose2d;
 import org.wpilib.math.geometry.Rotation2d;
+import org.wpilib.math.trajectory.HolonomicSample;
 import org.wpilib.simulation.DriverStationSim;
 import org.wpilib.simulation.SimHooks;
 
@@ -30,8 +30,8 @@ public class DoneTest {
     CommandScheduler scheduler = SchedulerMaker.make();
 
     AutoFactory factory = AutoTestHelper.factory();
-    Trajectory<SwerveSample> trajectory =
-        TrajectoryTestHelper.linearTrajectory("test", start, end, 3.0, SwerveSample.class);
+    Trajectory<HolonomicSample> trajectory =
+        TrajectoryTestHelper.linearTrajectory("test", start, end, 3.0);
     AutoRoutine routine = factory.newRoutine("test");
     AutoTrajectory traj = factory.trajectory(trajectory, routine, true);
 

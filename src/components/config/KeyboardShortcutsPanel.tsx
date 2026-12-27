@@ -28,9 +28,10 @@ const shortcuts = {
   "Field View": {
     "Left Mouse Drag": "Pan around the field",
     "Scroll Wheel, Trackpad Scroll": "Zoom in or out of the field",
-    "⌘ + Plus": "Zoom in",
-    "⌘ + Minus": "Zoom out",
-    "⌘ + 0": "Fit zoom to waypoints"
+    "⌘ + =, ⌘ + -": "Zoom in or out",
+    "⌘ + 0": "Fit waypoints in view",
+    "Left Mouse Click": "Place the selected waypoint, constraint, or marker",
+    "Right Mouse Click": "Add a waypoint or change a waypoint's type"
   },
   File: {
     "⌘ + N": "New File",
@@ -39,13 +40,12 @@ const shortcuts = {
     "⌘ + Shift + Z, ⌘ + Y": "Redo"
   },
   Waypoints: {
-    "1 through 4": "Select waypoint type in navbar",
-    "Shift + 1 through Shift + 4": "Change type of selected waypoint",
-    "Left Mouse Click":
-      "Add waypoint type selected in navbar at click position",
-    "Left Arrow, X": "Select previous waypoint in path",
-    "Right Arrow, Z": "Select next waypoint in path",
-    "Delete/Backspace": "Delete selected waypoint"
+    "Left Arrow, Z": "Select previous waypoint in path",
+    "Right Arrow, X": "Select next waypoint in path",
+    "Delete/Backspace": "Delete selected waypoint or constraint",
+    "1–9, 0, -": "Select a toolbar tool",
+    "Shift + 1–4": "Change the selected waypoint type",
+    F: "Add a waypoint at the selected pose or origin"
   },
   "Selected Waypoint Movement": {
     "Left Mouse Drag on Center": "Move Waypoint",

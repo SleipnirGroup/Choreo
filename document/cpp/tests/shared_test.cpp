@@ -95,8 +95,8 @@ int main(int argc, char** argv) {
     Rejects<choreo::document::Project>(invalid);
     auto config = json::parse_or_throw(R"({
       "driveType":"Swerve","mass":50,"inertia":5,"gearing":6,"radius":0.05,"cof":1,
-      "wheels":{"swerve":{"positions":{"vertices":[
-        {"x":1,"y":1},{"x":1,"y":-1},{"x":-1,"y":-1},{"x":-1,"y":1}]}}},
+      "swerve":{"positions":{"vertices":[
+        {"x":1,"y":1},{"x":1,"y":-1},{"x":-1,"y":-1},{"x":-1,"y":1}]}},
       "bumpers":{"vertices":[{"x":1,"y":1},{"x":1,"y":-1},{"x":-1,"y":-1},{"x":-1,"y":1}]},
       "motor":{"freeSpeed":600,"stallTorque":7,"kT":0.02,"kV":0.02,"supplyLimit":40,"statorLimit":80}
     })");
@@ -106,7 +106,11 @@ int main(int argc, char** argv) {
     invalid["driveType"] = "Differential";
     Rejects<choreo::document::RobotConfig>(invalid);
     invalid = config;
-    invalid["wheels"]["differential"] = json::object("trackwidth", 0.6);
+    invalid["differential"] = json::object("trackwidth", 0.6);
+    Rejects<choreo::document::RobotConfig>(invalid);
+    invalid = config;
+    invalid["wheels"] = json::object("swerve", invalid["swerve"]);
+    invalid.erase("swerve");
     Rejects<choreo::document::RobotConfig>(invalid);
     invalid = config;
     invalid["mass"] = 0;
@@ -116,39 +120,37 @@ int main(int argc, char** argv) {
     Rejects<choreo::document::RobotConfig>(invalid);
     auto differential = config;
     differential["driveType"] = "Differential";
-    differential["wheels"] =
-        json::object("differential", json::object("trackwidth", 0.6));
+    differential.erase("swerve");
+    differential["differential"] = json::object("trackwidth", 0.6);
     Check(RoundTrips<choreo::document::RobotConfig>(differential),
           "differential config must round-trip");
     auto dimensionalConfig = differential.get<choreo::document::RobotConfig>();
     dimensionalConfig.radius = wpi::units::centimeter_t{10};
-    dimensionalConfig.wheels.differential->trackwidth =
+    dimensionalConfig.differential->trackwidth =
         wpi::units::centimeter_t{60};
     const json dimensionalJson{dimensionalConfig};
     Check(dimensionalJson.at("radius").get_number() == 0.1 &&
-              dimensionalJson.at("wheels")
-                      .at("differential")
+              dimensionalJson.at("differential")
                       .at("trackwidth")
                       .get_number() == 0.6,
           "config quantities must serialize as SI values");
     invalid = differential;
-    invalid["wheels"]["differential"]["trackwidth"] = 0;
+    invalid["differential"]["trackwidth"] = 0;
     Rejects<choreo::document::RobotConfig>(invalid);
     invalid = config;
     invalid["motor"]["kV"] = 0;
     Rejects<choreo::document::RobotConfig>(invalid);
     auto mecanum = config;
     mecanum["driveType"] = "Mecanum";
+    mecanum.erase("swerve");
     const auto pose = json::parse_or_throw(
         R"({"translation":{"x":0,"y":0},"rotation":{"radians":0}})");
-    mecanum["wheels"] = json::object(
-        "mecanum",
-        json::object("positions",
-                     json::object("center", pose, "xWidth", 1, "yWidth", 0.6)));
+    mecanum["mecanum"] = json::object(
+        "positions", json::object("center", pose, "xWidth", 1, "yWidth", 0.6));
     Check(RoundTrips<choreo::document::RobotConfig>(mecanum),
           "mecanum config must preserve rectangle representation");
     invalid = mecanum;
-    invalid["wheels"]["mecanum"]["positions"]["xWidth"] = 0;
+    invalid["mecanum"]["positions"]["xWidth"] = 0;
     Rejects<choreo::document::RobotConfig>(invalid);
     project["config"] = config;
     project["codegen"] =

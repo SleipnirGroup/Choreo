@@ -7,8 +7,11 @@
 
 mod api;
 mod built;
+mod expression;
 mod logging;
+mod native_sidecar;
 mod tauri;
+mod v4_generation;
 
 use std::fs;
 

@@ -101,6 +101,8 @@ export function useGeometryHandleInteraction({
   const headingId =
     geometry.type === "Rectangle" ||
     geometry.type === "Ellipse" ||
+    geometry.representation === "polygon-rectangle" ||
+    geometry.representation === "rectangle-corners" ||
     geometry.representation === "regular-polygon-inscribed-circle" ||
     geometry.representation === "regular-polygon-circumscribed-circle"
       ? "center.heading"

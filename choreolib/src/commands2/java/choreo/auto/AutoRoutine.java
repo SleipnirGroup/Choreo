@@ -6,7 +6,6 @@ import static org.wpilib.util.Alert.Level.MEDIUM;
 
 import choreo.auto.AutoFactory.AllianceContext;
 import choreo.trajectory.Trajectory;
-import choreo.trajectory.TrajectorySample;
 import choreo.util.ChoreoAlert;
 import java.util.function.BooleanSupplier;
 import org.wpilib.command2.Command;
@@ -15,6 +14,7 @@ import org.wpilib.command2.Commands;
 import org.wpilib.command2.button.Trigger;
 import org.wpilib.driverstation.RobotState;
 import org.wpilib.event.EventLoop;
+import org.wpilib.math.trajectory.HolonomicSample;
 import org.wpilib.system.Timer;
 
 /**
@@ -196,7 +196,7 @@ public class AutoRoutine {
    * @param trajectory The trajectory to use.
    * @return A new {@link AutoTrajectory}.
    */
-  public <SampleType extends TrajectorySample<SampleType>> AutoTrajectory trajectory(
+  public <SampleType extends HolonomicSample> AutoTrajectory trajectory(
       Trajectory<SampleType> trajectory) {
     return factory.trajectory(trajectory, this, true);
   }

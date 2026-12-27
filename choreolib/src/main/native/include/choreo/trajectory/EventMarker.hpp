@@ -5,7 +5,6 @@
 #include <string>
 
 #include <wpi/units/time.hpp>
-#include <wpi/util/json.hpp>
 
 namespace choreo {
 
@@ -32,8 +31,5 @@ struct EventMarker {
   /// @return True for equality.
   bool operator==(const EventMarker&) const = default;
 };
-
-void to_json(wpi::util::json& json, const EventMarker& event);
-void from_json(const wpi::util::json& json, EventMarker& event);
 
 }  // namespace choreo

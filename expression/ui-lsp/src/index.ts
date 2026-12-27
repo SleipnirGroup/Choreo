@@ -12,6 +12,7 @@ import {
 import {
   completeExpression,
   completeDeclarationDocument,
+  declarationTypeInlayHints,
   expressionInlayHints
 } from "@choreo/expression-language";
 
@@ -24,6 +25,11 @@ export function createVariableDocumentCompletionProvider(
       const catalog = await client.getCatalog(signal);
       signal.throwIfAborted();
       return completeDeclarationDocument(request, catalog);
+    },
+    async typeHints(source, signal) {
+      const catalog = await client.getCatalog(signal);
+      signal.throwIfAborted();
+      return declarationTypeInlayHints(source, catalog);
     }
   };
 }

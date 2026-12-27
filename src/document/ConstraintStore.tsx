@@ -1,4 +1,5 @@
 import { Instance, getEnv, getParent, isAlive, types } from "mobx-state-tree";
+import type { WaypointID } from "@choreo/document";
 import {
   ConstraintDataObjects,
   IConstraintDataStore
@@ -13,8 +14,7 @@ export const WaypointScope = types.union(
   types.literal("last"),
   types.frozen<{ uuid: string }>()
 );
-export type IWaypointScope = IWaypointUUIDScope | "first" | "last";
-type IWaypointUUIDScope = { uuid: string };
+export type IWaypointScope = WaypointID;
 
 export type IConstraintStore = Instance<typeof ConstraintStore>;
 

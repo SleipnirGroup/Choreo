@@ -9,7 +9,7 @@ endif()
 if(NOT TARGET wpiutil::wpiutil)
     find_package(wpiutil CONFIG REQUIRED)
 endif()
-add_library(choreo_expression_service src/service.cpp)
+add_library(choreo_expression_service src/service.cpp src/stdio.cpp)
 add_library(choreo::expression_service ALIAS choreo_expression_service)
 target_compile_features(choreo_expression_service PUBLIC cxx_std_23)
 target_include_directories(

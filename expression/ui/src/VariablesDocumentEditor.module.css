@@ -21,6 +21,12 @@
   text-underline-offset: 3px;
 }
 
+.Editor :global(.cm-variable-type-hint)::before {
+  content: attr(data-label);
+  color: var(--expression-hint-color, #888);
+  font-size: 0.9em;
+}
+
 .Diagnostics {
   color: var(--expression-diagnostic-color, #d33);
   overflow-wrap: anywhere;

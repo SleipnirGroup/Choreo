@@ -230,6 +230,7 @@ export type GeometryType = (typeof geometryTypes)[number];
 /** Constructor representations used to select geometry controls. */
 export const geometryRepresentations = [
   "standard",
+  "polygon-rectangle",
   "rectangle-corners",
   "circle",
   "regular-polygon-inscribed-circle",

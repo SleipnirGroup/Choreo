@@ -18,20 +18,20 @@ To begin utilizing trajectories created by Choreo, you must first load a `Trajec
     ```cpp
     // Loads from deploy/choreo/myTrajectory.traj
     // std::nullopt is returned if the file does not exist or is invalid
-    auto trajectory = choreo::Choreo::LoadTrajectory<choreo::SwerveSample>("myTrajectory"); // (1)
+    auto trajectory = choreo::Choreo::LoadTrajectory<wpi::math::HolonomicSample>("myTrajectory"); // (1)
     ```
 
-    1. Use `DifferentialSample` instead of `SwerveSample` if the robot uses a differential (tank) drive
+    1. Use `wpi::math::DifferentialSample` instead of `wpi::math::HolonomicSample` for a differential (tank) drive.
 
 === "Python"
 
     ```py
     # Loads from deploy/choreo/myTrajectory.traj
-    # ValueError is thrown if the file does not exist or is invalid
+    # FileNotFoundError or ValueError is raised if the file does not exist or is invalid
     try:
       trajectory = choreo.load_swerve_trajectory("myTrajectory") # (1)
-    except ValueError:
-      # If the trajectory is not found, ChoreoLib already prints to DriverStation
+    except (FileNotFoundError, ValueError):
+      # Report the error to the driver station.
       pass
     ```
 
@@ -48,8 +48,8 @@ See [Getting Started](./getting-started.md/#setting-up-the-drive-subsystem) for 
 
     ```java title="Robot.java"
     public class Robot extends TimedRobot {
-        // Loads a swerve trajectory, alternatively use DifferentialSample if the robot is tank drive
-        private final Optional<Trajectory<SwerveSample>> trajectory = Choreo.loadTrajectory("myTrajectory");
+        // Loads a swerve trajectory, alternatively use WPILib DifferentialSample for tank drive
+        private final Optional<Trajectory<HolonomicSample>> trajectory = Choreo.loadTrajectory("myTrajectory");
 
         private final Drive driveSubsystem = new Drive();
         private final Timer timer = new Timer();
@@ -74,16 +74,16 @@ See [Getting Started](./getting-started.md/#setting-up-the-drive-subsystem) for 
         public void autonomousPeriodic() {
             if (trajectory.isPresent()) {
                 // Sample the trajectory at the current time into the autonomous period
-                Optional<SwerveSample> sample = trajectory.get().sampleAt(timer.get(), isRedAlliance());
+                Optional<HolonomicSample> sample = trajectory.get().sampleAt(timer.get(), isRedAlliance());
 
                 if (sample.isPresent()) {
-                    driveSubsystem.followTrajectory(sample);
+                    driveSubsystem.followTrajectory(sample.get());
                 }
             }
         }
 
         private boolean isRedAlliance() {
-            return MatchState.getAlliance().orElse(Alliance.BLUE).equals(Alliance.RED);
+            return MatchState.getAlliance().orElse(Alliance.BLUE) == Alliance.RED;
         }
     }
     ```
@@ -116,7 +116,8 @@ See [Getting Started](./getting-started.md/#setting-up-the-drive-subsystem) for 
         }
 
         bool Robot::IsRedAlliance() {
-            return wpi::MatchState::GetAlliance().value_or(wpi::Alliance::BLUE) == wpi::Alliance::RED;
+            auto alliance = wpi::MatchState::GetAlliance().value_or(wpi::Alliance::BLUE);
+            return alliance == wpi::Alliance::RED;
         }
         ```
 
@@ -129,11 +130,11 @@ See [Getting Started](./getting-started.md/#setting-up-the-drive-subsystem) for 
                 void AutonomousPeriodic() override;
 
             private:
-                // Loads a swerve trajectory, alternatively use DifferentialSample if the robot is tank drive
-                std::optional<choreo::Trajectory<choreo::SwerveSample>> trajectory =
-                    choreo::Choreo::LoadTrajectory<choreo::SwerveSample>("myTrajectory");
+                // Use wpi::math::DifferentialSample for a tank drive.
+                std::optional<choreo::Trajectory<wpi::math::HolonomicSample>> trajectory =
+                    choreo::Choreo::LoadTrajectory<wpi::math::HolonomicSample>("myTrajectory");
 
-                Drive drive;
+                Drive driveSubsystem;
                 wpi::Timer timer;
         };
         ```
@@ -142,19 +143,17 @@ See [Getting Started](./getting-started.md/#setting-up-the-drive-subsystem) for 
 
     ```py
     class MyRobot(wpilib.TimedRobot):
-        def __init__(self):
-            super().__init__()
-
+        def robotInit(self):
             # Loads a swerve trajectory, alternatively use load_differential_trajectory if the robot is tank drive
             try:
                 self.trajectory = choreo.load_swerve_trajectory("myTrajectory")
-            except ValueError:
+            except (FileNotFoundError, ValueError):
                 self.trajectory = None
 
             self.drive_subsystem = Drive()
             self.timer = wpilib.Timer()
 
-        def autonomous_init(self):
+        def autonomousInit(self):
             if self.trajectory:
                 # Get the initial pose of the trajectory
                 initial_pose = self.trajectory.get_initial_pose(self.is_red_alliance())
@@ -166,7 +165,7 @@ See [Getting Started](./getting-started.md/#setting-up-the-drive-subsystem) for 
             # Reset and start the timer when the autonomous period begins
             self.timer.restart()
 
-        def autonomous_periodic(self):
+        def autonomousPeriodic(self):
             if self.trajectory:
                 # Sample the trajectory at the current time into the autonomous period
                 sample = self.trajectory.sample_at(self.timer.get(), self.is_red_alliance())
@@ -175,5 +174,5 @@ See [Getting Started](./getting-started.md/#setting-up-the-drive-subsystem) for 
                     self.drive_subsystem.follow_trajectory(sample)
 
         def is_red_alliance(self):
-            return wpilib.MatchState.getAlliance() == wpilib.MatchState.Alliance.RED
+            return wpilib.DriverStation.getAlliance() == wpilib.DriverStation.Alliance.kRed
     ```

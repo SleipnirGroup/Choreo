@@ -4,7 +4,7 @@ import { IconButton, Tooltip } from "@mui/material";
 import { observer } from "mobx-react";
 import { getParent } from "mobx-state-tree";
 import React, { Component } from "react";
-import { WaypointUUID } from "../../document/schema/DocumentTypes";
+import type { WaypointID } from "@choreo/document";
 import { doc } from "../../document/DocumentManager";
 import { IEventMarkerStore } from "../../document/EventMarkerStore";
 import {
@@ -22,7 +22,7 @@ type State = { selected: boolean };
 class SidebarMarker extends Component<Props, State> {
   id: number = 0;
   state = { selected: false };
-  waypointIDToText(id: WaypointUUID | undefined) {
+  waypointIDToText(id: WaypointID | undefined) {
     const points = getParent<IHolonomicPathStore>(
       getParent<IEventMarkerStore[]>(this.props.marker)
     ).params.waypoints;
