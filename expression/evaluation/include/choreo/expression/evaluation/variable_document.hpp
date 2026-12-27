@@ -42,8 +42,14 @@ struct VariableDocumentDeclaration {
   std::optional<VariableDocumentDiagnostic> diagnostic;
 };
 
+struct VariableDocumentNamespace {
+  std::string path;
+  VariableDocumentSourceRange range;
+};
+
 struct VariableDocumentResult {
   std::vector<VariableDocumentDeclaration> declarations;
+  std::vector<VariableDocumentNamespace> namespaces;
   std::vector<VariableInfo> definitions;
   EvaluationContext context;
 };

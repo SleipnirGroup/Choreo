@@ -70,6 +70,16 @@ int main() {
                        2 * std::numbers::pi) < 1e-9 &&
               config.at("differential").at("trackwidth").get_number() == 0.5,
           "incorrect evaluated config");
+  const auto declarations = Request(service, "choreo/codegenDeclarations");
+  const auto& entries = declarations.at("result").get_array();
+  Require(entries.size() > 3 &&
+              entries.at(0).at("kind").get_string() == "variable" &&
+              entries.at(0).at("name").get_string() == "length" &&
+              entries.at(1).at("kind").get_string() == "namespace" &&
+              entries.at(1).at("path").get_string() == "config" &&
+              entries.at(2).at("namespace").get_string() == "config" &&
+              entries.at(2).at("name").get_string() == "mass",
+          "code generation declarations did not preserve source order");
 
   auto trajectory = Json::parse_or_throw(R"json({
     "uuid":"00000000-0000-4000-8000-000000000002",
@@ -131,6 +141,8 @@ int main() {
           "invalid draft was not diagnosed");
   Require(Request(service, "choreo/evaluateConfig").contains("error"),
           "invalid current draft allowed config materialization");
+  Require(Request(service, "choreo/codegenDeclarations").contains("error"),
+          "invalid current draft allowed code generation declarations");
   auto analysis = Request(service, "expression/analyze",
                           Json::object("expression", "length"));
   Require(analysis.at("result").at("status").get_string() == "valid",
@@ -144,6 +156,8 @@ int main() {
           "valid expressions with invalid config were rejected");
   Require(Request(service, "choreo/evaluateConfig").contains("error"),
           "invalid config was materialized");
+  Require(Request(service, "choreo/codegenDeclarations").contains("result"),
+          "invalid robot config blocked variable declarations");
 
   std::string missing_mass{kConfig};
   const std::string mass = "mass: Mass = 5 kg;";
@@ -185,4 +199,19 @@ int main() {
   Require(unsupported.at("error").at("message").get_string().find("mecanum") !=
               std::string::npos,
           "unsupported mecanum was not reported");
+
+  set = Request(service, "expression/setVariableDocument",
+                Json::object("source",
+                             "namespace empty {} namespace group { a = 1; } "
+                             "namespace group { b = 2; }"));
+  Require(set.at("result").at("diagnostics").get_array().empty(),
+          "reopened namespace document rejected");
+  const auto reopened = Request(service, "choreo/codegenDeclarations");
+  const auto& reopened_entries = reopened.at("result").get_array();
+  Require(reopened_entries.size() == 4 &&
+              reopened_entries.at(0).at("path").get_string() == "empty" &&
+              reopened_entries.at(1).at("path").get_string() == "group" &&
+              reopened_entries.at(2).at("name").get_string() == "a" &&
+              reopened_entries.at(3).at("name").get_string() == "b",
+          "empty or reopened namespaces were not preserved");
 }

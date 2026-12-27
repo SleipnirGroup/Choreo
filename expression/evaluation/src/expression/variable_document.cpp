@@ -257,6 +257,9 @@ VariableDocumentResult VariableDocumentEvaluator::evaluate_impl(
   DocumentParser parser{source};
   VariableDocumentResult result;
   result.declarations = parser.parse();
+  for (const auto& [path, range] : parser.namespace_ranges()) {
+    result.namespaces.push_back({path, range});
+  }
   std::vector<std::string> owned_roots;
   for (const auto& [path, _] : parser.owners()) {
     owned_roots.push_back(path.substr(0, path.find('.')));

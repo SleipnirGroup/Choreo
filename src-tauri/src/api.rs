@@ -6,7 +6,7 @@ use std::{fs, num::NonZero, path::Path};
 use crate::tauri::{TauriChoreoError, TauriResult};
 use base64::Engine as _;
 use base64::engine::general_purpose;
-use choreo_core::codegen::{TRAJ_DATA_FILENAME, VARS_FILENAME, java};
+use choreo_core::codegen::{TRAJ_DATA_FILENAME, VARS_FILENAME, java, v4_java};
 use choreo_core::tokio;
 use choreo_core::{
     ChoreoError, ChoreoResult,
@@ -45,6 +45,15 @@ macro_rules! debug_result (
         }
     };
 );
+
+#[tauri::command]
+pub fn render_v4_java(
+    config: v4_java::CodegenConfig,
+    paths: Vec<v4_java::PathInput>,
+    declarations: Vec<v4_java::Declaration>,
+) -> Result<v4_java::JavaFiles, String> {
+    v4_java::generate(&config, &paths, &declarations)
+}
 
 #[tauri::command]
 pub fn guess_control_interval_counts(

@@ -376,6 +376,24 @@ export async function mountWorkspace(
         case "write_v4_trajectory":
           saved.set(String(args?.fileName), structuredClone(args?.document));
           return;
+        case "render_v4_java": {
+          const config = args?.config as {
+            namespace: string;
+            genVars: boolean;
+            genTrajData: boolean;
+          };
+          return {
+            files: {
+              ...(config.genVars && {
+                "ChoreoVars.java": `package ${config.namespace};`
+              }),
+              ...(config.genTrajData && {
+                "ChoreoTraj.java": `package ${config.namespace};\npublic record ChoreoTraj() {}`
+              })
+            },
+            warnings: []
+          };
+        }
         case "write_java_codegen": {
           if (typeof args?.files !== "object" || args.files === null) {
             throw new Error("Missing generated files");

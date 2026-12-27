@@ -618,6 +618,8 @@ version = "2027.0.0-alpha.3"
 dependencies = [
  "choreo-core",
  "clap",
+ "serde_json",
+ "tempfile",
  "tracing",
  "tracing-subscriber",
 ]

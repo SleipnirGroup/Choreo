@@ -2,6 +2,7 @@
 
 #pragma once
 
+#include <string>
 #include <string_view>
 
 #include <choreo/expression/service/service.hpp>
@@ -18,6 +19,7 @@ class DocumentService {
  private:
   wpilib::expression::ExpressionService expression_;
   bool current_variables_valid_ = false;
+  std::string current_variables_source_;
 };
 
 }  // namespace choreo::document

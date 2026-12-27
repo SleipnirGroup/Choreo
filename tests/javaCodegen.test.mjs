@@ -16,6 +16,24 @@ const config = {
   genTrajData: true,
   useChoreoLib: true
 };
+// Set this to the built `choreo-core` render_v4_java example for native integration tests.
+const renderer = process.env.CHOREO_JAVA_RENDERER;
+globalThis.window = {
+  __TAURI_INTERNALS__: {
+    invoke: async (command, args) => {
+      assert.equal(command, "render_v4_java");
+      const processResult = spawnSync(renderer, [], {
+        input: JSON.stringify(args),
+        encoding: "utf8",
+        timeout: 30000
+      });
+      assert.equal(processResult.status, 0, processResult.stderr);
+      const result = JSON.parse(processResult.stdout);
+      if (result.error) throw new Error(result.error);
+      return result.result;
+    }
+  }
+};
 const signal = new AbortController().signal;
 const point = (x, y) => ({ translation: { x, y }, rotation: { radians: 0 } });
 const values = {
@@ -25,6 +43,7 @@ const values = {
     value: 2,
     dimension: { ampere: -1, kilogram: 1 }
   },
+  "config.Units": { type: "Quantity", value: 1 },
   "config.bumper": {
     type: "Polygon",
     value: {
@@ -77,120 +96,219 @@ function trajectory(name = "First Path") {
   return result;
 }
 
-test("generates evaluated variables, namespaces and split trajectory metadata", async () => {
-  const result = await generateJavaFiles(
-    config,
-    source,
-    [
-      { document: trajectory(), fresh: true },
-      { document: newTrajectory("Empty"), fresh: null }
-    ],
-    client,
-    signal,
-    () => {}
-  );
-  assert.match(
-    result.files["ChoreoVars.java"],
-    /package frc\.robot\.generated;/
-  );
-  assert.match(result.files["ChoreoVars.java"], /class config/);
-  assert.match(
-    result.files["ChoreoVars.java"],
-    /Distance radius = Units\.Meters\.of\(0\.05\)/
-  );
-  assert.match(
-    result.files["ChoreoVars.java"],
-    /List<Translation2d> bumper = List\.of/
-  );
-  assert.match(result.files["ChoreoTraj.java"], /ChoreoTraj First_Path\$0/);
-  assert.match(result.files["ChoreoTraj.java"], /ChoreoTraj First_Path\$1/);
-  assert.match(
-    result.files["ChoreoTraj.java"],
-    /routine\.trajectory\(name, segment\.getAsInt\(\)\)/
-  );
-  assert.equal(result.warnings.length, 2);
-  assert.match(result.warnings[0], /SI double/);
-  assert.match(result.warnings[1], /no generated output/);
+test("passes analyzed declarations and trajectory inputs to the native renderer", async () => {
+  const original = window.__TAURI_INTERNALS__.invoke;
+  const expected = {
+    files: { "ChoreoVars.java": "native output" },
+    warnings: []
+  };
+  let received;
+  let checks = 0;
+  window.__TAURI_INTERNALS__.invoke = async (command, args) => {
+    assert.equal(command, "render_v4_java");
+    received = args;
+    return expected;
+  };
+  try {
+    const paths = [{ document: trajectory(), fresh: true }];
+    const result = await generateJavaFiles(
+      config,
+      source,
+      paths,
+      client,
+      signal,
+      () => checks++
+    );
+    assert.equal(result, expected);
+    assert.deepEqual(received.config, config);
+    assert.equal(received.paths, paths);
+    assert.deepEqual(received.declarations[0], {
+      kind: "namespace",
+      path: "config"
+    });
+    assert.deepEqual(received.declarations[1], {
+      kind: "variable",
+      name: "radius",
+      namespace: "config",
+      preview: values["config.radius"]
+    });
+    assert.equal(checks, 8);
+  } finally {
+    window.__TAURI_INTERNALS__.invoke = original;
+  }
 });
 
-test("generates Java for unannotated variables", async () => {
-  const result = await generateJavaFiles(
-    { ...config, genTrajData: false },
-    source
-      .replace("radius: Length =", "radius =")
-      .replace("start: Pose =", "start ="),
-    [],
-    client,
-    signal,
-    () => {}
-  );
-  assert.match(
-    result.files["ChoreoVars.java"],
-    /Distance radius = Units\.Meters\.of\(0\.05\)/
-  );
-  assert.match(result.files["ChoreoVars.java"], /Pose2d start =/);
+test("validates settings and variables before calling the native renderer", async () => {
+  const original = window.__TAURI_INTERNALS__.invoke;
+  let invoked = false;
+  window.__TAURI_INTERNALS__.invoke = async () => {
+    invoked = true;
+    return { files: {}, warnings: [] };
+  };
+  try {
+    await assert.rejects(
+      generateJavaFiles(
+        config,
+        "broken: Length = ;",
+        [],
+        client,
+        signal,
+        () => {}
+      ),
+      /Fix the variables document/
+    );
+    await assert.rejects(
+      generateJavaFiles(
+        { ...config, root: "../generated" },
+        source,
+        [],
+        client,
+        signal,
+        () => {}
+      ),
+      /valid Java package/
+    );
+    assert.equal(invoked, false);
+    await generateJavaFiles(
+      { ...config, genTrajData: false },
+      "start = Pose(1 m, 2 m, 0 rad);",
+      [],
+      client,
+      signal,
+      () => {}
+    );
+    assert.equal(invoked, true);
+  } finally {
+    window.__TAURI_INTERNALS__.invoke = original;
+  }
 });
 
-test("rejects collisions and invalid variables before producing files", async () => {
-  await assert.rejects(
-    generateJavaFiles(
+test(
+  "generates evaluated variables, namespaces and split trajectory metadata",
+  { skip: !renderer },
+  async () => {
+    const result = await generateJavaFiles(
       config,
       source,
       [
-        { document: trajectory("First Path"), fresh: true },
-        { document: trajectory("First-Path"), fresh: true }
+        { document: trajectory(), fresh: true },
+        { document: newTrajectory("Empty"), fresh: null }
       ],
       client,
       signal,
       () => {}
-    ),
-    /identifier collision/
-  );
-  await assert.rejects(
-    generateJavaFiles(
-      config,
-      "broken: Length = ;",
+    );
+    assert.match(
+      result.files["ChoreoVars.java"],
+      /package frc\.robot\.generated;/
+    );
+    assert.match(result.files["ChoreoVars.java"], /class config/);
+    assert.match(
+      result.files["ChoreoVars.java"],
+      /Distance radius = Units\.Meters\.of\(0\.05\)/
+    );
+    assert.match(
+      result.files["ChoreoVars.java"],
+      /List<Translation2d> bumper = List\.of/
+    );
+    assert.match(result.files["ChoreoTraj.java"], /ChoreoTraj First_Path\$0/);
+    assert.match(result.files["ChoreoTraj.java"], /ChoreoTraj First_Path\$1/);
+    assert.match(
+      result.files["ChoreoTraj.java"],
+      /routine\.trajectory\(name, segment\.getAsInt\(\)\)/
+    );
+    assert.equal(result.warnings.length, 2);
+    assert.match(result.warnings[0], /SI double/);
+    assert.match(result.warnings[1], /no generated output/);
+  }
+);
+
+test(
+  "generates Java for unannotated variables",
+  { skip: !renderer },
+  async () => {
+    const result = await generateJavaFiles(
+      { ...config, genTrajData: false },
+      source
+        .replace("radius: Length =", "radius =")
+        .replace("start: Pose =", "start ="),
       [],
       client,
       signal,
       () => {}
-    ),
-    /Fix the variables document/
-  );
-  await assert.rejects(
-    generateJavaFiles(
-      { ...config, root: "../generated" },
-      source,
-      [],
-      client,
-      signal,
-      () => {}
-    ),
-    /valid Java package/
-  );
-  await assert.rejects(
-    generateJavaFiles(
-      config,
-      "namespace config { Units: Number = 1; }",
-      [],
-      client,
-      signal,
-      () => {}
-    ),
-    /identifier collision/
-  );
-  await assert.rejects(
-    generateJavaFiles(
-      { ...config, genVars: false },
-      "",
-      [{ document: trajectory("name"), fresh: true }],
-      client,
-      signal,
-      () => {}
-    ),
-    /identifier collision/
-  );
-});
+    );
+    assert.match(
+      result.files["ChoreoVars.java"],
+      /Distance radius = Units\.Meters\.of\(0\.05\)/
+    );
+    assert.match(result.files["ChoreoVars.java"], /Pose2d start =/);
+  }
+);
+
+test(
+  "rejects collisions and invalid variables before producing files",
+  { skip: !renderer },
+  async () => {
+    await assert.rejects(
+      generateJavaFiles(
+        config,
+        source,
+        [
+          { document: trajectory("First Path"), fresh: true },
+          { document: trajectory("First-Path"), fresh: true }
+        ],
+        client,
+        signal,
+        () => {}
+      ),
+      /identifier collision/
+    );
+    await assert.rejects(
+      generateJavaFiles(
+        config,
+        "broken: Length = ;",
+        [],
+        client,
+        signal,
+        () => {}
+      ),
+      /Fix the variables document/
+    );
+    await assert.rejects(
+      generateJavaFiles(
+        { ...config, root: "../generated" },
+        source,
+        [],
+        client,
+        signal,
+        () => {}
+      ),
+      /valid Java package/
+    );
+    await assert.rejects(
+      generateJavaFiles(
+        config,
+        "namespace config { Units: Number = 1; }",
+        [],
+        client,
+        signal,
+        () => {}
+      ),
+      /identifier collision/
+    );
+    await assert.rejects(
+      generateJavaFiles(
+        { ...config, genVars: false },
+        "",
+        [{ document: trajectory("name"), fresh: true }],
+        client,
+        signal,
+        () => {}
+      ),
+      /identifier collision/
+    );
+  }
+);
 
 async function compileJava(filesToCompile) {
   const directory = await mkdtemp(join(tmpdir(), "choreo-codegen-"));
@@ -226,7 +344,10 @@ async function compileJava(filesToCompile) {
 test(
   "generated Java compiles against WPILib",
   {
-    skip: !process.env.CHOREO_JAVAC || !process.env.CHOREO_JAVA_CLASSPATH
+    skip:
+      !renderer ||
+      !process.env.CHOREO_JAVAC ||
+      !process.env.CHOREO_JAVA_CLASSPATH
   },
   async () => {
     const result = await generateJavaFiles(
@@ -247,7 +368,7 @@ test(
 test(
   "generates Java from the native expression service and default config",
   {
-    skip: !process.env.CHOREO_DOCUMENT_SERVER
+    skip: !renderer || !process.env.CHOREO_DOCUMENT_SERVER
   },
   async () => {
     const declarations = [];

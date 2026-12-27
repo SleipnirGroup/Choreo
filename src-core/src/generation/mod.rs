@@ -2,6 +2,7 @@ pub mod generate;
 pub mod heading;
 pub mod intervals;
 pub mod remote;
+pub mod v4;
 
 /// A port of `WPILib`'s MathUtil.inputModulus
 #[must_use]

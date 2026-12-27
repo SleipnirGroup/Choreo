@@ -2,6 +2,7 @@
 
 #include "choreo/document/service.hpp"
 
+#include <algorithm>
 #include <cmath>
 #include <set>
 #include <stdexcept>
@@ -9,10 +10,12 @@
 #include <type_traits>
 #include <utility>
 #include <variant>
+#include <vector>
 
 #include <choreo/document/dimension.hpp>
 #include <choreo/document/robot_config.hpp>
 #include <choreo/document/trajectory.hpp>
+#include <choreo/expression/evaluation/variable_document.hpp>
 #include <units/units.hpp>
 
 namespace choreo::document {
@@ -199,7 +202,8 @@ void DocumentService::Receive(std::string_view message, const Sender& send) {
       request.is_object() && request.contains("method") &&
       request.at("method").is_string() &&
       (request.at("method").get_string() == "choreo/evaluateConfig" ||
-       request.at("method").get_string() == "choreo/evaluateGeneration");
+       request.at("method").get_string() == "choreo/evaluateGeneration" ||
+       request.at("method").get_string() == "choreo/codegenDeclarations");
   if (!custom_method) {
     const bool updates_document =
         request.is_object() && request.contains("method") &&
@@ -213,12 +217,15 @@ void DocumentService::Receive(std::string_view message, const Sender& send) {
          request.at("method").get_string() == "exit");
     if (updates_document || resets_context) {
       current_variables_valid_ = false;
+      current_variables_source_.clear();
     }
     expression_.Receive(message, [&](const Json& response) {
       if (updates_document && response.contains("result") &&
           response.at("result").contains("diagnostics") &&
           response.at("result").at("diagnostics").get_array().empty()) {
         current_variables_valid_ = true;
+        current_variables_source_ =
+            request.at("params").at("source").get_string();
       }
       send(response);
     });
@@ -248,27 +255,58 @@ void DocumentService::Receive(std::string_view message, const Sender& send) {
     if (!current_variables_valid_) {
       throw std::invalid_argument("current variables document is invalid");
     }
-    const auto config = MaterializeConfig(context);
-    if (has_id) {
-      Json result{config};
-      if (request.at("method").get_string() == "choreo/evaluateGeneration") {
-        auto original = request.at("params").at("trajectory");
-        auto trajectory = original.get<Trajectory>();
-        const Json evaluated{
-            MaterializeTrajectory(context, std::move(trajectory))};
-        original["params"] = evaluated.at("params");
-        for (std::size_t i = 0; i < original.at("events").get_array().size();
-             ++i) {
-          if (original["events"][i]["enabled"].get_bool()) {
-            original["events"][i]["from"]["offset"] =
-                evaluated.at("events").at(i).at("from").at("offset");
-          }
+    {
+      Json result;
+      if (request.at("method").get_string() == "choreo/codegenDeclarations") {
+        const auto document = wpilib::expression::evaluate_variable_document(
+            current_variables_source_);
+        std::vector<std::pair<std::size_t, Json>> entries;
+        for (const auto& entry : document.namespaces) {
+          entries.emplace_back(
+              entry.range.start,
+              Json::object("kind", "namespace", "path", entry.path));
         }
-        result =
-            Json::object("config", config, "trajectory", std::move(original));
+        for (const auto& entry : document.declarations) {
+          if (entry.diagnostic) {
+            throw std::invalid_argument("variables document is invalid");
+          }
+          entries.emplace_back(
+              entry.range.start,
+              Json::object("kind", "variable", "name", entry.name, "namespace",
+                           entry.namespace_path));
+        }
+        std::sort(entries.begin(), entries.end(),
+                  [](const auto& left, const auto& right) {
+                    return left.first < right.first;
+                  });
+        result = Json::array();
+        for (auto& [_, entry] : entries) {
+          result.get_array().push_back(std::move(entry));
+        }
+      } else {
+        const auto config = MaterializeConfig(context);
+        result = Json{config};
+        if (request.at("method").get_string() == "choreo/evaluateGeneration") {
+          auto original = request.at("params").at("trajectory");
+          auto trajectory = original.get<Trajectory>();
+          const Json evaluated{
+              MaterializeTrajectory(context, std::move(trajectory))};
+          original["params"] = evaluated.at("params");
+          for (std::size_t i = 0; i < original.at("events").get_array().size();
+               ++i) {
+            if (original["events"][i]["enabled"].get_bool()) {
+              original["events"][i]["from"]["offset"] =
+                  evaluated.at("events").at(i).at("from").at("offset");
+            }
+          }
+          result =
+              Json::object("config", config, "trajectory", std::move(original));
+        }
       }
-      send(Json::object("jsonrpc", "2.0", "id", id, "result",
-                        std::move(result)));
+      if (has_id) {
+        send(Json::object("jsonrpc", "2.0", "id", id, "result",
+                          std::move(result)));
+      }
     }
   } catch (const std::exception& error) {
     fail(-32602, error.what());
