@@ -11,6 +11,7 @@
 #include <sleipnir/optimization/problem.hpp>
 
 #include "trajopt/constraint/angular_velocity_max_magnitude_constraint.hpp"
+#include "trajopt/constraint/heading_angle_constraint.hpp"
 #include "trajopt/constraint/lane_constraint.hpp"
 #include "trajopt/constraint/line_point_constraint.hpp"
 #include "trajopt/constraint/linear_acceleration_max_magnitude_constraint.hpp"
@@ -55,7 +56,8 @@ using Constraint = std::variant<
     PointPointMaxConstraint,
     PointPointMinConstraint,
     PoseEqualityConstraint,
-    TranslationEqualityConstraint
+    TranslationEqualityConstraint,
+    HeadingAngleConstraint
     // clang-format on
     >;
 

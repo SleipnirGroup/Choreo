@@ -128,7 +128,7 @@ SwerveTrajectoryGenerator::SwerveTrajectoryGenerator(
         min_width, std::hypot(mod_a.x() - mod_b.x(), mod_a.y() - mod_b.y()));
   }
 
-  constexpr int num_wheels = 4;
+  const auto num_wheels = path.drivetrain.modules.size();
 
   // Minimize total time
   const double chassis_max_force = path.drivetrain.wheel_max_torque *

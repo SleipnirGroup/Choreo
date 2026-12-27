@@ -486,6 +486,7 @@ class TRAJOPT_DLLEXPORT PathBuilder {
   /// The control interval counts.
   std::vector<size_t> control_interval_counts;
 
+ public:
   /// Applies a constraint at a waypoint.
   ///
   /// @param index The waypoint's index.
@@ -512,6 +513,7 @@ class TRAJOPT_DLLEXPORT PathBuilder {
     }
   }
 
+ private:
   /// Adds new waypoints up to and including the given index.
   ///
   /// @param final_index The final index.
