@@ -8,8 +8,8 @@ trajoptlib/Cargo.lock
 CMakeUserPresets.json
 deps/
 _deps/
-build-clangcl
-build-*/
+build-expression-demo
+
 # Python
 *.egg-info/
 __pycache__/
@@ -30,5 +30,11 @@ uv.lock
 site/
 
 # Playwright
-/test-results/
+test-results/
 /playwright-report/
+
+sample-project/
+build-*/
+b-expr/
+b-doc-core/
+b-*/
