@@ -164,8 +164,8 @@ DifferentialTrajectoryGenerator::DifferentialTrajectoryGenerator(
   const double chassis_max_a = chassis_max_force / path.drivetrain.mass;
   const double chassis_max_v =
       path.drivetrain.wheel_radius * path.drivetrain.wheel_max_angular_velocity;
-  const double chassis_max_ω = chassis_max_v * (path.drivetrain.trackwidth / 2);
-  const double chassis_max_α = chassis_max_a * (path.drivetrain.trackwidth / 2);
+  const double chassis_max_ω = chassis_max_v / (path.drivetrain.trackwidth / 2);
+  const double chassis_max_α = chassis_max_a / (path.drivetrain.trackwidth / 2);
   for (size_t sgmt_index = 0; sgmt_index < Ns.size(); ++sgmt_index) {
     size_t N_sgmt = Ns.at(sgmt_index);
     size_t sgmt_start = get_index(Ns, sgmt_index);
