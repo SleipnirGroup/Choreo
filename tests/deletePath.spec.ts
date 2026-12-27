@@ -443,7 +443,7 @@ test("variables open on the right with shared expression styling and saved edits
     "150"
   );
   await expect(editor.locator(".cm-expression-function").first()).toHaveText(
-    "Translation"
+    "Polygon"
   );
   for (const property of [
     "font-family",
