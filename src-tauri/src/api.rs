@@ -10,7 +10,9 @@ use choreo_core::codegen::{TRAJ_DATA_FILENAME, VARS_FILENAME, java};
 use choreo_core::tokio;
 use choreo_core::{
     ChoreoError, ChoreoResult,
-    file_management::{self, WritingResources, create_diagnostic_file, get_log_lines},
+    file_management::{
+        self, WritingResources, create_diagnostic_file, create_v4_diagnostic_file, get_log_lines,
+    },
     generation::remote::RemoteGenerationResources,
     spec::{
         Expr, OpenFilePayload,
@@ -249,6 +251,158 @@ pub async fn write_project(app_handle: tauri::AppHandle, project: ProjectFile) -
 }
 
 #[tauri::command]
+pub async fn read_v4_project(
+    app_handle: tauri::AppHandle,
+    file_name: String,
+) -> TauriResult<serde_json::Value> {
+    let resources = app_handle.state::<WritingResources>();
+    let root = resources.root.lock().await;
+    if root.as_os_str().is_empty() {
+        return Err(ChoreoError::NoDeployPath.into());
+    }
+    debug_result!(file_management::v4::read_project(&root, &file_name).await);
+}
+
+#[tauri::command]
+pub async fn write_v4_project(
+    app_handle: tauri::AppHandle,
+    file_name: String,
+    document: serde_json::Value,
+) -> TauriResult<()> {
+    let resources = app_handle.state::<WritingResources>();
+    let root = resources.root.lock().await;
+    if root.as_os_str().is_empty() {
+        return Err(ChoreoError::NoDeployPath.into());
+    }
+    debug_result!(file_management::v4::write_project(&root, &file_name, &document).await);
+}
+
+#[tauri::command]
+pub async fn read_all_v4_trajectories(
+    app_handle: tauri::AppHandle,
+) -> TauriResult<Vec<file_management::v4::NamedTrajectory>> {
+    let resources = app_handle.state::<WritingResources>();
+    let root = resources.root.lock().await;
+    if root.as_os_str().is_empty() {
+        return Err(ChoreoError::NoDeployPath.into());
+    }
+    debug_result!(file_management::v4::read_all_trajectories(&root).await);
+}
+
+#[tauri::command]
+pub async fn write_v4_trajectory(
+    app_handle: tauri::AppHandle,
+    file_name: String,
+    document: serde_json::Value,
+) -> TauriResult<()> {
+    let resources = app_handle.state::<WritingResources>();
+    let root = resources.root.lock().await;
+    if root.as_os_str().is_empty() {
+        return Err(ChoreoError::NoDeployPath.into());
+    }
+    debug_result!(file_management::v4::write_trajectory(&root, &file_name, &document).await);
+}
+
+#[tauri::command]
+pub async fn write_java_codegen(
+    app_handle: tauri::AppHandle,
+    output_root: String,
+    files: std::collections::BTreeMap<String, String>,
+) -> TauriResult<()> {
+    let resources = app_handle.state::<WritingResources>();
+    let root = resources.root.lock().await;
+    if root.as_os_str().is_empty() {
+        return Err(ChoreoError::NoDeployPath.into());
+    }
+    debug_result!(file_management::v4::write_java_files(&root, &output_root, &files).await);
+}
+
+#[tauri::command]
+pub async fn rename_v4_trajectory(
+    app_handle: tauri::AppHandle,
+    from: String,
+    to: String,
+) -> TauriResult<()> {
+    let resources = app_handle.state::<WritingResources>();
+    let root = resources.root.lock().await;
+    if root.as_os_str().is_empty() {
+        return Err(ChoreoError::NoDeployPath.into());
+    }
+    debug_result!(file_management::v4::rename_trajectory(&root, &from, &to).await);
+}
+
+#[tauri::command]
+pub async fn delete_v4_trajectory(
+    app_handle: tauri::AppHandle,
+    file_name: String,
+) -> TauriResult<()> {
+    let resources = app_handle.state::<WritingResources>();
+    let root = resources.root.lock().await;
+    if root.as_os_str().is_empty() {
+        return Err(ChoreoError::NoDeployPath.into());
+    }
+    debug_result!(file_management::v4::delete_trajectory(&root, &file_name).await);
+}
+
+#[tauri::command]
+pub async fn read_variables(
+    app_handle: tauri::AppHandle,
+    relative_path: String,
+) -> TauriResult<String> {
+    let resources = app_handle.state::<WritingResources>();
+    let root = resources.root.lock().await;
+    if root.as_os_str().is_empty() {
+        return Err(ChoreoError::NoDeployPath.into());
+    }
+    debug_result!(file_management::variables::read(&root, Path::new(&relative_path)).await);
+}
+
+#[tauri::command]
+pub async fn write_variables(
+    app_handle: tauri::AppHandle,
+    relative_path: String,
+    source: String,
+) -> TauriResult<()> {
+    let resources = app_handle.state::<WritingResources>();
+    let root = resources.root.lock().await;
+    if root.as_os_str().is_empty() {
+        return Err(ChoreoError::NoDeployPath.into());
+    }
+    debug_result!(
+        file_management::variables::write(&root, Path::new(&relative_path), &source).await
+    );
+}
+
+#[tauri::command]
+pub async fn create_variables(
+    app_handle: tauri::AppHandle,
+    relative_path: String,
+    source: String,
+) -> TauriResult<()> {
+    let resources = app_handle.state::<WritingResources>();
+    let root = resources.root.lock().await;
+    if root.as_os_str().is_empty() {
+        return Err(ChoreoError::NoDeployPath.into());
+    }
+    debug_result!(
+        file_management::variables::create(&root, Path::new(&relative_path), &source).await
+    );
+}
+
+#[tauri::command]
+pub async fn create_default_variables(
+    app_handle: tauri::AppHandle,
+    source: String,
+) -> TauriResult<()> {
+    let resources = app_handle.state::<WritingResources>();
+    let root = resources.root.lock().await;
+    if root.as_os_str().is_empty() {
+        return Err(ChoreoError::NoDeployPath.into());
+    }
+    debug_result!(file_management::variables::create_default(&root, &source).await);
+}
+
+#[tauri::command]
 pub async fn read_trajectory(
     app_handle: tauri::AppHandle,
     name: String,
@@ -423,6 +577,18 @@ pub fn open_diagnostic_file(
     } else {
         Err(ChoreoError::FileNotFound(None).into())
     }
+}
+
+#[tauri::command]
+pub fn open_v4_diagnostic_file(
+    project: serde_json::Value,
+    trajectories: Vec<serde_json::Value>,
+    variables: String,
+) -> TauriResult<()> {
+    let logs = get_log_lines(dirs::data_local_dir().map(|d| d.join("choreo/log")));
+    let file = create_v4_diagnostic_file(project, trajectories, variables, logs)?;
+    let dir = file.parent().ok_or(ChoreoError::FileNotFound(None))?;
+    debug_result!(open::that(dir).map_err(ChoreoError::from));
 }
 
 #[tauri::command]

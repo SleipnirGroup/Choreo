@@ -1,4 +1,5 @@
 use crate::built::BuildInfo;
+use crate::expression::ExpressionBridge;
 use crate::{api::*, logging};
 use choreo_core::ChoreoError;
 use choreo_core::file_management::WritingResources;
@@ -189,6 +190,9 @@ pub fn run_tauri(project: Option<PathBuf>) {
         .setup(move |app| {
             app.app_handle().manage(writing_resources);
             app.app_handle().manage(remote_resources);
+            app.app_handle().manage(ExpressionBridge::default());
+            app.app_handle()
+                .manage(crate::v4_generation::V4Generators::default());
 
             let progress_emitter = app.handle().clone();
             let _ = thread::spawn(move || {
@@ -208,6 +212,17 @@ pub fn run_tauri(project: Option<PathBuf>) {
             delete_java_file,
             read_project,
             write_project,
+            read_v4_project,
+            write_v4_project,
+            read_all_v4_trajectories,
+            write_v4_trajectory,
+            write_java_codegen,
+            rename_v4_trajectory,
+            delete_v4_trajectory,
+            read_variables,
+            write_variables,
+            create_variables,
+            create_default_variables,
             write_trajectory,
             read_all_trajectory,
             open_project_dialog,
@@ -226,11 +241,16 @@ pub fn run_tauri(project: Option<PathBuf>) {
             cancel_all_remote_generators,
             build_info,
             open_diagnostic_file,
+            open_v4_diagnostic_file,
             error_message,
             gen_traj_data_file,
             gen_vars_file,
             select_field_json,
-            get_worker_count
+            get_worker_count,
+            crate::expression::expression_service_url,
+            crate::v4_generation::generate_v4,
+            crate::v4_generation::cancel_v4_generator,
+            crate::v4_generation::cancel_all_v4_generators
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");
