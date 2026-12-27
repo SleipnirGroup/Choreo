@@ -107,8 +107,8 @@ int main() {
     path.set_drivetrain(differential_drivetrain);
     path.set_bumpers(0.65, 0.65, 0.65, 0.65);
     path.pose_wpt(0, {0.0, 0.0}, 0.0);
-    path.sgmt_keep_out_circle(0, 1, {0.5, 0.5}, 0.1);
-    path.pose_wpt(1, {1.0, 0.0}, 0.0);
+    path.sgmt_keep_out_circle(0, 1, {2.0, 0.8}, 0.2);
+    path.pose_wpt(1, {4.0, 0.0}, 0.0);
     path.wpt_linear_velocity_max_magnitude(0, 0.0);
     path.wpt_linear_velocity_max_magnitude(1, 0.0);
     path.set_control_interval_counts({40});
