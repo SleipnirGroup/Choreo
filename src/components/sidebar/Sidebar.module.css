@@ -121,8 +121,12 @@
   width: 4px;
   height: 100%;
   cursor: col-resize;
+  touch-action: none;
   z-index: 1100;
   transition: background-color 0.2s ease;
+}
+.Container > .ResizeHandle {
+  padding-left: 0;
 }
 .ResizeHandle:hover,
 .ResizeHandle:active {
