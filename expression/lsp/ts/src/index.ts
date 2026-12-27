@@ -487,6 +487,31 @@ export class ExpressionLanguageClient {
   }
 
   /**
+   * Sends a namespaced extension request after earlier context changes finish.
+   * Extension handlers must not modify the generic expression context.
+   */
+  async requestExtension(
+    method: string,
+    params: unknown,
+    signal: AbortSignal
+  ): Promise<unknown> {
+    if (
+      !method.includes("/") ||
+      method.startsWith("expression/") ||
+      method.startsWith("$/")
+    ) {
+      throw new Error("Invalid extension method");
+    }
+    return this.updateContext(async () => {
+      await this.connect();
+      signal.throwIfAborted();
+      const result = await this.request(method, params);
+      signal.throwIfAborted();
+      return result;
+    });
+  }
+
+  /**
    * Replaces completion declarations without evaluating variable initializers.
    * Successful settings are restored on reconnect.
    * @param variables - Variable declarations keyed by qualified name.
@@ -619,12 +644,19 @@ export class ExpressionLanguageClient {
     const regularPolygon =
       representation === "regular-polygon-inscribed-circle" ||
       representation === "regular-polygon-circumscribed-circle";
+    const rectanglePolygon =
+      type === "Polygon" &&
+      (representation === "polygon-rectangle" ||
+        representation === "rectangle-corners");
     if (
       !isGeometryType(type) ||
       !isGeometryRepresentation(representation) ||
       (representation === "circle" && type !== "Ellipse") ||
       (regularPolygon && type !== "Polygon") ||
-      (representation === "rectangle-corners" && type !== "Rectangle")
+      (representation === "polygon-rectangle" && type !== "Polygon") ||
+      (representation === "rectangle-corners" &&
+        type !== "Rectangle" &&
+        type !== "Polygon")
     ) {
       throw new Error("Invalid geometry type or representation");
     }
@@ -632,9 +664,26 @@ export class ExpressionLanguageClient {
     let required: string[];
     switch (type) {
       case "Polygon":
-        required = regularPolygon
-          ? ["center.x", "center.y", "center.heading", "radius", "vertexCount"]
-          : [];
+        required = rectanglePolygon
+          ? ["center.x", "center.y", "center.heading", "size.x", "size.y"]
+          : regularPolygon
+            ? [
+                "center.x",
+                "center.y",
+                "center.heading",
+                "radius",
+                "vertexCount"
+              ]
+            : [];
+        if (rectanglePolygon && representation === "rectangle-corners") {
+          required.push(
+            "corner.0.x",
+            "corner.0.y",
+            "corner.0.heading",
+            "corner.1.x",
+            "corner.1.y"
+          );
+        }
         break;
       case "Rotation":
         required = ["heading"];
@@ -676,10 +725,11 @@ export class ExpressionLanguageClient {
     if (
       ids.size !== components.length ||
       required.some((id) => !ids.has(id)) ||
-      ((type !== "Polygon" || regularPolygon) &&
+      ((type !== "Polygon" || regularPolygon || rectanglePolygon) &&
         components.length !== required.length) ||
       (type === "Polygon" &&
         !regularPolygon &&
+        !rectanglePolygon &&
         (components.length % 2 !== 0 ||
           components.some(
             (component, index) =>
@@ -691,6 +741,9 @@ export class ExpressionLanguageClient {
     }
     if (typeof result.canInsertVertex !== "boolean") {
       throw new Error("Invalid geometry vertex insertion capability");
+    }
+    if (rectanglePolygon && result.canInsertVertex) {
+      throw new Error("Invalid rectangle polygon geometry");
     }
     if (regularPolygon) {
       const radius = components.find((component) => component.id === "radius")!;
