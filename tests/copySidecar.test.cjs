@@ -98,7 +98,11 @@ test("publishes the selected architecture over newer staged files", (t) => {
   const stub = path.join(root, "cmake-stub.cjs");
   fs.writeFileSync(
     stub,
-    'require("node:child_process").spawnSync = () => ({ status: 0 });'
+    `require("node:child_process").spawnSync = (command, args) => {
+      if (process.env.CHOREO_CMAKE_LOG)
+        require("node:fs").appendFileSync(process.env.CHOREO_CMAKE_LOG, JSON.stringify(args) + "\\n");
+      return { status: 0 };
+    };`
   );
   const libraries =
     process.platform === "win32"
@@ -143,5 +147,21 @@ test("publishes the selected architecture over newer staged files", (t) => {
       fs.readFileSync(path.join(stage, file), "utf8"),
       "selected architecture"
     );
+  }
+  if (process.platform === "win32") {
+    const log = path.join(root, "cmake-args.log");
+    const ninja = spawnSync(process.execPath, ["--require", stub, scriptCopy], {
+      encoding: "utf8",
+      env: {
+        ...process.env,
+        CMAKE_GENERATOR: "Ninja",
+        CHOREO_CMAKE_LOG: log,
+        TAURI_ENV_TARGET_TRIPLE: `${arch}-${suffix}`
+      }
+    });
+    assert.equal(ninja.status, 0, ninja.stderr);
+    const configure = JSON.parse(fs.readFileSync(log, "utf8").split("\n")[0]);
+    assert.equal(configure[configure.indexOf("-G") + 1], "Ninja");
+    assert.equal(configure.includes("-A"), false);
   }
 });

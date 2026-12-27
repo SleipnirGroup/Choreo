@@ -157,7 +157,11 @@ class TrajectoryGenerator {
         initial_guess_points.push_back(ToTrajoptPose(wpt));
       }
     }
-    std::println("Intervals: {}", intervals);
+    std::print("Intervals: [");
+    for (size_t i = 0; i < intervals.size(); ++i) {
+      std::print("{}{}", i == 0 ? "" : ", ", intervals[i]);
+    }
+    std::println("]");
     generator.set_control_interval_counts(std::move(intervals));
   }
 

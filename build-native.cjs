@@ -43,7 +43,9 @@ if (triple.endsWith("-pc-windows-msvc")) {
     throw new Error(`Cannot build ${triple} on ${process.platform}`);
   const platform = { x86_64: "x64", aarch64: "ARM64" }[architecture];
   if (!platform) throw new Error(`Unsupported native target: ${triple}`);
-  platformArgs = ["-G", "Visual Studio 17 2022", "-A", platform];
+  platformArgs = process.env.CMAKE_GENERATOR?.startsWith("Ninja")
+    ? ["-G", process.env.CMAKE_GENERATOR]
+    : ["-G", "Visual Studio 17 2022", "-A", platform];
   allowedFiles = [
     "choreo_generator.exe",
     "choreo_document_server.exe",
