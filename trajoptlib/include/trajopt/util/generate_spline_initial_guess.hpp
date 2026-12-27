@@ -14,6 +14,7 @@
 #include "trajopt/spline/cubic_hermite_pose_spline_holonomic.hpp"
 #include "trajopt/spline/cubic_hermite_spline.hpp"
 #include "trajopt/spline/spline_helper.hpp"
+#include "trajopt/util/initial_guess.hpp"
 #include "trajopt/util/trajopt_util.hpp"
 
 namespace trajopt {
@@ -104,7 +105,7 @@ inline std::vector<CubicHermitePoseSplineHolonomic> splines_from_waypoints(
 }
 
 template <typename Solution>
-inline Solution generate_spline_initial_guess(
+inline InitialGuess generate_spline_initial_guess(
     const std::vector<std::vector<Eigen::Isometry2d>>& initial_guess_points,
     const std::vector<size_t> control_interval_counts) {
   std::vector<CubicHermitePoseSplineHolonomic> splines =
@@ -153,40 +154,22 @@ inline Solution generate_spline_initial_guess(
   size_t wpt_cnt = control_interval_counts.size() + 1;
   size_t samp_tot = get_index(control_interval_counts, wpt_cnt - 1, 0) + 1;
 
-  Solution initial_guess;
+  InitialGuess initial_guess;
 
   initial_guess.x.reserve(samp_tot);
   initial_guess.y.reserve(samp_tot);
-  if constexpr (std::same_as<Solution, DifferentialSolution>) {
-    initial_guess.heading.reserve(samp_tot);
-  } else {
-    initial_guess.thetacos.reserve(samp_tot);
-    initial_guess.thetasin.reserve(samp_tot);
-  }
-
-  initial_guess.dt.reserve(samp_tot);
-  for (size_t i = 0; i < samp_tot; ++i) {
-    initial_guess.dt.push_back((wpt_cnt * 5.0) / samp_tot);
-  }
+  initial_guess.heading.reserve(samp_tot);
 
   for (auto sgmt : sgmt_points) {
     for (auto pt : sgmt) {
       initial_guess.x.push_back(pt.first.translation().x());
       initial_guess.y.push_back(pt.first.translation().y());
-      if constexpr (std::same_as<Solution, DifferentialSolution>) {
-        initial_guess.heading.push_back(
-            Eigen::Rotation2Dd{pt.first.linear()}.angle());
-      } else {
-        // The first column of the rotation matrix is (cos θ, sin θ)
-        initial_guess.thetacos.push_back(pt.first.linear()(0, 0));
-        initial_guess.thetasin.push_back(pt.first.linear()(1, 0));
-      }
+      initial_guess.heading.push_back(
+          Eigen::Rotation2Dd{pt.first.linear()}.angle());
     }
   }
 
-  if constexpr (std::same_as<Solution, DifferentialSolution>) {
-    unwrap_angles(initial_guess.heading);
-  }
+  unwrap_angles(initial_guess.heading);
 
   return initial_guess;
 }

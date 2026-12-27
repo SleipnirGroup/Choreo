@@ -30,6 +30,7 @@
 #include "trajopt/util/bumper.hpp"
 #include "trajopt/util/generate_linear_initial_guess.hpp"
 #include "trajopt/util/generate_spline_initial_guess.hpp"
+#include "trajopt/util/initial_guess.hpp"
 #include "trajopt/util/symbol_exports.hpp"
 
 namespace trajopt {
@@ -413,17 +414,17 @@ class TRAJOPT_DLLEXPORT PathBuilder {
   /// Calculates a discrete, linear initial guess of the x, y, and heading of
   /// the robot that goes through each segment.
   ///
-  /// @return The initial guess, as a solution.
-  Solution calculate_linear_initial_guess() const {
-    return generate_linear_initial_guess<Solution>(initial_guess_points,
-                                                   control_interval_counts);
+  /// @return The initial guess.
+  InitialGuess calculate_linear_initial_guess() const {
+    return generate_linear_initial_guess(initial_guess_points,
+                                         control_interval_counts);
   }
 
   /// Calculates a discrete, spline initial guess of the x, y, and heading of
   /// the robot that goes through each segment.
   ///
-  /// @return The initial guess, as a solution.
-  Solution calculate_spline_initial_guess() const {
+  /// @return The initial guess.
+  InitialGuess calculate_spline_initial_guess() const {
     return generate_spline_initial_guess<Solution>(initial_guess_points,
                                                    control_interval_counts);
   }

@@ -121,46 +121,13 @@ SwerveTrajectoryGenerator::SwerveTrajectoryGenerator(
 
   constexpr int num_wheels = 4;
 
-  // Minimize total time
-  const double chassis_max_force = path.drivetrain.wheel_max_torque *
-                                   num_wheels / path.drivetrain.wheel_radius;
-  const double chassis_max_a = chassis_max_force / path.drivetrain.mass;
-  const double chassis_max_v =
-      path.drivetrain.wheel_radius * path.drivetrain.wheel_max_angular_velocity;
-  const double wheel_max_position_radius = std::ranges::max(
-      path.drivetrain.modules |
-      std::views::transform([](const auto& module) { return module.norm(); }));
-  const double chassis_max_ω = chassis_max_v / wheel_max_position_radius;
-  const double chassis_max_α = chassis_max_a / wheel_max_position_radius;
-  for (size_t sgmt_index = 0; sgmt_index < Ns.size(); ++sgmt_index) {
-    size_t N_sgmt = Ns.at(sgmt_index);
-    size_t sgmt_start = get_index(Ns, sgmt_index);
-    size_t sgmt_end = get_index(Ns, sgmt_index + 1);
-
-    if (N_sgmt != 0) {
-      // Use initial_guess and Ns to find the dx, dy, dθ between wpts
-      const double dx =
-          initial_guess.x.at(sgmt_end) - initial_guess.x.at(sgmt_start);
-      const double dy =
-          initial_guess.y.at(sgmt_end) - initial_guess.y.at(sgmt_start);
-      const double dist = std::hypot(dx, dy);
-      const double θ_0 = std::atan2(initial_guess.thetasin.at(sgmt_start),
-                                    initial_guess.thetacos.at(sgmt_start));
-      const double θ_1 = std::atan2(initial_guess.thetasin.at(sgmt_end),
-                                    initial_guess.thetacos.at(sgmt_end));
-      const double dθ = std::abs(angle_modulus(θ_1 - θ_0));
-
-      const double angular_time =
-          calculate_trapezoidal_time(dθ, chassis_max_ω, chassis_max_α);
-      const double linear_time = calculate_trapezoidal_time(
-          dist, std::min(chassis_max_v, dist / angular_time), chassis_max_a);
-      const double sgmt_time = angular_time + linear_time;
-
-      for (size_t index = sgmt_start; index < sgmt_end; ++index) {
-        dts.at(index).set_value(sgmt_time / N_sgmt);
-      }
-    }
+  // Start with 5 s per waypoint, spread evenly over the samples. The initial
+  // velocities and accelerations are computed from the same timesteps.
+  for (size_t index = 0; index < samp_tot - 1; ++index) {
+    dts.at(index).set_value(wpt_cnt * 5.0 / samp_tot);
   }
+
+  // Minimize total time
   problem.minimize(std::accumulate(dts.begin(), dts.end(), slp::Real{0.0}));
 
   // Apply kinematics constraints
@@ -338,13 +305,12 @@ SwerveTrajectoryGenerator::generate(bool diagnostics) {
 }
 
 void SwerveTrajectoryGenerator::apply_initial_guess(
-    const SwerveSolution& solution) {
+    const InitialGuess& initial_guess) {
   size_t sample_total = x.size();
   for (size_t sample_index = 0; sample_index < sample_total; ++sample_index) {
-    x[sample_index].set_value(solution.x[sample_index]);
-    y[sample_index].set_value(solution.y[sample_index]);
-    θ[sample_index].set_value(std::atan2(solution.thetasin[sample_index],
-                                         solution.thetacos[sample_index]));
+    x[sample_index].set_value(initial_guess.x[sample_index]);
+    y[sample_index].set_value(initial_guess.y[sample_index]);
+    θ[sample_index].set_value(initial_guess.heading[sample_index]);
   }
 
   vx[0].set_value(0.0);
@@ -355,33 +321,27 @@ void SwerveTrajectoryGenerator::apply_initial_guess(
   α[0].set_value(0.0);
 
   for (size_t sample_index = 1; sample_index < sample_total; ++sample_index) {
+    // The timestep between the last sample and this one
+    double dt = dts[sample_index - 1].value();
+
     vx[sample_index].set_value(
-        (solution.x[sample_index] - solution.x[sample_index - 1]) /
-        solution.dt[sample_index]);
+        (initial_guess.x[sample_index] - initial_guess.x[sample_index - 1]) /
+        dt);
     vy[sample_index].set_value(
-        (solution.y[sample_index] - solution.y[sample_index - 1]) /
-        solution.dt[sample_index]);
+        (initial_guess.y[sample_index] - initial_guess.y[sample_index - 1]) /
+        dt);
 
-    double cosθ = solution.thetacos[sample_index];
-    double sinθ = solution.thetasin[sample_index];
-    double last_cosθ = solution.thetacos[sample_index - 1];
-    double last_sinθ = solution.thetasin[sample_index - 1];
-
-    Eigen::Rotation2Dd heading{std::atan2(sinθ, cosθ)};
-    Eigen::Rotation2Dd last_heading{std::atan2(last_sinθ, last_cosθ)};
+    double heading = initial_guess.heading[sample_index];
+    double last_heading = initial_guess.heading[sample_index - 1];
     ω[sample_index].set_value(
-        (last_heading.inverse() * heading).smallestAngle() /
-        solution.dt[sample_index]);
+        Eigen::Rotation2Dd{heading - last_heading}.smallestAngle() / dt);
 
     ax[sample_index].set_value(
-        (vx[sample_index].value() - vx[sample_index - 1].value()) /
-        solution.dt[sample_index]);
+        (vx[sample_index].value() - vx[sample_index - 1].value()) / dt);
     ay[sample_index].set_value(
-        (vy[sample_index].value() - vy[sample_index - 1].value()) /
-        solution.dt[sample_index]);
+        (vy[sample_index].value() - vy[sample_index - 1].value()) / dt);
     α[sample_index].set_value(
-        (ω[sample_index].value() - ω[sample_index - 1].value()) /
-        solution.dt[sample_index]);
+        (ω[sample_index].value() - ω[sample_index - 1].value()) / dt);
   }
 }
 

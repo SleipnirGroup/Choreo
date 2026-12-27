@@ -2,7 +2,6 @@
 
 #pragma once
 
-#include <cmath>
 #include <cstddef>
 #include <numbers>
 #include <numeric>
@@ -89,23 +88,6 @@ inline std::vector<double> angle_linspace(double start, double end,
 inline void unwrap_angles(std::vector<double>& angles) {
   for (size_t i = 1; i < angles.size(); ++i) {
     angles[i] = angles[i - 1] + angle_modulus(angles[i] - angles[i - 1]);
-  }
-}
-
-/// Returns the time a trapezoid profile takes to travel a given distance from
-/// rest to rest.
-///
-/// @param distance The distance to travel.
-/// @param velocity The profile's maximum velocity.
-/// @param acceleration The profile's maximum acceleration.
-inline double calculate_trapezoidal_time(double distance, double velocity,
-                                         double acceleration) {
-  if (distance > ((velocity * velocity) / acceleration)) {
-    // Velocity profile is shaped like a trapezoid
-    return distance / velocity + velocity / acceleration;
-  } else {
-    // Velocity profile is shaped like a triangle
-    return 2.0 * std::sqrt(distance * acceleration) / acceleration;
   }
 }
 

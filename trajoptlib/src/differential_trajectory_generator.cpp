@@ -159,41 +159,13 @@ DifferentialTrajectoryGenerator::DifferentialTrajectoryGenerator(
 
   constexpr int num_wheels = 2;
 
-  // Minimize total time
-  const double chassis_max_force = path.drivetrain.wheel_max_torque *
-                                   num_wheels / path.drivetrain.wheel_radius;
-  const double chassis_max_a = chassis_max_force / path.drivetrain.mass;
-  const double chassis_max_v =
-      path.drivetrain.wheel_radius * path.drivetrain.wheel_max_angular_velocity;
-  const double chassis_max_ω = chassis_max_v / (path.drivetrain.trackwidth / 2);
-  const double chassis_max_α = chassis_max_a / (path.drivetrain.trackwidth / 2);
-  for (size_t sgmt_index = 0; sgmt_index < Ns.size(); ++sgmt_index) {
-    size_t N_sgmt = Ns.at(sgmt_index);
-    size_t sgmt_start = get_index(Ns, sgmt_index);
-    size_t sgmt_end = get_index(Ns, sgmt_index + 1);
-
-    if (N_sgmt != 0) {
-      // Use initialGuess and Ns to find the dx, dy, dθ between wpts
-      const double dx =
-          initial_guess.x.at(sgmt_end) - initial_guess.x.at(sgmt_start);
-      const double dy =
-          initial_guess.y.at(sgmt_end) - initial_guess.y.at(sgmt_start);
-      const double dist = std::hypot(dx, dy);
-      const double θ_0 = initial_guess.heading.at(sgmt_start);
-      const double θ_1 = initial_guess.heading.at(sgmt_end);
-      const double dθ = std::abs(angle_modulus(θ_1 - θ_0));
-
-      const double angular_time =
-          calculate_trapezoidal_time(dθ, chassis_max_ω, chassis_max_α);
-      const double linear_time = calculate_trapezoidal_time(
-          dist, std::min(chassis_max_v, dist / angular_time), chassis_max_a);
-      const double sgmt_time = angular_time + linear_time;
-
-      for (size_t index = sgmt_start; index < sgmt_end; ++index) {
-        dts.at(index).set_value(sgmt_time / N_sgmt);
-      }
-    }
+  // Start with 5 s per waypoint, spread evenly over the samples. The initial
+  // velocities and accelerations are computed from the same timesteps.
+  for (size_t index = 0; index < samp_tot - 1; ++index) {
+    dts.at(index).set_value(wpt_cnt * 5.0 / samp_tot);
   }
+
+  // Minimize total time
   problem.minimize(std::accumulate(dts.begin(), dts.end(), slp::Real{0.0}));
 
   // Apply dynamics constraints
@@ -336,12 +308,12 @@ DifferentialTrajectoryGenerator::generate(bool diagnostics) {
 }
 
 void DifferentialTrajectoryGenerator::apply_initial_guess(
-    const DifferentialSolution& solution) {
+    const InitialGuess& initial_guess) {
   size_t sample_total = x.size();
   for (size_t sample_index = 0; sample_index < sample_total; ++sample_index) {
-    x[sample_index].set_value(solution.x[sample_index]);
-    y[sample_index].set_value(solution.y[sample_index]);
-    θ[sample_index].set_value(solution.heading[sample_index]);
+    x[sample_index].set_value(initial_guess.x[sample_index]);
+    y[sample_index].set_value(initial_guess.y[sample_index]);
+    θ[sample_index].set_value(initial_guess.heading[sample_index]);
   }
 
   vl[0].set_value(0.0);
@@ -350,25 +322,26 @@ void DifferentialTrajectoryGenerator::apply_initial_guess(
   ar[0].set_value(0.0);
 
   for (size_t sample_index = 1; sample_index < sample_total; ++sample_index) {
-    double linear_velocity =
-        std::hypot(solution.x[sample_index] - solution.x[sample_index - 1],
-                   solution.y[sample_index] - solution.y[sample_index - 1]) /
-        solution.dt[sample_index];
-    double heading = solution.heading[sample_index];
-    double last_heading = solution.heading[sample_index - 1];
+    // The timestep between the last sample and this one
+    double dt = dts[sample_index - 1].value();
 
-    double ω = Eigen::Rotation2Dd{heading - last_heading}.smallestAngle() /
-               solution.dt[sample_index];
+    double linear_velocity =
+        std::hypot(
+            initial_guess.x[sample_index] - initial_guess.x[sample_index - 1],
+            initial_guess.y[sample_index] - initial_guess.y[sample_index - 1]) /
+        dt;
+    double heading = initial_guess.heading[sample_index];
+    double last_heading = initial_guess.heading[sample_index - 1];
+
+    double ω = Eigen::Rotation2Dd{heading - last_heading}.smallestAngle() / dt;
     vl[sample_index].set_value(
         (linear_velocity - path.drivetrain.trackwidth / 2 * ω));
     vr[sample_index].set_value(
         (linear_velocity + path.drivetrain.trackwidth / 2 * ω));
     al[sample_index].set_value(
-        (vl[sample_index].value() - vl[sample_index - 1].value()) /
-        solution.dt[sample_index]);
+        (vl[sample_index].value() - vl[sample_index - 1].value()) / dt);
     ar[sample_index].set_value(
-        (vr[sample_index].value() - vr[sample_index - 1].value()) /
-        solution.dt[sample_index]);
+        (vr[sample_index].value() - vr[sample_index - 1].value()) / dt);
   }
 }
 

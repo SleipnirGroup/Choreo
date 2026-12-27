@@ -15,6 +15,7 @@
 
 #include "trajopt/path/path.hpp"
 #include "trajopt/path/path_builder.hpp"
+#include "trajopt/util/initial_guess.hpp"
 #include "trajopt/util/symbol_exports.hpp"
 
 namespace trajopt {
@@ -245,7 +246,7 @@ class TRAJOPT_DLLEXPORT DifferentialTrajectoryGenerator {
 
   slp::Problem<double> problem;
 
-  void apply_initial_guess(const DifferentialSolution& solution);
+  void apply_initial_guess(const InitialGuess& initial_guess);
 
   DifferentialSolution construct_differential_solution();
 };
