@@ -52,11 +52,14 @@ current. The unused ambiguous `GeometryExpr` union is removed.
   The default filename is `variables.chex`.
 - The standalone variables file is authoritative for declarations and
   `config`; the project's nullable `config` is only a last-valid cache. Exactly
-  one source drive configuration determines cached `driveType`. Swerve wheel
-  positions and bumpers are polygons; mecanum wheel positions are a rectangle
-  with a center pose and positive `xWidth` and `yWidth`; differential uses
-  `trackwidth`. The schemas check basic counts, uniqueness, positivity, and
-  consistency; Choreo validates remaining geometric and expression rules.
+  one direct drive-kind namespace (`config.swerve`, `config.mecanum`, or
+  `config.differential`) determines cached `driveType`. Evaluated configs store
+  that drive-kind object directly alongside the other config properties.
+  Swerve wheel positions and bumpers are polygons; mecanum wheel positions are
+  a rectangle with a center pose and positive `xWidth` and `yWidth`;
+  differential uses `trackwidth`. The schemas check basic counts, uniqueness,
+  positivity, and consistency; Choreo validates remaining geometric and
+  expression rules.
 - `codegen` is `null` when disabled. Otherwise it specifies an output `root`,
   one `language` (`Java`, `C++`, or `Python`), the `genVars`, `genTrajData`,
   and optional `useChoreoLib` switches, and optionally a package/namespace

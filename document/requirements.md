@@ -29,8 +29,10 @@ and runtime rules that JSON Schema cannot express.
   CodeMirror component. Saving malformed or invalid drafts is permitted.
   Parsing recovers individual malformed declarations where possible and
   reports diagnostics, so independent declarations can still be analyzed.
-- Authoritative evaluation happens in C++. The declaration syntax is
-  `name: Type = expression;`, with namespaces and comments. References use
+- Authoritative evaluation happens in C++. Declarations use `name = expression;`
+  or `name: Type = expression;`, with namespaces and comments. Annotations
+  validate the result; omitted types are inferred and shown as editor inlay
+  hints for the currently published document. References use
   root-qualified paths and may refer only to earlier declarations; self- and
   forward references are invalid. Built-in identifiers are reserved at every
   namespace level.
@@ -58,24 +60,27 @@ and runtime rules that JSON Schema cannot express.
 ## Robot config
 
 - The variables document must define the required `config` namespace and
-  exactly one of `config.wheels.swerve`, `config.wheels.mecanum`, and
-  `config.wheels.differential`. This drive-kind namespace is the source of
+  exactly one of `config.swerve`, `config.mecanum`, and
+  `config.differential`. This drive-kind namespace is the source of
   truth for drive type. Extra declarations, including helpers inside `config`,
   are allowed. The config may depend on earlier variables, and later variables
   may refer to config declarations.
 - The project stores a nullable last-valid config cache; a trajectory stores
   the evaluated config snapshot used for its output. These contain evaluated
-  SI values, not expressions. The derived `driveType` must match the one
-  wheel configuration in the cache. Validate the source declaration paths,
-  types, dimensions, and physical rules in Choreo code and documentation rather
-  than coupling them to the expression engine.
+  SI values, not expressions. Its single direct drive-kind object
+  (`swerve`, `mecanum`, or `differential`) must match the derived `driveType`.
+  Validate the source declaration paths, types, dimensions, and physical rules
+  in Choreo code and documentation rather than coupling them to the expression
+  engine.
 - Required declarations are `config.mass` (`Mass`), `config.inertia` (`MoI`),
   `config.gearing` (`Number`), `config.radius` (`Length`), `config.cof`
   (`Number`), and `config.bumpers` (`Polygon`). `config.motor` contains
-  `freeSpeed` (`AngVel`), `stallTorque` (`Torque`), `kT` (`KT`), `kV` (`KV`),
+  `freeSpeed` (`AngVel`), `stallTorque` (`Torque`), `kT` (`KT`), `k_V` (`KV`),
   and `supplyLimit` and `statorLimit` (`Current`). Each evaluates to a
   strictly positive value. Differential `trackwidth` is a strictly positive
   `Length`.
+- The `config.motor.k_V` declaration materializes into the cache's `motor.kV`
+  field. The declaration cannot be named `kV`, which is a reserved kilovolt unit.
 - Bumpers and wheel positions use the robot-local frame: +x forward and +y
   left. Bumpers are an implicitly closed, convex, nonzero-area polygon with at
   least three distinct vertices and either winding. Swerve `positions` is a
@@ -86,8 +91,7 @@ and runtime rules that JSON Schema cannot express.
   `xWidth`, and `yWidth`, not a vertex list.
 - Support constructing a polygon from a rectangle. Its rectangle-local vertex
   order is (+x,+y), (+x,-y), (-x,-y), (-x,+y). Geometry editing should retain
-  the rectangle representation and its handles. This is planned expression
-  infrastructure, not an existing `Polygon(Rectangle(...))` capability.
+  the rectangle representation and its handles via `Polygon(Rectangle(...))`.
 - New projects receive a complete config template. A manual drive-kind change
   is allowed; an undoable drive-switch action should preserve the previous
   block as commented text.
@@ -252,8 +256,8 @@ run `python -m unittest discover -s document\tests`. These tests check schema
 shapes and references; they do not implement or test the runtime requirements
 above.
 
-The TypeScript document types and C++ code-generation language enum are
-generated from the document schemas. After changing a schema, run
+The TypeScript document types are generated from the document schemas. After
+changing a schema, run
 `pnpm --filter @choreo/document generate` and commit the generated files.
 Run `pnpm --filter @choreo/document check-generated` and
 `pnpm --filter @choreo/document typecheck` to verify them. Update the schema

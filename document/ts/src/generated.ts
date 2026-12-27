@@ -35,25 +35,30 @@ export type RobotConfig = {
    * Wheel coefficient of friction (dimensionless)
    */
   cof: number;
-  /**
-   * Exactly one drive-type-specific wheel configuration, matching driveType.
-   */
-  wheels: DifferentialWheels | SwerveWheels | MecanumWheels;
+  differential?: DifferentialWheels;
+  swerve?: SwerveWheels;
+  mecanum?: MecanumWheels;
   bumpers: Polygon2D1;
   motor: MotorConfig;
 } & RobotConfig1;
 export type RobotConfig1 =
   | {
       driveType: "Differential";
-      wheels: DifferentialWheels;
+      differential: DifferentialWheels;
+      swerve?: never;
+      mecanum?: never;
     }
   | {
       driveType: "Swerve";
-      wheels: SwerveWheels;
+      swerve: SwerveWheels;
+      differential?: never;
+      mecanum?: never;
     }
   | {
       driveType: "Mecanum";
-      wheels: MecanumWheels;
+      mecanum: MecanumWheels;
+      differential?: never;
+      swerve?: never;
     };
 /**
  * A stable persisted UUID in canonical 8-4-4-4-12 hexadecimal form.
@@ -148,21 +153,13 @@ export interface ProjectFile {
   codegen: CodeGenConfig | null;
 }
 export interface DifferentialWheels {
-  differential: {
-    /**
-     * Distance between the left and right wheel contact patches (m)
-     */
-    trackwidth: number;
-  };
-  swerve?: never;
-  mecanum?: never;
+  /**
+   * Distance between the left and right wheel contact patches (m)
+   */
+  trackwidth: number;
 }
 export interface SwerveWheels {
-  swerve: {
-    positions: Polygon2D;
-  };
-  differential?: never;
-  mecanum?: never;
+  positions: Polygon2D;
 }
 /**
  * An evaluated polygon with ordered vertices in metres. Polygon(Rectangle(...)) uses clockwise rectangle-local order (+x,+y), (+x,-y), (-x,-y), (-x,+y). This is not a WPILib class, but a Choreo-specific extension.
@@ -184,11 +181,7 @@ export interface WpiTranslation2D {
   y: number;
 }
 export interface MecanumWheels {
-  mecanum: {
-    positions: Rectangle2D;
-  };
-  differential?: never;
-  swerve?: never;
+  positions: Rectangle2D;
 }
 /**
  * WPILib Rectangle2d with a center pose and width/height.
@@ -268,7 +261,7 @@ export interface CodeGenConfig {
    */
   language: "Java" | "C++" | "Python";
   /**
-   * Optional explicit Java package or C++ namespace when it cannot be inferred from the output path.
+   * Optional explicit Java package or C++ namespace when it cannot be inferred from the output path; in Python, wraps generated classes in nested namespace classes.
    */
   namespace?: string;
   /**

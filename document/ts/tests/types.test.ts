@@ -24,14 +24,14 @@ const incomplete: TrajectoryDocument = { version: TRAJ_SCHEMA_VERSION };
 
 declare const differential: Extract<RobotConfig, { driveType: "Differential" }>;
 declare const swerve: Extract<RobotConfig, { driveType: "Swerve" }>;
-const trackwidth: number = differential.wheels.differential.trackwidth;
+const trackwidth: number = differential.differential.trackwidth;
 const validConfig: RobotConfig = differential;
 // @ts-expect-error Drive type and wheel configuration must agree.
 const wrongDrive: RobotConfig = { ...differential, driveType: "Swerve" };
-const extraWheels: RobotConfig = {
+// @ts-expect-error A configuration cannot contain two drive variants.
+const extraDriveConfig: RobotConfig = {
   ...differential,
-  // @ts-expect-error A configuration cannot contain two wheel variants.
-  wheels: { ...differential.wheels, swerve: swerve.wheels.swerve }
+  swerve: swerve.swerve
 };
 // @ts-expect-error Robot configuration does not permit unknown properties.
 const extraProperty: RobotConfig = { ...differential, unexpected: true };
