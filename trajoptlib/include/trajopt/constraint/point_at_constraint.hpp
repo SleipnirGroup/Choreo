@@ -4,7 +4,6 @@
 
 #include <cassert>
 #include <cmath>
-#include <utility>
 
 #include <Eigen/Core>
 #include <sleipnir/autodiff/matrix.hpp>
@@ -27,9 +26,9 @@ class TRAJOPT_DLLEXPORT PointAtConstraint {
   /// @param heading_tolerance The allowed robot heading tolerance (radians).
   ///     Must be nonnegative.
   /// @param flip Whether to point away from the field point.
-  explicit PointAtConstraint(Eigen::Vector2d field_point,
+  explicit PointAtConstraint(const Eigen::Vector2d& field_point,
                              double heading_tolerance, bool flip = false)
-      : m_field_point{std::move(field_point)},
+      : m_field_point{field_point},
         m_heading_tolerance{heading_tolerance},
         m_flip{flip} {
     assert(m_heading_tolerance >= 0.0);

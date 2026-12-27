@@ -64,7 +64,6 @@ Checks:
   modernize-concat-nested-namespaces,
   modernize-make-shared,
   modernize-make-unique,
-  modernize-pass-by-value,
   modernize-use-default-member-init,
   modernize-use-noexcept,
   modernize-use-nullptr,
