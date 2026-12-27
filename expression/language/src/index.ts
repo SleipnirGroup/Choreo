@@ -3,6 +3,7 @@ export type { Expression, Token } from "./parser.ts";
 export {
   declarationTypeNames,
   parseDeclarationDocument,
+  declarationTypeInlayHints,
   completeDeclarationDocument
 } from "./declarationParser.ts";
 export type {

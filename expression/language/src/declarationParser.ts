@@ -5,9 +5,12 @@ import {
 } from "./parser.ts";
 import type {
   CompletionItem,
-  CompletionResult
+  CompletionResult,
+  ScalarDimension
 } from "@choreo/expression-types";
+import { dimensionsEqual } from "@choreo/expression-types";
 import type { ExpressionCatalog } from "./catalog.ts";
+import { inferType } from "./catalog.ts";
 import { completeExpression } from "./completion.ts";
 
 /** UTF-16 source range, with an exclusive end offset. */
@@ -120,6 +123,9 @@ function startsDeclaration(tokens: Lexeme[], index: number): boolean {
   return (
     token?.kind === "identifier" &&
     (tokens[index + 1]?.text === ":" ||
+      (tokens[index + 1]?.text === "=" &&
+        tokens[index - 1]?.text !== ":" &&
+        tokens[index + 2]?.text !== "=") ||
       (token.text === "namespace" &&
         tokens[index + 1]?.kind === "identifier" &&
         tokens[index + 2]?.text === "{"))
@@ -470,8 +476,7 @@ class DeclarationParser {
     if (first.kind !== "identifier") {
       localDiagnostics.push({
         code: "expected-declaration",
-        message:
-          "Expected a declaration in the form 'name: Type = expression;'",
+        message: "Expected a declaration in the form 'name = expression;'",
         from: first.from,
         to: segment[1]?.to ?? first.to
       });
@@ -479,62 +484,56 @@ class DeclarationParser {
       name = first.text;
       try {
         const colon = segment[1];
-        if (colon?.text !== ":") {
+        let equalsIndex = 1;
+        if (colon?.text === ":") {
+          type = this.parseType(segment, 2);
+          equalsIndex = this.typeEndIndex;
+        }
+        const equals = segment[equalsIndex];
+        if (equals?.text !== "=") {
           localDiagnostics.push({
             code: "expected-declaration",
-            message: "Expected ':' after declaration name",
-            from: colon?.from ?? first.to,
-            to: colon?.to ?? first.to
+            message: type
+              ? "Expected '=' after declaration type"
+              : "Expected ':' or '=' after declaration name",
+            from: equals?.from ?? type?.to ?? first.to,
+            to: equals?.to ?? type?.to ?? first.to
           });
         } else {
-          type = this.parseType(segment, 2);
-          const equals = segment[this.typeEndIndex];
-          if (equals?.text !== "=") {
+          const firstInitializer = segment[equalsIndex + 1];
+          const lastInitializer = segment[segment.length - 1];
+          if (!firstInitializer) {
             localDiagnostics.push({
-              code: "expected-declaration",
-              message: "Expected '=' after declaration type",
-              from: equals?.from ?? type?.to ?? colon.to,
-              to: equals?.to ?? type?.to ?? colon.to
+              code: "invalid-initializer",
+              message: "Expected an initializer expression after '='",
+              from: equals.to,
+              to: equals.to
             });
           } else {
-            const firstInitializer = segment[this.typeEndIndex + 1];
-            const lastInitializer = segment[segment.length - 1];
-            if (!firstInitializer) {
-              localDiagnostics.push({
-                code: "invalid-initializer",
-                message: "Expected an initializer expression after '='",
-                from: equals.to,
-                to: equals.to
-              });
-            } else {
-              initializerSpan = {
-                from: firstInitializer.from,
-                to: lastInitializer.to
-              };
-              try {
-                initializer = shiftExpression(
-                  parseExpression(
-                    blankComments(
-                      this.source.slice(
-                        initializerSpan.from,
-                        initializerSpan.to
-                      )
-                    ),
-                    this.isUnit ?? (() => false)
+            initializerSpan = {
+              from: firstInitializer.from,
+              to: lastInitializer.to
+            };
+            try {
+              initializer = shiftExpression(
+                parseExpression(
+                  blankComments(
+                    this.source.slice(initializerSpan.from, initializerSpan.to)
                   ),
-                  initializerSpan.from
-                );
-              } catch (error) {
-                if (error instanceof ExpressionSyntaxError) {
-                  localDiagnostics.push({
-                    code: "invalid-initializer",
-                    message: error.message,
-                    from: initializerSpan.from + error.offset,
-                    to: initializerSpan.from + (error.endOffset ?? error.offset)
-                  });
-                } else {
-                  throw error;
-                }
+                  this.isUnit ?? (() => false)
+                ),
+                initializerSpan.from
+              );
+            } catch (error) {
+              if (error instanceof ExpressionSyntaxError) {
+                localDiagnostics.push({
+                  code: "invalid-initializer",
+                  message: error.message,
+                  from: initializerSpan.from + error.offset,
+                  to: initializerSpan.from + (error.endOffset ?? error.offset)
+                });
+              } else {
+                throw error;
               }
             }
           }
@@ -554,8 +553,7 @@ class DeclarationParser {
       namespace,
       from: start,
       to: end,
-      eligible:
-        localDiagnostics.length === 0 && Boolean(name && type && initializer),
+      eligible: localDiagnostics.length === 0 && Boolean(name && initializer),
       diagnostics: localDiagnostics
     };
   }
@@ -626,7 +624,7 @@ class DeclarationParser {
 }
 
 /**
- * Parses a declaration document. Grammar: `name: Type = expression;`, where
+ * Parses a declaration document. Grammar: `name[: Type] = expression;`, where
  * `Type` is an identifier or `Quantity("unit expression")`. Namespaces use
  * `namespace name { declarations }`. Comments use the line or block form.
  * Invalid declarations recover at the next semicolon or namespace close.
@@ -652,6 +650,79 @@ export function parseDeclarationDocument(
   );
   const declarations = parser.parse();
   return { declarations, diagnostics: parser.diagnostics };
+}
+
+const dimensionTypes: [string, ScalarDimension][] = [
+  ["Number", {}],
+  ["Length", { meter: 1 }],
+  ["LinVel", { meter: 1, second: -1 }],
+  ["LinAcc", { meter: 1, second: -2 }],
+  ["Angle", { radian: 1 }],
+  ["AngVel", { radian: 1, second: -1 }],
+  ["AngAcc", { radian: 1, second: -2 }],
+  ["Time", { second: 1 }],
+  ["Mass", { kilogram: 1 }],
+  ["Torque", { kilogram: 1, meter: 2, second: -2 }],
+  ["MoI", { kilogram: 1, meter: 2 }],
+  ["Current", { ampere: 1 }],
+  ["KT", { kilogram: 1, meter: 2, second: -2, ampere: -1 }],
+  ["KV", { kilogram: 1, meter: 2, second: -2, ampere: -1, radian: -1 }]
+];
+
+/** Returns hints from the catalog for this exact published document. */
+export function declarationTypeInlayHints(
+  source: string,
+  catalog: ExpressionCatalog
+): { position: number; label: string }[] {
+  const parsed = parseDeclarationDocument(source, {
+    isUnit: (name) => Object.hasOwn(catalog.units, name)
+  });
+  const hints: { position: number; label: string }[] = [];
+  const visit = (nodes: DeclarationNode[]) => {
+    for (const node of nodes) {
+      if (node.kind === "namespace") {
+        visit(node.declarations);
+      } else if (node.eligible && node.name && !node.type) {
+        const path = [...node.namespace, node.name].join(".");
+        const type = Object.hasOwn(catalog.variables, path)
+          ? catalog.variables[path]
+          : undefined;
+        if (!type) continue;
+        let label = type.name;
+        if (type.name === "Quantity" && type.dimension) {
+          const inferredDimension = type.dimension;
+          const known = dimensionTypes.find(([, dimension]) =>
+            dimensionsEqual(dimension, inferredDimension)
+          );
+          if (known) {
+            label = known[0];
+          } else {
+            const units: Record<string, string> = {
+              meter: "m",
+              kilogram: "kg",
+              second: "s",
+              ampere: "A",
+              kelvin: "K",
+              mole: "mol",
+              candela: "cd",
+              radian: "rad"
+            };
+            const dimension = Object.entries(inferredDimension)
+              .filter(([, exponent]) => exponent !== 0)
+              .map(
+                ([unit, exponent]) =>
+                  `${units[unit] ?? unit}${exponent === 1 ? "" : `^${exponent}`}`
+              )
+              .join("*");
+            label = `Quantity("${dimension}")`;
+          }
+        }
+        hints.push({ position: node.from + node.name.length, label });
+      }
+    }
+  };
+  visit(parsed.declarations);
+  return hints;
 }
 
 /** A completion request with UTF-16 offsets into a declaration document. */
@@ -850,19 +921,24 @@ export function completeDeclarationDocument(
   if (equals && cursor >= equals.to) {
     const start = equals.to;
     const variables = { ...catalog.variables };
+    for (const name of owners.keys()) delete variables[name];
     for (const [name, declaration] of owners) {
-      delete variables[name];
-      if (
-        declaration.from < (first?.from ?? cursor) &&
-        declaration.eligible &&
-        declaration.type
-      ) {
+      if (declaration.from < (first?.from ?? cursor) && declaration.eligible) {
         const type = declaration.type;
-        if (type.kind === "quantity") {
+        if (!type && declaration.initializer) {
+          const inferred = inferType(declaration.initializer, {
+            ...catalog,
+            variables
+          });
+          if (inferred) variables[name] = inferred;
+        } else if (type?.kind === "quantity") {
           variables[name] = { name: "Quantity" };
-        } else if (Object.hasOwn(catalog.types, type.name)) {
+        } else if (type && Object.hasOwn(catalog.types, type.name)) {
           variables[name] = catalog.types[type.name];
-        } else if (declarationTypeNames.some((name) => name === type.name)) {
+        } else if (
+          type &&
+          declarationTypeNames.some((name) => name === type.name)
+        ) {
           variables[name] = { name: type.name };
         }
       }

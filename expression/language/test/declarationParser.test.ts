@@ -11,6 +11,32 @@ function typed(node: TypeDeclaration) {
   return node.type;
 }
 
+test("parses inferred declarations and recovers after missing semicolons", () => {
+  const source = `// 😀
+width = 2 m;
+namespace robot { origin = Pose(width, 0 m); }
+broken = 3 m
+next = 4 m;
+typed: Length = 5 m;`;
+  const result = parseDeclarationDocument(source);
+  const width = result.declarations[0] as TypeDeclaration;
+  const robot = result.declarations[1] as DeclarationNamespace;
+  assert.equal(width.eligible, true);
+  assert.equal(width.type, undefined);
+  assert.equal(
+    source.slice(width.from, width.from + width.name!.length),
+    "width"
+  );
+  assert.equal((robot.declarations[0] as TypeDeclaration).eligible, true);
+  assert.equal((result.declarations[2] as TypeDeclaration).eligible, false);
+  assert.equal((result.declarations[3] as TypeDeclaration).eligible, true);
+  assert.equal((result.declarations[4] as TypeDeclaration).eligible, true);
+  assert.equal(result.diagnostics[0].code, "missing-semicolon");
+  const comparison = parseDeclarationDocument("result = first == second;");
+  assert.equal(comparison.declarations.length, 1);
+  assert.equal((comparison.declarations[0] as TypeDeclaration).eligible, true);
+});
+
 test("parses multiline declarations, built-in types, and geometry names", () => {
   const source = `speed: LinVel = 3 m / s;
 pose: Pose = Pose(1 m, 2 m, 0 rad);
