@@ -1,190 +1,78 @@
-Choreo finds the [mathematically optimal](https://en.wikipedia.org/wiki/Mathematical_optimization) trajectory that passes through your waypoints, subject to your drivetrain's constraints. It also allows fine-grained customization while still maintaining concrete stability. This allows for smoother paths and better odometry.
+# Editing paths
+
+Choreo generates trajectories through waypoints while respecting the robot
+configuration and path constraints.
 
 ## Waypoints
 
-![pose, translation, and empty waypoints](../media/waypoint-types.png)
+Select a waypoint tool in the top toolbar, then click the field to add that
+kind of waypoint. Select a waypoint to edit its Pose expression.
+The fixed 2026 field uses its center as the origin: +x points toward the blue
+wall and +y is left when facing +x. Pose expressions can refer to values in the
+variables document. Use the geometry handles to edit supported expressions;
+shared references may be locked.
+Use the **Variables** icon beside the field view controls to open the variables
+document on the right; the evaluated robot configuration remains available in
+Document Settings. Missing
+or invalid required robot configuration declarations are reported above the
+variables editor. Document Settings also has Controls and Code Generation tabs.
 
-Waypoints are an ordered position that you'd like to hit on your path. There are multiple types of waypoints based on what you'd like to constrain in your path.
+Drag a waypoint's center or heading handle to select and move it in one
+gesture. The waypoint panel selects which components are fixed: pose, translation,
+heading, or neither. Unfixed components provide an initial guess for the
+optimizer. Drag waypoints in the sidebar to reorder them, or focus a waypoint
+row and use Space, the arrow keys, and Space to move it with the keyboard. Use
+the delete icon to remove a waypoint.
 
-To add a waypoint, select the type of waypoint from the waypoints navbar on the top to get started, then click on the field where you want it. Your waypoints will show up on the sidebar. A yellow dot represents the currently selected waypoint, green for the starting waypoint, and red for the ending waypoint.
-
-To change the type of an existing waypoint, use the options on the waypoint configuration panel, under the X, Y, and θ.
-
-!!! tip
-    Use the keys `1`, `2`, and `3` to select the pose, translation, and empty waypoints for adding.
-
-![waypoints navbar](../media/waypoints+navbar.png)
-
-### Pose Waypoints
-
-Pose Waypoint is the first button on the waypoints navbar and consists of a translation **and** a rotation. This signifies that at this waypoint, the robot's translation and heading exactly match the waypoint.
-
-Drag the little triangle to change the heading. The robot faces in the direction the triangle is pointing.
-
-- **X and Y**: position from the bottom left corner of the field (origin)
-- **θ**: Robot heading, with 0 to the right (towards the positive field X)
-
-### Translation Waypoints
-
-Translation Waypoint is the second button on the waypoints navbar and consists of a translation but not a rotation. Use this waypoint if the robot's heading is driven by a different constraint, or if it should be left up to the optimizer.
-
-- **X and Y**: position from the origin
-- **θ**: Not used, but shows the heading as if the waypoint was a Pose Waypoint.
-
-### Empty Waypoint
-
-Empty Waypoint is the third button on the waypoints navbar. It does not directly constrain translation or rotation. However, other constraints such as Keep-In or Point-At can apply to it. It is also used to form the initial shape of the path around obstacles.
-
-- **X and Y**: position from the origin
-- **θ**: Not used, but shows the heading as if the waypoint was a Pose Waypoint.
-
-!!! note
-    Empty waypoints cannot be the endpoint of a path.
-
-### Waypoint Configuration Panel
-
-![Waypoint Configuration Panel](../media/waypoint_config_panel.png)
-
-This panel appears in the top left corner of the field when a waypoint is selected.
-
-The checkbox next to the "Samples" input enables an override for the number of samples between this waypoint and the next.
-
-The "Split" checkbox splits the path at this waypoint. Split sections can be accessed individually in ChoreoLib.
-
-The waypoint type selector changes the type of this waypoint.
-
-!!! tip
-    Use `Shift+1`, `Shift+2`, `Shift+3` to change the type of the currently selected waypoint.
+The Intervals override controls the number of intervals between a waypoint and
+the next; ten intervals produce eleven samples including the endpoints. With
+the override off, the displayed count comes from the last generated output and
+is blank until that segment has been generated. The saved manual value is
+preserved when switching between modes. Split
+divides the trajectory without requiring the robot to stop. Use a Stop Point
+constraint to require a stop.
 
 ## Constraints
 
-Constraints are limitations that the optimizer needs to respect while generating a path.
+Select a constraint tool in the top toolbar and click a waypoint to place it.
+Click the midpoint of a segment to place a range constraint. The available tools
+are Stop Point, Point At, Heading, Max Linear Velocity, Max Linear
+Acceleration, and Max Angular Velocity. Use the sidebar toggle to enable or
+disable a constraint; select it to edit its waypoint scope and expressions. A Point At target is a
+field-relative Translation; its heading is a robot-relative Rotation. Use the
+scope slider to choose waypoint endpoints, or Start and End to follow the
+current first and last waypoints.
+The selected constraint's range appears on the field. Point At targets and
+supported heading expressions can be edited with geometry handles; components
+that depend on shared values may be locked.
 
-These are applied in addition to the waypoints, and can sometimes conflict with the waypoints or each other. In some cases, Choreo will detect conflicts and fail generation early with a warning.
+## Event markers
 
-### Scopes
+Select the **Event Marker** tool and click a waypoint to place a marker. Select
+it in the sidebar to edit its name, enabled state, waypoint anchor, and time
+offset. Markers do not contain command bindings.
+Their names and resolved times are available to ChoreoLib.
 
-Different constraints can be applied in different scopes or ranges of the trajectory.
+Marker timing uses the anchor's time from the last generated trajectory plus
+the offset. Offset changes do not require regeneration. Disabled markers and
+markers outside the trajectory are omitted from the field and timeline
+preview. Invalid offsets retain the last valid value for preview when one is
+available, with a warning.
 
-#### Waypoint Scope
+## Generating and viewing
 
-Applies this constraint at the selected waypoint.
+At least two waypoints and a valid variables document and robot configuration
+are required to generate a trajectory. Use **Generate** to generate the active
+path or cancel its running generation. The Paths toolbar can generate every
+eligible path or only those with outdated output; its cancel button stops the
+current batch. Existing output remains visible when inputs change, with its
+freshness indicated.
 
-#### Segment Scope
-
-Applies this constraint to the range of the trajectory between two waypoints, including the end waypoints.
-
-#### Waypoint + Segment Scope
-
-Some constraints can be applied to both individual waypoints and segments.
-
-#### Targets
-The endpoints of any given scope can be tied to a particular waypoint (and follow that waypoint as it's reordered), the first waypoint in the path, or the last waypoint in the path.
-
-### List of Constraints
-
-![Constraint navbar](../media/constraint_navbar.png)
-From left to right:
-
-1. **Stop Point** (Waypoint): Constrains linear and angular velocity to 0 at the waypoint.
-2. **Max Velocity** (Both): Limits the maximum chassis velocity throughout the scope.
-    * Max Velocity equal to 0 on a segment will cause a generation failure.
-3. **Max Acceleration** (Both): Limits the maximum chassis acceleration throughout the scope.
-4. **Max Angular Velocity** (Both): Limits the maximum chassis angular velocity throughout the scope.
-    * Max Angular Velocity equal to 0 with multiple Pose waypoints in the scope will fail with a warning, even if the Pose headings are identical
-    * Max Angular Velocity equal to 0 with one Pose waypoint and some Translation or Empty waypoints can be used instead.
-
-The following 5 constraints all have draggable shapes on the field tied to their configuration, which are visible when the constraint is selected in the sidebar. These shapes generally appear in the lower left corner of the field when the constraint is added.
-
-5. **Point At** (Both): Forces the the robot to face its front or back to a given point, within a given tolerance.
-    * When added, a target shape appears at (0,0) and can be moved to the desired facing point.
-    * Any Pose waypoint within the scope of this constraint will fail with a warning.
-6. **Keep In Circle** (Both): Keeps all corners of the bumpers inside the circle.
-    * Be mindful of small regions or waypoints close to the edge of the region, as they can easily cause constraint conflicts.
-7. **Keep In Rectangle** (Both): Keeps all corners of the bumpers inside the rectangle.
-    * A Keep In Rectangle matching the field wall dimensions is added by default on every new path.
-8. **Keep In Lane** (Segment): Keeps the **center** of the robot within a given distance of the line between the two end waypoints.
-    * This is used primarily to make the robot go in a mostly straight line.
-    * If there are intermediate waypoints, the lane still goes straight between the start and end of the constraint range.
-9. **Keep Out Circle** (Both): Keep all portions of the bumper outside of the circle.
-    * See "Keep Out Regions" below.
-
-### Adding Constraints
-
-To add a constraint, select it from the top navbar. Click the waypoint at one end of the constraint's range. For Segment scope constraints, a dashed line will follow your cursor. If you hover over another waypoint, the line will go through all the waypoints in the range. Click the second waypoint to add the constraint.
-
-!!! note
-    If adding a Waypoint + Segment scope constraint to a single waypoint, you will have to click the same waypoint twice.
-
-### Constraint Display
-
-When a constraint is selected in the sidebar, circles and dashed lines will show the range of waypoints under the constraint.
-
-![Display of the scope of a constraint](../media/constraint-scope-line.png)
-
-Some constraints have field points or regions associated with them. When these constraints are selected, the field will display movable points and shapes to define these regions.
-
-### Constraint Configuration Panel
-
-The constraint configuration panel appears in the top left of the field when a constraint is selected.
-
-![Constraint config panel](../media/constraint_config_panel.png)
-
-All constraints will have a scope slider at the top. Use this to change the scope of the constraint.
-
-Below the scope slider are various inputs specific to each constraint. Read the tooltips by hovering over the title of each input to learn more.
-
-## Keep Out Regions
-
-Keep out regions force the robot to avoid a certain area of the field throughout the path. For example, in the 2024 Crescendo game, you might want to avoid crashing into the stage pillars. Keep out constraints define a region instead of a path, and let the optimizer find the best path around the region.
-
-!!! warning
-    Keep Out Regions can cause weird behaviours when generating paths due to known issues with the numerical solver used for Choreo. See the tips below for best results.
-
-!!! tip
-    1. Use empty waypoints to make the initial shape of the path avoid the keep-out-region.
-    2. Drag the empty waypoints farther away from the region. This gives the path more detail and an initial shape that has room to shrink towards the boundary.
-    3. Minimize use of the keep-out region. Don't add every obstacle on the field to every path. If possible, restrict the constraint to only the portion of the trajectory that might collide.
-
-![Keep out constraints](../media/keep_out_circle.png)
-
-## Event Markers
-
-Event Markers are a way to mark timestamps during a path for use in ChoreoLib or PathplannerLib.
-
-![Event Markers and Command Bindings](../media/event-markers.png)
-
-In ChoreoLib, markers can be used with the Java AutoTrajectory API in `AutoTrajectory.atTime(String)` ([Commands v2 Javadoc](/api/choreolib/java-commands2/choreo/auto/AutoTrajectory.html#atTime(java.lang.String)), [Commands v3 Javadoc](/api/choreolib/java-commands3/choreo/commands3/AutoTrajectory.html#atTime(java.lang.String))) and similar.
-
-For teams that use the PathPlannerLib interoperability to follow Choreo paths, Choreo offers event marker support to trigger commands during the path. Though Choreo's process for positioning markers is different than PathPlanner, the process for attaching a command to a marker is very similar.
-
-!!! note
-    Choreo does not support PathPlanner zoned events.
-
-Event markers in Choreo are placed based on time offset before/after a specified waypoint. Add a marker by selecting the event marker on the navbar and clicking on the targeted waypoint. The target can be changed similarly to a constraint.
-
-When the trajectory is (re)generated, the marker will appear at the proper timestamp and be saved to the .traj file.
-
-Changes to the time offset will reflect in the .traj file immediately, relative to the timestamp of the targeted waypoint as of the last generation.
-
-!!! tip You can see the waypoints as they were in the last generation by turning on the "Samples" view layer. You can then turn off "Waypoints" if the current waypoints obstruct the small waypoints from the "Samples" layer.
-![Samples view layer](../media/samples-layer-wpts.png)
-
-Changes to the targeted waypoint will not reflect until trajectory regeneration.
-
-### PathPlanner Interop
-The options for binding commands to markers mirror PathPlanner's functionality. Named commands use the same registry of names that PathPlanner markers use. However, there is currently no autofill menu with the existing command names. Changes to the command reflect immediately in the .traj.
-
-## Generating
-
-You can create paths by chaining waypoints together. Check out [Controls & Shortcuts](./controls-shortcuts.md) for advanced controls. Once you have at least two waypoints, then you can generate a path.
-
-!!! tip
-    You can cancel the path generation by pressing control and clicking the red "X" once it has started.
-
-!!! tip
-    If there is an error generating a path, check to make sure your:
-    1. Waypoints can physically work.
-    2. Config units are correct.
-
-![Generating Path Gif](../media/generating_path.gif)
+Use the playback controls to inspect generated output. The right-side controls
+fit the view to the waypoints and select a path gradient. Playback loops until
+paused. **View layers** controls
+the field, grid, trajectory, samples, waypoints, and a 180-degree rotated
+trajectory preview for the opposite alliance. The Focus layer lets you choose
+which waypoint range to display. The flipped preview does not change the saved
+trajectory. Double-click a path name to rename it; expand its path settings to
+edit the target time step.
