@@ -308,6 +308,14 @@ export function useExpressionAssistance({
     enabled && analysisState && analysisState.provider === provider
       ? analysisState.result
       : null;
+  const analysisPending = Boolean(
+    enabled &&
+    provider &&
+    !analysisError &&
+    (!analysisState ||
+      analysisState.provider !== provider ||
+      analysisState.source !== text)
+  );
   const argumentMismatch =
     analysis?.status !== "valid"
       ? diagnosticCompletion?.argumentDiagnostic
@@ -396,10 +404,12 @@ export function useExpressionAssistance({
     displayCompletion,
     diagnosticCompletion,
     analysis,
+    analysisPending,
     argumentMismatch,
     mismatch,
     selectedDiagnostic,
     diagnostic,
-    showSignature
+    showSignature,
+    analysisError
   };
 }

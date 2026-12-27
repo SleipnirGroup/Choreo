@@ -116,6 +116,7 @@ export function ExpressionField({
       </Tooltip>
       <ExpressionInput
         ariaLabel={label}
+        showPreview={false}
         value={source}
         provider={provider}
         onDraftChange={onDraftChange}

@@ -188,6 +188,7 @@ export default observer(function WaypointEditor({
     <div className={styles.WaypointPanel}>
       <ExpressionInput
         label="Pose"
+        showPreview={false}
         ariaLabel={`Waypoint ${index + 1} pose`}
         value={waypoint.pose.exp}
         provider={provider}

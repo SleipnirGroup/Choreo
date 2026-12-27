@@ -33,6 +33,8 @@ export interface ExpressionInputProps {
   value: string;
   /** Whether editing and assistance are enabled; defaults to true. */
   enabled?: boolean;
+  /** Whether to show the evaluated value preview; defaults to true. */
+  showPreview?: boolean;
   /** Additional CSS class applied to the editable element. */
   inputClassName?: string;
   /** Optional, stable assistance provider for the current editor context. */
@@ -62,6 +64,7 @@ export default function ExpressionInput({
   ariaLabel,
   value,
   enabled = true,
+  showPreview = true,
   inputClassName,
   provider,
   onDraftChange,
@@ -109,11 +112,13 @@ export default function ExpressionInput({
     displayCompletion,
     diagnosticCompletion,
     analysis,
+    analysisPending,
     argumentMismatch,
     mismatch,
     selectedDiagnostic,
     diagnostic,
-    showSignature
+    showSignature,
+    analysisError
   } = useExpressionAssistance({
     text,
     value,
@@ -477,6 +482,21 @@ export default function ExpressionInput({
         {diagnostic && (
           <div id={diagnosticId} className={styles.Diagnostic} role="alert">
             {diagnostic}
+          </div>
+        )}
+        {showPreview && enabled && provider && (
+          <div
+            className={styles.Preview}
+            role="status"
+            aria-label="Expression preview"
+            aria-busy={analysisPending}
+          >
+            {analysisError
+              ? "Preview unavailable."
+              : analysis
+                ? (analysis.preview ?? "Preview unavailable.")
+                : "Evaluating..."}
+            {analysis && analysisPending ? " (updating...)" : ""}
           </div>
         )}
         {assistanceActive && !dismissed && pendingCompletion && (
