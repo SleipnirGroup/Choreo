@@ -1054,19 +1054,6 @@ std::string rename_variable_references(std::string_view source,
 
 void EvaluationContext::set_variables(
     std::vector<VariableDefinition> definitions) {
-  set_variables_impl(std::move(definitions), nullptr, {});
-}
-
-std::size_t EvaluationContext::set_variables_reusing(
-    std::vector<VariableDefinition> definitions,
-    const EvaluationContext& previous, std::span<const unsigned char> changed) {
-  return set_variables_impl(std::move(definitions), &previous, changed);
-}
-
-std::size_t EvaluationContext::set_variables_impl(
-    std::vector<VariableDefinition> definitions,
-    const EvaluationContext* previous_context,
-    std::span<const unsigned char> changed) {
   /// Stage the replacement so invalid definitions cannot partially update the
   /// context.
   std::map<std::string, std::size_t> indices;
@@ -1132,20 +1119,6 @@ std::size_t EvaluationContext::set_variables_impl(
   if (order.size() != definitions.size()) {
     throw std::invalid_argument("cyclic variable dependency");
   }
-  std::vector<unsigned char> affected(definitions.size(), 1);
-  if (previous_context) {
-    if (changed.size() != definitions.size() || !previous_context->m_impl) {
-      throw std::invalid_argument("invalid incremental evaluation state");
-    }
-    affected.assign(changed.begin(), changed.end());
-    for (auto index : order) {
-      if (affected[index]) {
-        for (auto dependent : dependents[index]) {
-          affected[dependent] = 1;
-        }
-      }
-    }
-  }
 
   static const detail::Variables empty_variables;
   const auto& old_variables = m_impl ? m_impl->variables : empty_variables;
@@ -1157,10 +1130,6 @@ std::size_t EvaluationContext::set_variables_impl(
       replacement->variables.emplace(name, record);
       declared_variables.insert(name);
     }
-  }
-  if (definitions.empty() && replacement->variables.empty()) {
-    m_impl = std::move(replacement);
-    return 0;
   }
   std::map<std::string, std::shared_ptr<detail::NamespaceValues>> namespaces;
   std::function<void(const std::string&)> ensure_namespace;
@@ -1201,105 +1170,70 @@ std::size_t EvaluationContext::set_variables_impl(
 
   /// Build namespaces and values in temporary storage; publish only after all
   /// checks pass.
-  const auto evaluate_definitions = [&](chaiscript::ChaiScript& evaluator) {
-    for (auto index : order) {
-      const auto& definition = definitions[index];
+  chaiscript::ChaiScript evaluator{{},
+                                   {},
+                                   {chaiscript::Options::No_Load_Modules,
+                                    chaiscript::Options::No_External_Scripts},
+                                   {chaiscript::Library_Options::No_IO}};
+  detail::configure_engine(evaluator, replacement->variables);
+  for (auto index : order) {
+    const auto& definition = definitions[index];
+    try {
       auto qualified_name =
           definition.namespace_path.empty()
               ? definition.name
               : definition.namespace_path + "." + definition.name;
-      if (previous_context && !affected[index]) {
-        const auto* cached = find_variable_record(
-            previous_context->m_impl->variables, qualified_name);
-        if (!cached || cached->id.empty()) {
-          throw std::logic_error("missing incremental evaluation value");
-        }
-        detail::Variables* destination = &replacement->variables;
-        if (!definition.namespace_path.empty()) {
-          destination = &namespaces.at(definition.namespace_path)->members;
-        }
-        detail::store_variable(*destination, definition.name, cached->value,
-                               nullptr, definition.id, definition.expression,
-                               !definition.namespace_path.empty());
-        continue;
-      }
+      validate_expression(*expressions[index], replacement->variables,
+                          namespace_paths, declared_variables);
+      detail::configure_globals(evaluator, replacement->variables);
+      chaiscript::Boxed_Value boxed;
       try {
-        validate_expression(*expressions[index], replacement->variables,
-                            namespace_paths, declared_variables);
-        detail::configure_globals(evaluator, replacement->variables);
-        chaiscript::Boxed_Value boxed;
-        try {
-          boxed = evaluate_ast(evaluator, *expressions[index]);
-        } catch (const chaiscript::exception::eval_error& error) {
-          throw syntax_error(error);
+        boxed = evaluate_ast(evaluator, *expressions[index]);
+      } catch (const chaiscript::exception::eval_error& error) {
+        throw syntax_error(error);
+      }
+      auto value = unbox_variable_value(evaluator, boxed, qualified_name);
+      const auto actual_type = detail::get_declared_type(value);
+      if (definition.expected_type) {
+        const auto expected_type =
+            static_cast<detail::VariableType>(*definition.expected_type);
+        if (expected_type != actual_type.type) {
+          throw std::invalid_argument(
+              "variable type does not match its persisted declaration: " +
+              qualified_name);
         }
-        auto value = unbox_variable_value(evaluator, boxed, qualified_name);
-        const auto actual_type = detail::get_declared_type(value);
-        if (definition.expected_type) {
-          const auto expected_type =
-              static_cast<detail::VariableType>(*definition.expected_type);
-          if (expected_type != actual_type.type) {
+        if (expected_type == detail::VariableType::quantity) {
+          if (!definition.expected_dimension ||
+              definition.expected_dimension->base_units() !=
+                  actual_type.dimension.base_units()) {
             throw std::invalid_argument(
-                "variable type does not match its persisted declaration: " +
-                qualified_name);
-          }
-          if (expected_type == detail::VariableType::quantity) {
-            if (!definition.expected_dimension ||
-                definition.expected_dimension->base_units() !=
-                    actual_type.dimension.base_units()) {
-              throw std::invalid_argument(
-                  "variable dimension does not match its persisted "
-                  "declaration: " +
-                  qualified_name);
-            }
-          } else if (definition.expected_dimension) {
-            throw std::invalid_argument(
-                "geometry variable cannot declare a scalar dimension: " +
+                "variable dimension does not match its persisted "
+                "declaration: " +
                 qualified_name);
           }
         } else if (definition.expected_dimension) {
           throw std::invalid_argument(
-              "variable dimension requires a declared quantity type: " +
+              "geometry variable cannot declare a scalar dimension: " +
               qualified_name);
         }
-        const auto* previous =
-            find_variable_by_id(old_variables, definition.id);
-        detail::Variables* destination = &replacement->variables;
-        if (!definition.namespace_path.empty()) {
-          destination = &namespaces.at(definition.namespace_path)->members;
-        }
-        detail::store_variable(*destination, definition.name, std::move(value),
-                               previous, definition.id, definition.expression,
-                               !definition.namespace_path.empty());
-      } catch (const std::logic_error& error) {
-        throw VariableEvaluationError{definition.id, error.what()};
+      } else if (definition.expected_dimension) {
+        throw std::invalid_argument(
+            "variable dimension requires a declared quantity type: " +
+            qualified_name);
       }
+      const auto* previous = find_variable_by_id(old_variables, definition.id);
+      detail::Variables* destination = &replacement->variables;
+      if (!definition.namespace_path.empty()) {
+        destination = &namespaces.at(definition.namespace_path)->members;
+      }
+      detail::store_variable(*destination, definition.name, std::move(value),
+                             previous, definition.id, definition.expression,
+                             !definition.namespace_path.empty());
+    } catch (const std::logic_error& error) {
+      throw VariableEvaluationError{definition.id, error.what()};
     }
-  };
-  if (previous_context) {
-    // The shared interpreter is reset before every use, including after a
-    // failed prior edit, and remains locked while staged globals are installed.
-    std::lock_guard lock(m_engine_cache->mutex);
-    if (!m_engine_cache->cache) {
-      m_engine_cache->cache.emplace();
-    }
-    auto& cache = *m_engine_cache->cache;
-    cache.engine.set_state(cache.initial_state);
-    cache.engine.set_locals(cache.initial_locals);
-    detail::configure_globals(cache.engine, replacement->variables);
-    evaluate_definitions(cache.engine);
-  } else {
-    chaiscript::ChaiScript evaluator{{},
-                                     {},
-                                     {chaiscript::Options::No_Load_Modules,
-                                      chaiscript::Options::No_External_Scripts},
-                                     {chaiscript::Library_Options::No_IO}};
-    detail::configure_engine(evaluator, replacement->variables);
-    evaluate_definitions(evaluator);
   }
   m_impl = std::move(replacement);
-  return static_cast<std::size_t>(
-      std::count(affected.begin(), affected.end(), 0));
 }
 
 std::vector<VariableInfo> EvaluationContext::get_variables() const {
