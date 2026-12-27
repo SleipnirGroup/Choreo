@@ -6,7 +6,6 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
-import choreo.trajectory.SwerveSample;
 import choreo.trajectory.Trajectory;
 import choreo.trajectory.TrajectoryTestHelper;
 import java.util.List;
@@ -22,13 +21,13 @@ import org.wpilib.command3.Command;
 import org.wpilib.command3.Mechanism;
 import org.wpilib.command3.Scheduler;
 import org.wpilib.command3.Trigger;
-import org.wpilib.driverstation.internal.DriverStationBackend;
 import org.wpilib.framework.OpModeRobot;
 import org.wpilib.hardware.hal.HAL;
 import org.wpilib.hardware.hal.OpModeOption;
 import org.wpilib.hardware.hal.RobotMode;
 import org.wpilib.math.geometry.Pose2d;
 import org.wpilib.math.geometry.Rotation2d;
+import org.wpilib.math.trajectory.HolonomicSample;
 import org.wpilib.simulation.DriverStationSim;
 import org.wpilib.simulation.SimHooks;
 
@@ -42,13 +41,12 @@ class AutoRoutineSimTest {
   private static final double TRAJECTORY_SECONDS = 1.0;
   private static final Pose2d START = new Pose2d();
   private static final Pose2d END = new Pose2d(1.0, 0.0, new Rotation2d());
-  private static final Trajectory<SwerveSample> TRAJECTORY =
-      TrajectoryTestHelper.linearTrajectory(
-          "test", START, END, TRAJECTORY_SECONDS, SwerveSample.class);
+  private static final Trajectory<HolonomicSample> TRAJECTORY =
+      TrajectoryTestHelper.linearTrajectory("test", START, END, TRAJECTORY_SECONDS);
 
   /** A robot that runs the default scheduler every loop, like a real Commands v3 robot. */
   public static class TestRobot extends OpModeRobot {
-    final List<SwerveSample> samples = new CopyOnWriteArrayList<>();
+    final List<HolonomicSample> samples = new CopyOnWriteArrayList<>();
     final AtomicReference<Pose2d> odometry = new AtomicReference<>(new Pose2d());
     final AtomicInteger resets = new AtomicInteger();
     final AutoFactory factory =
@@ -58,7 +56,7 @@ class AutoRoutineSimTest {
               resets.incrementAndGet();
               odometry.set(pose);
             },
-            (SwerveSample sample) -> samples.add(sample),
+            (HolonomicSample sample) -> samples.add(sample),
             false,
             new Mechanism() {});
 
@@ -104,9 +102,9 @@ class AutoRoutineSimTest {
       robot.endCompetition();
       robotThread.join();
     }
+    robot.clearOpModes();
     robot.close();
     Scheduler.getDefault().cancelAll();
-    DriverStationBackend.clearOpModes();
     SimHooks.resumeTiming();
   }
 
@@ -185,7 +183,7 @@ class AutoRoutineSimTest {
     assertEquals(1, robot.resets.get(), "odometry resets once, at the start");
     assertFalse(robot.samples.isEmpty(), "the controller received samples");
     var last = robot.samples.getLast();
-    assertEquals(END.getX(), last.x, 0.05, "the trajectory ran to its end");
+    assertEquals(END.getX(), last.pose.getX(), 0.05, "the trajectory ran to its end");
     assertEquals(1, done.get(), "done() fires exactly once");
   }
 
@@ -201,7 +199,7 @@ class AutoRoutineSimTest {
     enable();
     runFor(TRAJECTORY_SECONDS + 0.5);
     assertFalse(robot.samples.isEmpty());
-    assertEquals(END.getX(), robot.samples.getLast().x, 0.05);
+    assertEquals(END.getX(), robot.samples.getLast().pose.getX(), 0.05);
   }
 
   @Test
