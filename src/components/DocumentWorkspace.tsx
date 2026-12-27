@@ -13,10 +13,12 @@ import { ask, open, save } from "@tauri-apps/plugin-dialog";
 import hotkeys from "hotkeys-js";
 import { toast } from "react-toastify";
 import {
+  Abc,
   Add,
   AspectRatio,
   CheckBoxOutlineBlankOutlined,
   CheckBoxOutlined,
+  Clear,
   Close,
   ContentCopy,
   Delete,
@@ -38,6 +40,7 @@ import {
   Route,
   RotateRight,
   Save,
+  Search,
   ScatterPlot,
   Settings,
   ShapeLine,
@@ -642,6 +645,10 @@ const Workspace = observer(function Workspace({
   const [animationTime, setAnimationTime] = useState(0);
   const [saveTime, setSaveTime] = useState<Date>();
   const [expandedPaths, setExpandedPaths] = useState<string[]>([]);
+  const [pathSearch, setPathSearch] = useState("");
+  const [pathSearchRegex, setPathSearchRegex] = useState(false);
+  const [sortPaths, setSortPaths] = useState(false);
+  const resizingSidebar = useRef(false);
   const [hoveredWaypoint, setHoveredWaypoint] = useState<string>();
   const [hoveredConstraint, setHoveredConstraint] = useState<string>();
   const [visibleRanges, setVisibleRanges] = useState<
@@ -706,6 +713,26 @@ const Workspace = observer(function Workspace({
   const sessionRevision = document.sessionRevision;
   const entry = activeId ? document.trajectories.get(activeId) : undefined;
   const trajectory = entry?.document;
+  const query = pathSearch.trim();
+  let searchPattern: RegExp | undefined;
+  let searchError: string | undefined;
+  if (pathSearchRegex && query) {
+    try {
+      searchPattern = new RegExp(pathSearch, "i");
+    } catch (error) {
+      if (!(error instanceof SyntaxError)) throw error;
+      searchError = "Invalid regular expression";
+    }
+  }
+  const visiblePaths = document.contents.trajectories.filter((item) => {
+    if (!query) return true;
+    return searchPattern
+      ? searchPattern.test(item.document.name)
+      : item.document.name.toLowerCase().includes(query.toLowerCase());
+  });
+  if (sortPaths) {
+    visiblePaths.sort((a, b) => a.document.name.localeCompare(b.document.name));
+  }
   const selected = trajectory?.params.waypoints.find(
     (point) => point.uuid === selectedId
   );
@@ -2137,6 +2164,34 @@ const Workspace = observer(function Workspace({
         <div style={{ display: "flex", flex: 1, minHeight: 0 }}>
           <div className={sidebarStyles.Container}>
             <div
+              role="separator"
+              aria-label="Resize sidebar"
+              aria-orientation="vertical"
+              className={sidebarStyles.ResizeHandle}
+              onPointerDown={(event) => {
+                event.preventDefault();
+                resizingSidebar.current = true;
+                event.currentTarget.setPointerCapture(event.pointerId);
+              }}
+              onPointerMove={(event) => {
+                if (!resizingSidebar.current) return;
+                const width = Math.max(260, Math.min(560, event.clientX));
+                window.document.documentElement.style.setProperty(
+                  "--sidebar-width",
+                  `${width}px`
+                );
+              }}
+              onPointerUp={() => {
+                resizingSidebar.current = false;
+              }}
+              onPointerCancel={() => {
+                resizingSidebar.current = false;
+              }}
+              onLostPointerCapture={() => {
+                resizingSidebar.current = false;
+              }}
+            />
+            <div
               style={{
                 height: "var(--top-nav-height)",
                 display: "flex",
@@ -2181,9 +2236,20 @@ const Workspace = observer(function Workspace({
             <Divider />
             <div
               className={sidebarStyles.SidebarHeading}
-              style={{ gridTemplateColumns: "auto repeat(4, 33.6px)" }}
+              style={{ gridTemplateColumns: "auto repeat(5, 33.6px)" }}
             >
               PATHS
+              <Tooltip title="Sort by Alphabetical Order">
+                <IconButton
+                  aria-label="Sort paths alphabetically"
+                  aria-pressed={sortPaths}
+                  size="small"
+                  color={sortPaths ? "primary" : "default"}
+                  onClick={() => setSortPaths((current) => !current)}
+                >
+                  <Abc />
+                </IconButton>
+              </Tooltip>
               <Tooltip title={bulkRunning ? "Cancel Batch" : "Generate All"}>
                 <span>
                   <IconButton
@@ -2251,8 +2317,61 @@ const Workspace = observer(function Workspace({
               </IconButton>
             </div>
             <Divider />
-            <div className={sidebarStyles.Sidebar} style={{ maxHeight: 300 }}>
-              {document.contents.trajectories.map((item) => (
+            <TextField
+              size="small"
+              placeholder="Search paths..."
+              value={pathSearch}
+              error={!!searchError}
+              helperText={searchError}
+              onChange={(event) => setPathSearch(event.target.value)}
+              slotProps={{
+                htmlInput: { "aria-label": "Search paths" },
+                input: {
+                  startAdornment: <Search sx={{ color: "gray", mr: 0.5 }} />,
+                  endAdornment: (
+                    <>
+                      <Tooltip
+                        title={
+                          pathSearchRegex
+                            ? "Disable regex search"
+                            : "Enable regex search"
+                        }
+                      >
+                        <IconButton
+                          aria-label="Regex search"
+                          aria-pressed={pathSearchRegex}
+                          size="small"
+                          color={pathSearchRegex ? "primary" : "default"}
+                          onClick={() =>
+                            setPathSearchRegex((current) => !current)
+                          }
+                        >
+                          Re
+                        </IconButton>
+                      </Tooltip>
+                      {pathSearch && (
+                        <IconButton
+                          aria-label="Clear path search"
+                          size="small"
+                          onClick={() => setPathSearch("")}
+                        >
+                          <Clear />
+                        </IconButton>
+                      )}
+                    </>
+                  )
+                }
+              }}
+              sx={{ margin: "8px" }}
+            />
+            <Divider />
+            <div
+              role="region"
+              aria-label="Paths"
+              className={sidebarStyles.Sidebar}
+              style={{ maxHeight: 300 }}
+            >
+              {visiblePaths.map((item) => (
                 <Fragment key={item.document.uuid}>
                   <div
                     className={`${sidebarStyles.SidebarItem} ${activeId === item.document.uuid ? sidebarStyles.Selected : ""}`}

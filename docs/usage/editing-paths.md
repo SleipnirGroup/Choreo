@@ -3,6 +3,10 @@
 Choreo generates trajectories through waypoints while respecting the robot
 configuration and path constraints.
 
+Use the Paths search to filter names, optionally with a regular expression.
+The alphabetical sort button changes the displayed order without changing the
+project. Drag the sidebar's right edge to resize it.
+
 ## Waypoints
 
 Select a waypoint tool in the top toolbar, then click the field to add that

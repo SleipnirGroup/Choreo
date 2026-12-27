@@ -65,6 +65,56 @@ async function addWaypoints(page: Page, count: number) {
   return field;
 }
 
+test("filters and sorts paths without changing project order", async ({
+  page
+}) => {
+  await mount(page);
+  await page.getByRole("button", { name: "Add Path" }).click();
+  await page.getByRole("button", { name: "Add Path" }).click();
+  await page.getByRole("button", { name: "Rename NewPath3" }).click();
+  const name = page.getByRole("textbox", { name: "Path name" });
+  await name.fill("Alpha");
+  await name.press("Enter");
+
+  const paths = page.getByRole("region", { name: "Paths" });
+  const names = paths.getByRole("button", {
+    name: /^(NewPath|NewPath2|Alpha)$/
+  });
+  await expect(names).toHaveText(["NewPath", "NewPath2", "Alpha"]);
+  await page.getByRole("button", { name: "Sort paths alphabetically" }).click();
+  await expect(names).toHaveText(["Alpha", "NewPath", "NewPath2"]);
+
+  const search = page.getByRole("textbox", { name: "Search paths" });
+  await search.fill("path2");
+  await expect(names).toHaveText(["NewPath2"]);
+  await page.getByRole("button", { name: "Regex search" }).click();
+  await search.fill("^(Alpha|NewPath)$");
+  await expect(names).toHaveText(["Alpha", "NewPath"]);
+  await search.fill("[");
+  await expect(page.getByText("Invalid regular expression")).toBeVisible();
+  await page.getByRole("button", { name: "Clear path search" }).click();
+  await page.getByRole("button", { name: "Sort paths alphabetically" }).click();
+  await expect(names).toHaveText(["NewPath", "NewPath2", "Alpha"]);
+});
+
+test("resizes the sidebar within its supported bounds", async ({ page }) => {
+  await mount(page);
+  const handle = page.getByRole("separator", { name: "Resize sidebar" });
+  const bounds = await handle.boundingBox();
+  if (!bounds) throw new Error("Missing sidebar resize handle");
+  await page.mouse.move(bounds.x + bounds.width / 2, bounds.y + 20);
+  await page.mouse.down();
+  await page.mouse.move(450, bounds.y + 20);
+  await page.mouse.up();
+  await expect
+    .poll(() =>
+      page.evaluate(() =>
+        document.documentElement.style.getPropertyValue("--sidebar-width")
+      )
+    )
+    .toBe("450px");
+});
+
 test("expression inputs show an underline without value previews", async ({
   page
 }) => {
