@@ -434,21 +434,22 @@ void DifferentialTrajectoryGenerator::sgmt_keep_out_circle(size_t from_index,
 
 void DifferentialTrajectoryGenerator::add_callback(
     rust::Fn<void(DifferentialTrajectory, int64_t)> callback) {
-  path_builder.add_callback([=](const trajopt::DifferentialSolution& solution,
-                                int64_t handle) {
-    trajopt::DifferentialTrajectory cpp_trajectory{solution};
+  path_builder.add_callback(
+      [=](const trajopt::DifferentialSolution& solution, int64_t handle) {
+        trajopt::DifferentialTrajectory cpp_trajectory{solution};
 
-    rust::Vec<DifferentialTrajectorySample> rust_samples;
-    for (const auto& cpp_sample : cpp_trajectory.samples) {
-      rust_samples.push_back(DifferentialTrajectorySample{
-          cpp_sample.timestamp, cpp_sample.x, cpp_sample.y, cpp_sample.heading,
-          cpp_sample.velocity_l, cpp_sample.velocity_r,
-          cpp_sample.angular_velocity, cpp_sample.acceleration_l,
-          cpp_sample.acceleration_r, cpp_sample.force_l, cpp_sample.force_r});
-    }
+        rust::Vec<DifferentialTrajectorySample> rust_samples;
+        for (const auto& cpp_sample : cpp_trajectory.samples) {
+          rust_samples.push_back(DifferentialTrajectorySample{
+              cpp_sample.timestamp, cpp_sample.x, cpp_sample.y,
+              cpp_sample.heading, cpp_sample.velocity_l, cpp_sample.velocity_r,
+              cpp_sample.angular_velocity, cpp_sample.acceleration_l,
+              cpp_sample.acceleration_r, cpp_sample.angular_acceleration,
+              cpp_sample.force_l, cpp_sample.force_r});
+        }
 
-    callback(DifferentialTrajectory{rust_samples}, handle);
-  });
+        callback(DifferentialTrajectory{rust_samples}, handle);
+      });
 }
 
 DifferentialTrajectory DifferentialTrajectoryGenerator::generate(
@@ -463,7 +464,8 @@ DifferentialTrajectory DifferentialTrajectoryGenerator::generate(
           cpp_sample.timestamp, cpp_sample.x, cpp_sample.y, cpp_sample.heading,
           cpp_sample.velocity_l, cpp_sample.velocity_r,
           cpp_sample.angular_velocity, cpp_sample.acceleration_l,
-          cpp_sample.acceleration_r, cpp_sample.force_l, cpp_sample.force_r});
+          cpp_sample.acceleration_r, cpp_sample.angular_acceleration,
+          cpp_sample.force_l, cpp_sample.force_r});
     }
 
     return DifferentialTrajectory{std::move(rust_samples)};
