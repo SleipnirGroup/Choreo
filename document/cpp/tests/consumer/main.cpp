@@ -13,7 +13,6 @@
 
 #if defined(CHOREO_CONSUMER_APP)
 #include "choreo/document/document_store.hpp"
-#include "choreo/document/evaluation.hpp"
 #endif
 
 int main() {
@@ -48,13 +47,7 @@ int main() {
 #endif
   try {
 #if defined(CHOREO_CONSUMER_APP)
-    const auto materialized = choreo::document::evaluation::MaterializeContent(
-        choreo::document::Document{});
-    if (materialized.project.config) {
-      return 1;
-    }
-    choreo::document::session::DocumentStore store{
-        choreo::document::Document{}};
+    choreo::document::DocumentStore store{choreo::document::Document{}};
 #else
     wpi::util::json::parse_or_throw("{}").get<choreo::document::Trajectory>();
 #endif
