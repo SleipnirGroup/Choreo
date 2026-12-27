@@ -30,6 +30,8 @@ class ExpressionService {
   explicit ExpressionService(EvaluationContext context = {});
   void SetContext(EvaluationContext context);
   void SetDeclaredVariables(DeclaredVariables variables);
+  // Returns an independent snapshot after initialization and before shutdown.
+  EvaluationContext SnapshotContext() const;
   ExpressionAnalysis Analyze(std::string_view expression) const;
   void Receive(std::string_view message, const Sender& send);
 

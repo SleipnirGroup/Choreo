@@ -309,28 +309,38 @@ GeometryNodes find_geometry_nodes(
       }
     }
   };
-  const auto& root = roots[0].get();
-  switch (type) {
+  const auto* root = &roots[0].get();
+  auto geometry_type = type;
+  if (type == VariableType::polygon) {
+    const auto args = geometry_call(*root, "Polygon");
+    if (args.size() == 1) {
+      root = &args[0].get();
+      geometry_type = VariableType::rectangle;
+    }
+  }
+  switch (geometry_type) {
     case VariableType::pose:
-      pose(root, "Pose", "");
+      pose(*root, "Pose", "");
       break;
     case VariableType::translation:
-      translation(root, "");
+      translation(*root, "");
       break;
     case VariableType::rotation:
-      rotation(root, "heading");
+      rotation(*root, "heading");
       break;
     case VariableType::transform:
-      pose(root, "Transform", "");
+      pose(*root, "Transform", "");
       break;
     case VariableType::rectangle:
     case VariableType::ellipse: {
       const auto args = geometry_call(
-          root, type == VariableType::rectangle ? "Rectangle" : "Ellipse");
+          *root,
+          geometry_type == VariableType::rectangle ? "Rectangle" : "Ellipse");
       const auto scalar_first =
           !args.empty() &&
           node_type(args[0].get()).type == VariableType::quantity;
-      if (type == VariableType::ellipse && args.size() == 3 && scalar_first) {
+      if (geometry_type == VariableType::ellipse && args.size() == 3 &&
+          scalar_first) {
         add("center.x", args[0].get());
         add("center.y", args[1].get());
         add("radius", args[2].get());
@@ -338,10 +348,14 @@ GeometryNodes find_geometry_nodes(
         pose(args[0].get(), "Pose", "center.");
         add("size.x", args[1].get());
         add("size.y", args[2].get());
-      } else if (type == VariableType::rectangle && args.size() == 2) {
+      } else if (geometry_type == VariableType::rectangle && args.size() == 2 &&
+                 scalar_first) {
+        add("size.x", args[0].get());
+        add("size.y", args[1].get());
+      } else if (geometry_type == VariableType::rectangle && args.size() == 2) {
         pose(args[0].get(), "Pose", "corner.0.");
         translation(args[1].get(), "corner.1.");
-      } else if (type == VariableType::ellipse && args.size() == 2) {
+      } else if (geometry_type == VariableType::ellipse && args.size() == 2) {
         translation(args[0].get(), "center.");
         add("radius", args[1].get());
       } else if (args.size() == 4) {
@@ -359,7 +373,7 @@ GeometryNodes find_geometry_nodes(
       break;
     }
     case VariableType::polygon: {
-      const auto regular = find_regular_polygon_call(root);
+      const auto regular = find_regular_polygon_call(*root);
       if (!regular.arguments.empty()) {
         if (regular.scalar_center) {
           add("center.x", regular.arguments[0].get());
@@ -445,6 +459,26 @@ EvaluationContext::analyze_geometry_handles(std::string_view source) const {
       add(prefix + "y", value.Y().value());
       add(prefix + "heading", value.Rotation().Radians().value());
     };
+    auto add_rectangle = [&](const Rectangle& rectangle,
+                             const chaiscript::AST_Node& root) {
+      add_pose(rectangle.Center(), "center.");
+      add("size.x", rectangle.XWidth().value());
+      add("size.y", rectangle.YWidth().value());
+      const auto args = geometry_call(root, "Rectangle");
+      const auto source_of = [&](const chaiscript::AST_Node& node) {
+        const auto span = tree.span(node);
+        return std::string_view{tree.print()}.substr(span.begin,
+                                                     span.end - span.begin);
+      };
+      if (args.size() == 2 &&
+          analyze(source_of(args[0].get())).type == VariableType::pose) {
+        result.representation = GeometryRepresentation::rectangle_corners;
+        add_pose(evaluate_pose(source_of(args[0].get())), "corner.0.");
+        const auto opposite = evaluate_translation(source_of(args[1].get()));
+        add("corner.1.x", opposite.X().value());
+        add("corner.1.y", opposite.Y().value());
+      }
+    };
     const auto& value = std::get<VariableValue>(*analyzed.value);
     switch (*analyzed.type) {
       case VariableType::pose:
@@ -467,27 +501,8 @@ EvaluationContext::analyze_geometry_handles(std::string_view source) const {
         break;
       }
       case VariableType::rectangle: {
-        const auto& v = std::get<Rectangle>(value);
-        add_pose(v.Center(), "center.");
-        add("size.x", v.XWidth().value());
-        add("size.y", v.YWidth().value());
         const auto roots = tree.root().get_children();
-        const auto args =
-            roots.size() == 1
-                ? geometry_call(roots[0].get(), "Rectangle")
-                : std::vector<std::reference_wrapper<chaiscript::AST_Node>>{};
-        if (args.size() == 2) {
-          result.representation = GeometryRepresentation::rectangle_corners;
-          const auto source_of = [&](const chaiscript::AST_Node& node) {
-            const auto span = tree.span(node);
-            return std::string_view{tree.print()}.substr(span.begin,
-                                                         span.end - span.begin);
-          };
-          add_pose(evaluate_pose(source_of(args[0].get())), "corner.0.");
-          const auto opposite = evaluate_translation(source_of(args[1].get()));
-          add("corner.1.x", opposite.X().value());
-          add("corner.1.y", opposite.Y().value());
-        }
+        add_rectangle(std::get<Rectangle>(value), roots[0].get());
         break;
       }
       case VariableType::ellipse: {
@@ -520,6 +535,19 @@ EvaluationContext::analyze_geometry_handles(std::string_view source) const {
       case VariableType::polygon: {
         const auto& v = std::get<wpi::math::Polygon2d>(value);
         const auto roots = tree.root().get_children();
+        const auto rectangle_args =
+            roots.size() == 1
+                ? geometry_call(roots[0].get(), "Polygon")
+                : std::vector<std::reference_wrapper<chaiscript::AST_Node>>{};
+        if (rectangle_args.size() == 1) {
+          const auto span = tree.span(rectangle_args[0].get());
+          const auto rectangle =
+              evaluate_rectangle(std::string_view{tree.print()}.substr(
+                  span.begin, span.end - span.begin));
+          result.representation = GeometryRepresentation::polygon_rectangle;
+          add_rectangle(rectangle, rectangle_args[0].get());
+          break;
+        }
         const auto regular = roots.size() == 1
                                  ? find_regular_polygon_call(roots[0].get())
                                  : RegularPolygonCall{};

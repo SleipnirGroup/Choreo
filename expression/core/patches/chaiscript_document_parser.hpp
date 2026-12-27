@@ -293,6 +293,10 @@ class Document_Parser {
           m_tokens[terminator].kind == Token::Kind::identifier &&
           terminator + 1 < m_tokens.size() &&
           (m_tokens[terminator + 1].text == ":" ||
+           (m_tokens[terminator + 1].text == "=" &&
+            m_tokens[terminator - 1].text != ":" &&
+            (terminator + 2 >= m_tokens.size() ||
+             m_tokens[terminator + 2].text != "=")) ||
            (m_tokens[terminator].text == "namespace" &&
             m_tokens[terminator + 1].kind == Token::Kind::identifier &&
             terminator + 2 < m_tokens.size() &&
@@ -315,16 +319,16 @@ class Document_Parser {
     } else {
       node.error = "expected a declaration name";
     }
-    if (node.error.empty() &&
-        (index == terminator || m_tokens[index++].text != ":")) {
-      node.error = "expected ':' after declaration name";
+    const bool annotated =
+        node.error.empty() && index < terminator && m_tokens[index].text == ":";
+    if (annotated) {
+      ++index;
+      if (index == terminator ||
+          m_tokens[index].kind != Token::Kind::identifier) {
+        node.error = "expected a declaration type";
+      }
     }
-    if (node.error.empty() &&
-        (index == terminator ||
-         m_tokens[index].kind != Token::Kind::identifier)) {
-      node.error = "expected a declaration type";
-    }
-    if (node.error.empty()) {
+    if (annotated && node.error.empty()) {
       node.type = m_tokens[index++].text;
       if (node.type == "Quantity") {
         node.quantity = true;
@@ -346,7 +350,8 @@ class Document_Parser {
     }
     if (node.error.empty() &&
         (index == terminator || m_tokens[index++].text != "=")) {
-      node.error = "expected '=' after declaration type";
+      node.error = annotated ? "expected '=' after declaration type"
+                             : "expected ':' or '=' after declaration name";
     }
     if (node.error.empty() && index == terminator) {
       node.error = "expected an initializer after '='";

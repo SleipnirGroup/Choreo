@@ -68,6 +68,8 @@ std::string RepresentationName(GeometryRepresentation representation) {
       return "standard";
     case GeometryRepresentation::rectangle_corners:
       return "rectangle-corners";
+    case GeometryRepresentation::polygon_rectangle:
+      return "polygon-rectangle";
     case GeometryRepresentation::circle:
       return "circle";
     case GeometryRepresentation::regular_polygon_inscribed_circle:
@@ -293,6 +295,13 @@ void ExpressionService::SetDeclaredVariables(DeclaredVariables variables) {
   // Validate before replacing the current declarations.
   MakeCompletionCatalog(m_context.get_expression_metadata(), variables);
   m_variables = std::move(variables);
+}
+
+EvaluationContext ExpressionService::SnapshotContext() const {
+  if (!m_initialized || m_shutdown) {
+    throw std::logic_error("Expression service is not ready");
+  }
+  return m_context;
 }
 
 ExpressionAnalysis ExpressionService::Analyze(

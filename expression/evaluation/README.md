@@ -101,7 +101,7 @@ Choose a way to populate the context according to where values come from:
 - `set_variables` replaces a collection of definitions with stable IDs, optional
   namespace paths, names, and expressions. Use this for structured project
   variables.
-- `evaluate_variable_document` parses typed declarations and returns
+- `evaluate_variable_document` parses declarations and returns
   diagnostics for each declaration plus a context containing all successful
   independent declarations.
 
@@ -146,7 +146,8 @@ auto references = context.find_references("distance-id");
 ### C++ variable declaration documents
 
 Include `choreo/expression/evaluation/variable_document.hpp` for the
-document-oriented API. It supports semicolon-terminated declarations using
+document-oriented API. It supports semicolon-terminated declarations with
+inferred types (`width = 24 in;`) or explicit type annotations, using
 `Number`, `Length`, `LinVel`, `LinAcc`, `Angle`, `AngVel`, `AngAcc`, `Time`,
 `Mass`, `Torque`, `MoI`, `Current`, `KT`, `KV`, geometry types (`Pose`,
 `Translation`, `Polygon`, `Rotation`, `Transform`, `Rectangle`, and `Ellipse`),
@@ -157,7 +158,7 @@ line and block comments and multiline declarations are accepted.
 auto document = wpilib::expression::evaluate_variable_document(R"(
     wheelbase: Length = 24 in;
     namespace robot {
-      track: Length = wheelbase * 2;
+      track = wheelbase * 2;
       origin: Pose = Pose(0 m, 0 m, 0 deg);
     }
 )");
@@ -185,6 +186,8 @@ variables and namespace names at every level. Structured definitions already in 
 optional base context are replaced rather than retained; directly assigned
 `set_variable` values remain as base globals unless the document owns their root
 name. Prior values and types never fall back after failure or replacement.
+An omitted annotation infers geometry type or quantity dimension from the
+initializer on each valid evaluation. An explicit annotation checks the result.
 `KT` means torque/current (`N*m/A`), and `KV` means voltage/angular velocity
 (`V*s/rad`). `Quantity` annotations use LLNL unit syntax inside the quoted
 text and reject invalid units. Recovery also recognizes a following declaration
@@ -368,6 +371,7 @@ coordinates in another geometry value:
 
 ```text
 Translation(radius, angle)
+Rectangle(width, height)
 Rectangle(x, y, width, height)
 Rectangle(x, y, heading, width, height)
 Ellipse(x, y, radius)
@@ -379,7 +383,8 @@ Circumscribed(x, y, heading, radius, vertexCount)
 
 Coordinates, radii, and sizes are length quantities; headings and angles are
 angle quantities. Rectangle dimensions are full widths, while ellipse
-dimensions are semi-axes. The four-argument rectangle form uses a center and
+dimensions are semi-axes. The two-argument rectangle is centered at the zero
+pose. The four-argument rectangle form uses a center and
 full widths, not opposite corners; use `Rectangle(corner, oppositeCorner)` for
 the corner representation. Its `corner` is a `Pose` whose heading aligns the
 rectangle's local x axis, and `oppositeCorner` is a `Translation` in the same
@@ -387,6 +392,10 @@ frame, for example `Rectangle(Pose(2 m, 1 m, 20 deg), Translation(6 m, 4 m))`.
 Flat rectangle, ellipse, and regular-polygon forms
 are supported by geometry handles, which edit explicitly supplied literal
 components and keep omitted components locked.
+
+`Polygon(rectangle)` converts a rectangle into four vertices in local
+`(+x,+y)`, `(+x,-y)`, `(-x,-y)`, `(-x,+y)` order. Geometry handles retain
+the rectangle's center, size, or corner controls instead of vertex editing.
 
 ### Regular polygons
 

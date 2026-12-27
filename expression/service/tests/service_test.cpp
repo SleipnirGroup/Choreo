@@ -70,6 +70,7 @@ int main(int argc, char** argv) {
           Json::object("source", "width: Length = 2 m; good: Length = 2 m;"));
       Require(initial.at("result").at("diagnostics").get_array().empty(),
               "A valid document must publish");
+      const auto published_snapshot = service.SnapshotContext();
       const auto geometry = Request(
           service, "expression/analyzeGeometryHandles",
           Json::object("expression", "Rectangle(0 m, 0 m, width, 2 m)"));
@@ -133,6 +134,9 @@ int main(int argc, char** argv) {
           valid_qualified.at("result").at("diagnostics").get_array().empty() &&
               service.Analyze("field.valid").value.has_value(),
           "Qualified references must publish when the document is valid");
+      Require(published_snapshot.evaluate("width").value() == 2 &&
+                  !service.Analyze("width").value.has_value(),
+              "Context snapshots must remain isolated from later publications");
       const auto qualified = Request(
           service, "expression/setVariableDocument",
           Json::object("source",
@@ -153,6 +157,17 @@ int main(int argc, char** argv) {
                   service.Analyze("next").value.has_value() &&
                   !service.Analyze("field.valid").value.has_value(),
               "A document update must replace the prior context");
+      const auto inferred = Request(
+          service, "expression/setVariableDocument",
+          Json::object("source", "next = 3 m; origin = Pose(next, 0 m);"));
+      Require(inferred.at("result").at("diagnostics").get_array().empty(),
+              "Inferred declarations must publish");
+      const auto catalog =
+          Request(service, "expression/catalog", Json::object());
+      const auto& variables = catalog.at("result").at("variables");
+      Require(variables.at("next").at("dimension").at("meter").get_int() == 1 &&
+                  variables.at("origin").at("name").get_string() == "Pose",
+              "Catalog must expose inferred dimensions and geometry types");
       const auto empty = Request(service, "expression/setVariableDocument",
                                  Json::object("source", ""));
       Require(empty.at("result").at("diagnostics").get_array().empty() &&
@@ -375,6 +390,32 @@ int main(int argc, char** argv) {
                       Json::object("handleId", handle, "edits", locked))
                   .contains("error"),
               "Variable-dependent geometry components must remain locked");
+      for (const auto& [source, representation] : std::array{
+               std::pair{"Polygon(Rectangle(width, 2 m))", "polygon-rectangle"},
+               std::pair{
+                   "Polygon(Rectangle(Pose(0 m, 0 m), Translation(2 m, 1 m)))",
+                   "rectangle-corners"}}) {
+        const auto polygon =
+            Request(service, "expression/analyzeGeometryHandles",
+                    Json::object("expression", source));
+        const auto& geometry = polygon.at("result");
+        Require(
+            geometry.at("type").get_string() == "Polygon" &&
+                geometry.at("representation").get_string() == representation &&
+                !geometry.at("canInsertVertex").get_bool(),
+            "Rectangle polygon RPC must expose rectangle handles");
+        const auto component =
+            std::string_view{representation} == "polygon-rectangle"
+                ? "size.y"
+                : "corner.1.x";
+        const auto polygon_edit = Request(
+            service, "expression/editGeometryHandle",
+            Json::object(
+                "handleId", geometry.at("handleId").get_string(), "edits",
+                Json::array(Json::object("id", component, "value", 3.0))));
+        Require(polygon_edit.contains("result"),
+                "Rectangle polygon handle edit failed");
+      }
     } else if (test == "rpc-regular-polygons") {
       Initialize(service);
       for (const auto function : {"Inscribed", "Circumscribed"}) {

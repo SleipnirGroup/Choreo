@@ -995,6 +995,41 @@ int test_polar_translation_geometry_is_locked() {
 
 int test_flat_rectangle_constructors_and_editing() {
   EvaluationContext context;
+  const std::string centered = "Rectangle(4 m, 2 m)";
+  const auto centered_handles = context.analyze_geometry_handles(centered);
+  if (!centered_handles ||
+      centered_handles->representation !=
+          wpilib::expression::GeometryRepresentation::standard ||
+      !geometry_component_is_editable(*centered_handles, "center.x", false) ||
+      !geometry_component_is_editable(*centered_handles, "center.y", false) ||
+      !geometry_component_is_editable(*centered_handles, "center.heading",
+                                      false) ||
+      !geometry_component_is_editable(*centered_handles, "size.x", true) ||
+      !geometry_component_is_editable(*centered_handles, "size.y", true)) {
+    std::println(stderr, "centered rectangle has incorrect geometry handles");
+    return 1;
+  }
+  const auto centered_rectangle = context.evaluate_rectangle(centered);
+  if (centered_rectangle.Center().X().value() != 0 ||
+      centered_rectangle.Center().Y().value() != 0 ||
+      centered_rectangle.Rotation().Radians().value() != 0 ||
+      centered_rectangle.XWidth().value() != 4 ||
+      centered_rectangle.YWidth().value() != 2) {
+    std::println(stderr, "centered rectangle has incorrect dimensions or pose");
+    return 1;
+  }
+  const auto resized = context.edit_geometry_handles(
+      centered,
+      std::array{wpilib::expression::GeometryComponentEdit{"size.y", 3.0}});
+  if (!resized || context.evaluate_rectangle(*resized).YWidth().value() != 3 ||
+      *resized != "Rectangle(4 m, 3 m)") {
+    std::println(stderr, "centered rectangle could not be resized");
+    return 1;
+  }
+  if (context.analyze("Rectangle(4 s, 2 m)").value) {
+    std::println(stderr, "centered rectangle accepted incompatible dimensions");
+    return 1;
+  }
   const std::string source = "Rectangle(1 m, 2 m, 90 deg, 4 m, 2 m)";
   const auto handles = context.analyze_geometry_handles(source);
   if (!handles || !geometry_component_is_editable(*handles, "center.x", true) ||
@@ -1024,6 +1059,84 @@ int test_flat_rectangle_constructors_and_editing() {
   if (!evaluates_to(context, "Rectangle(1 m, 2 m, 4 m, 2 m).XWidth()", 4.0,
                     "m")) {
     std::println(stderr, "axis-aligned flat rectangle constructor failed");
+    return 1;
+  }
+  return 0;
+}
+
+int test_polygon_rectangle_constructor_and_editing() {
+  EvaluationContext context;
+  for (const auto& [source, expected] : std::array{
+           std::pair{"Polygon(Rectangle(4 m, 2 m))",
+                     std::array{2.0, 1.0, 2.0, -1.0, -2.0, -1.0, -2.0, 1.0}},
+           std::pair{"Polygon(Rectangle(1 m, 2 m, 90 deg, 4 m, 2 m))",
+                     std::array{0.0, 4.0, 2.0, 4.0, 2.0, 0.0, 0.0, 0.0}}}) {
+    const auto polygon = context.evaluate_polygon(source);
+    if (polygon.size() != 4) {
+      std::println(stderr, "rectangle polygon has wrong vertex count");
+      return 1;
+    }
+    for (std::size_t i = 0; i < polygon.size(); ++i) {
+      if (std::abs(polygon.at(i).X().value() - expected[i * 2]) > 1e-10 ||
+          std::abs(polygon.at(i).Y().value() - expected[i * 2 + 1]) > 1e-10) {
+        std::println(stderr,
+                     "rectangle polygon vertex order or transform is wrong");
+        return 1;
+      }
+    }
+  }
+  context.set_variables({variable("width", "", "width", "4 m")});
+  const std::string source =
+      "Polygon(Rectangle(Pose(width, 2 m, 90 deg), 4 m, 2 m))";
+  const auto handles = context.analyze_geometry_handles(source);
+  if (!handles || handles->type != VariableType::polygon ||
+      handles->representation !=
+          wpilib::expression::GeometryRepresentation::polygon_rectangle ||
+      handles->can_insert_vertex ||
+      !geometry_component_is_editable(*handles, "center.x", false) ||
+      !geometry_component_is_editable(*handles, "center.y", true) ||
+      !geometry_component_is_editable(*handles, "size.x", true) ||
+      context.insert_polygon_vertex(source, 0)) {
+    std::println(stderr, "rectangle polygon handles are incorrect");
+    return 1;
+  }
+  const auto edited = context.edit_geometry_handles(
+      source,
+      std::array{wpilib::expression::GeometryComponentEdit{"size.x", 6.0}});
+  if (!edited ||
+      *edited != "Polygon(Rectangle(Pose(width, 2 m, 90 deg), 6 m, 2 m))" ||
+      context.edit_geometry_handles(
+          source, std::array{wpilib::expression::GeometryComponentEdit{
+                      "center.x", 1.0}})) {
+    std::println(stderr,
+                 "rectangle polygon edits did not preserve source or locks");
+    return 1;
+  }
+  const std::string corner =
+      "Polygon(Rectangle(Pose(1 m, 2 m, 0 deg), Translation(5 m, 4 m)))";
+  const auto corner_handles = context.analyze_geometry_handles(corner);
+  const auto corner_edit = context.edit_geometry_handles(
+      corner,
+      std::array{wpilib::expression::GeometryComponentEdit{"corner.1.x", 6.0}});
+  if (!corner_handles ||
+      corner_handles->representation !=
+          wpilib::expression::GeometryRepresentation::rectangle_corners ||
+      corner_handles->can_insert_vertex ||
+      !geometry_component_is_editable(*corner_handles, "corner.1.x", true) ||
+      !corner_edit ||
+      corner_edit->find("Translation(6 m, 4 m)") == std::string::npos ||
+      context.analyze("Polygon(2 m)").value) {
+    std::println(stderr, "corner rectangle polygon handling failed");
+    return 1;
+  }
+  context.set_variable("rect",
+                       context.evaluate_rectangle("Rectangle(4 m, 2 m)"));
+  const auto reference = context.analyze_geometry_handles("Polygon(rect)");
+  if (!reference ||
+      reference->representation !=
+          wpilib::expression::GeometryRepresentation::polygon_rectangle ||
+      !geometry_component_is_editable(*reference, "size.x", false)) {
+    std::println(stderr, "referenced rectangle polygon must stay locked");
     return 1;
   }
   return 0;
@@ -1220,6 +1333,8 @@ int test_geometry_constructor_parameter_names() {
                        });
   };
   if (!has_signature("Translation", {"Length", "Angle"}, {"radius", "angle"}) ||
+      !has_signature("Polygon", {"Rectangle"}, {"rectangle"}) ||
+      !has_signature("Rectangle", {"Length", "Length"}, {"width", "height"}) ||
       !has_signature("Rectangle", {"Length", "Length", "Length", "Length"},
                      {"x", "y", "width", "height"}) ||
       !has_signature("Rectangle",
@@ -1742,6 +1857,299 @@ int test_variable_document_declarations() {
     }
   } catch (const std::exception& error) {
     std::println(stderr, "declaration evaluation failed: {}", error.what());
+    return 1;
+  }
+  const auto inferred = evaluate_variable_document(R"(
+    width = 4 m;
+    namespace robot {
+      origin = Pose(width, 0 m);
+      speed = width / 2 s;
+    }
+    bad: Length = 2 s;
+    independent = 3 m;
+  )");
+  if (inferred.declarations.size() != 5 ||
+      inferred.declarations[0].diagnostic ||
+      inferred.declarations[1].diagnostic ||
+      inferred.declarations[2].diagnostic ||
+      !inferred.declarations[3].diagnostic ||
+      inferred.declarations[4].diagnostic ||
+      !evaluates_to(inferred.context, "robot.speed", 2.0, "m/s") ||
+      !evaluates_to(inferred.context, "robot.origin.X()", 4.0, "m")) {
+    std::println(stderr, "inferred declaration types or diagnostics are wrong");
+    return 1;
+  }
+  wpilib::expression::VariableDocumentEvaluator evaluator;
+  const auto first = evaluator.evaluate("value = 1 m; other = 3 m;");
+  const auto changed = evaluator.evaluate("value = 1 s; other = 3 m;");
+  if (first.declarations[0].diagnostic || changed.declarations[0].diagnostic ||
+      evaluator.last_reused_count() != 1 ||
+      !evaluates_to(changed.context, "value", 1.0, "s")) {
+    std::println(stderr, "inferred type did not update after an edit");
+    return 1;
+  }
+  const auto recovery = evaluate_variable_document(
+      "first = 1 m\nnext = 2 m; typed: Length = 3 m;");
+  if (recovery.declarations.size() != 3 ||
+      !recovery.declarations[0].diagnostic ||
+      recovery.declarations[1].diagnostic ||
+      recovery.declarations[2].diagnostic) {
+    std::println(stderr, "untyped declaration recovery failed");
+    return 1;
+  }
+  return 0;
+}
+
+bool same_variable_document(
+    const wpilib::expression::VariableDocumentResult& actual,
+    const wpilib::expression::VariableDocumentResult& expected) {
+  if (actual.declarations.size() != expected.declarations.size() ||
+      actual.definitions.size() != expected.definitions.size()) {
+    return false;
+  }
+  for (std::size_t i = 0; i < actual.declarations.size(); ++i) {
+    const auto& a = actual.declarations[i];
+    const auto& b = expected.declarations[i];
+    if (a.id != b.id || a.namespace_path != b.namespace_path ||
+        a.name != b.name || a.type_name != b.type_name ||
+        a.expression != b.expression || a.range.start != b.range.start ||
+        a.range.end != b.range.end ||
+        a.diagnostic.has_value() != b.diagnostic.has_value()) {
+      return false;
+    }
+    if (a.diagnostic &&
+        (a.diagnostic->kind != b.diagnostic->kind ||
+         a.diagnostic->message != b.diagnostic->message ||
+         a.diagnostic->range.start != b.diagnostic->range.start ||
+         a.diagnostic->range.end != b.diagnostic->range.end)) {
+      return false;
+    }
+  }
+  for (std::size_t i = 0; i < actual.definitions.size(); ++i) {
+    const auto& a = actual.definitions[i];
+    const auto& b = expected.definitions[i];
+    if (a.definition.id != b.definition.id ||
+        a.definition.namespace_path != b.definition.namespace_path ||
+        a.definition.name != b.definition.name ||
+        a.definition.expression != b.definition.expression ||
+        a.type != b.type ||
+        !std::holds_alternative<units::precise_measurement>(a.value) ||
+        !std::holds_alternative<units::precise_measurement>(b.value)) {
+      return false;
+    }
+    const auto& av = std::get<units::precise_measurement>(a.value);
+    const auto& bv = std::get<units::precise_measurement>(b.value);
+    if (av.value() != bv.value() || av.units() != bv.units() ||
+        actual.context.find_references(a.definition.id) !=
+            expected.context.find_references(b.definition.id)) {
+      return false;
+    }
+  }
+  return true;
+}
+
+int test_incremental_variable_document() {
+  EvaluationContext base;
+  base.set_variable("base_length", from(4.0, units::precise::m));
+  wpilib::expression::VariableDocumentEvaluator evaluator{base};
+  const std::vector<std::string> edits{
+      "namespace field { a: Length = base_length; b: Length = field.a + 1 m; }"
+      " c: Length = field.b + 1 m; independent: Length = 7 m;",
+      "namespace field { a: Length = base_length + 10 m; b: Length = field.a + "
+      "1 m; }"
+      " c: Length = field.b + 1 m; independent: Length = 7 m;",
+      "namespace field { a: Length = base_length + 10 m; b: Length = 2 m; }"
+      " c: Length = field.b + 1 m; independent: Length = 7 m;",
+      "namespace field { a: Length = base_length + 20 m; b: Length = 2 m; }"
+      " c: Length = field.b + 1 m; independent: Length = 7 m;",
+      "namespace field { a: Length = 2 s; b: Length = field.a + 1 m; }"
+      " c: Length = field.b + 1 m; independent: Length = 7 m;",
+      "namespace field { a: Length = ; b: Length = field.a + 1 m; }"
+      " c: Length = field.b + 1 m; independent: Length = 7 m;",
+      "namespace field { a: Length = 9 m; b: Length = field.a + 1 m; }"
+      " c: Length = field.b + 1 m; independent: Length = 7 m;",
+      "namespace field { a: Length = 9 m; b: Length = field.newname; }"
+      " c: Length = field.b + 1 m; independent: Length = 7 m;",
+      "namespace field { a: Length = 9 m; newname: Length = field.a; }"
+      " c: Length = field.newname; independent: Length = 7 m;",
+      "namespace field { newname: Length = field.a; a: Length = 9 m; }"
+      " c: Length = field.newname; independent: Length = 7 m;",
+      "namespace field { a: Time = 9 s; } independent: Length = 7 m;",
+      "namespace base_length { item: Length = 3 m; } independent: Length = 7 "
+      "m;",
+      "independent: Length = base_length; other: Length = 2 m;",
+      "independent: Length = base_length; other: Length = 20 m;",
+      "independent: Quantity(\"s\") = 2 s; other: Length = 20 m;",
+      "independent: Quantity(\"m\") = 2 m; other: Length = 20 m;",
+      "value: Length = base_length;",
+      "namespace base_length {} value: Length = base_length;"};
+  const auto original = evaluator.evaluate(edits.front());
+  base.set_variable("base_length", from(30.0, units::precise::m));
+  EvaluationContext original_base;
+  original_base.set_variable("base_length", from(4.0, units::precise::m));
+  const std::vector<std::size_t> reuse_counts{4, 1, 2, 3, 0, 0, 1, 0, 0,
+                                              0, 0, 0, 0, 1, 0, 0, 0, 0};
+  for (std::size_t index = 0; index < edits.size(); ++index) {
+    const auto& source = edits[index];
+    const auto actual = evaluator.evaluate(source);
+    const auto expected = evaluate_variable_document(source, original_base);
+    if (!same_variable_document(actual, expected) ||
+        evaluator.last_reused_count() != reuse_counts[index]) {
+      std::println(stderr, "incremental document differs for: {}", source);
+      return 1;
+    }
+  }
+  if (!evaluates_to(original.context, "c", 6.0, "m") ||
+      !evaluates_to(base, "base_length", 30.0, "m")) {
+    std::println(stderr, "incremental evaluation changed a published snapshot");
+    return 1;
+  }
+
+  wpilib::expression::VariableDocumentEvaluator geometry;
+  auto geometry_snapshot = geometry.evaluate(
+      "anchor: Translation = Translation(3 m, 4 m);"
+      " distance: Length = anchor.Norm();"
+      " untouched: Pose = Pose(7 m, 0 m, 0 deg);");
+  geometry_snapshot.context.set_variable(
+      "anchor", wpi::math::Translation2d{wpi::units::meter_t{99},
+                                         wpi::units::meter_t{0}});
+  const auto geometry_edit = geometry.evaluate(
+      "anchor: Translation = Translation(6 m, 8 m);"
+      " distance: Length = anchor.Norm();"
+      " untouched: Pose = Pose(7 m, 0 m, 0 deg);");
+  if (geometry.last_reused_count() != 1 ||
+      !evaluates_to(geometry_edit.context, "distance", 10.0, "m") ||
+      !evaluates_to(geometry_edit.context, "untouched.X()", 7.0, "m")) {
+    std::println(stderr,
+                 "geometry dependencies or snapshots were not isolated");
+    return 1;
+  }
+  const auto geometry_unchanged = geometry.evaluate(
+      "anchor: Translation = Translation(6 m, 8 m);"
+      " distance: Length = anchor.Norm() + 1 m;"
+      " untouched: Pose = Pose(7 m, 0 m, 0 deg);");
+  if (geometry.last_reused_count() != 2 ||
+      !evaluates_to(geometry_unchanged.context, "anchor.X()", 6.0, "m") ||
+      !evaluates_to(geometry_unchanged.context, "distance", 11.0, "m")) {
+    std::println(stderr, "cached geometry was not reused safely");
+    return 1;
+  }
+  return 0;
+}
+
+int test_incremental_variable_document_published_base() {
+  EvaluationContext base;
+  base.set_variable("zone", from(7.0, units::precise::m));
+  base.set_variable("base_length", from(5.0, units::precise::m));
+  wpilib::expression::VariableDocumentEvaluator evaluator{base};
+  wpilib::expression::VariableDocumentResult result;
+  auto check = [&](std::string_view source, const EvaluationContext& current,
+                   std::size_t reused) {
+    const auto expected = evaluate_variable_document(source, current);
+    auto actual = evaluator.evaluate(source, current);
+    if (!same_variable_document(actual, expected) ||
+        evaluator.last_reused_count() != reused) {
+      std::println(stderr, "published-base evaluation differs for: {}", source);
+      return false;
+    }
+    result = std::move(actual);
+    return true;
+  };
+  constexpr std::string_view initial =
+      "namespace zone { member: Length = 2 m; }"
+      " kept: Length = base_length; other: Length = 3 m;";
+  constexpr std::string_view edit =
+      "namespace zone { member: Length = 2 m; }"
+      " kept: Length = base_length + 1 m; other: Length = 3 m;";
+  constexpr std::string_view removed =
+      "kept: Length = zone; other: Length = 3 m;";
+  constexpr std::string_view valid =
+      "kept: Length = base_length; other: Length = 3 m;";
+  constexpr std::string_view invalid =
+      "kept: Length = 2 s; other: Length = 3 m;";
+  constexpr std::string_view changed =
+      "kept: Length = base_length; other: Length = 4 m;";
+
+  if (!check(initial, base, 0) || !check(edit, result.context, 2) ||
+      !evaluates_to(result.context, "kept", 6.0, "m") ||
+      !check(removed, result.context, 0) ||
+      !result.declarations[0].diagnostic ||
+      !result.context.analyze("zone").diagnostic ||
+      !check(valid, result.context, 0) || !check(invalid, result.context, 0) ||
+      !result.declarations[0].diagnostic ||
+      !evaluates_to(result.context, "other", 3.0, "m") ||
+      !check(valid, result.context, 0) || !check(changed, result.context, 1)) {
+    std::println(stderr, "published base or invalid draft handling failed");
+    return 1;
+  }
+
+  auto fork = evaluator;
+  constexpr std::string_view fork_edit =
+      "kept: Length = base_length; other: Length = 100 m;";
+  const auto fork_result = fork.evaluate(fork_edit, result.context);
+  if (!same_variable_document(
+          fork_result, evaluate_variable_document(fork_edit, result.context)) ||
+      fork.last_reused_count() != 1 ||
+      !evaluates_to(fork_result.context, "other", 100.0, "m") ||
+      !check(changed, result.context, 2)) {
+    std::println(stderr, "copied evaluators did not isolate their histories");
+    return 1;
+  }
+
+  auto externally_changed = result.context;
+  externally_changed.set_variable("base_length", from(30.0, units::precise::m));
+  if (!check(changed, externally_changed, 0) ||
+      !evaluates_to(result.context, "kept", 30.0, "m") ||
+      !check(changed, result.context, 2)) {
+    std::println(stderr, "externally changed base reused stale values");
+    return 1;
+  }
+
+  const auto fixed = evaluator.evaluate(changed);
+  if (!same_variable_document(fixed,
+                              evaluate_variable_document(changed, base)) ||
+      evaluator.last_reused_count() != 0 ||
+      !evaluates_to(fixed.context, "kept", 5.0, "m") ||
+      !check(changed, fixed.context, 2)) {
+    std::println(stderr, "switching base modes changed their semantics");
+    return 1;
+  }
+
+  std::atomic<bool> failed{false};
+  auto concurrent_evaluator = evaluator;
+  auto current = result.context;
+  std::thread edits([&] {
+    try {
+      for (int i = 0; i < 12; ++i) {
+        const auto text =
+            "kept: Length = base_length; other: Length = " + std::to_string(i) +
+            " m;";
+        auto next = concurrent_evaluator.evaluate(text, current);
+        if (concurrent_evaluator.last_reused_count() != 1 ||
+            !evaluates_to(next.context, "other", static_cast<double>(i), "m")) {
+          failed = true;
+        }
+        current = std::move(next.context);
+      }
+    } catch (const std::exception&) {
+      failed = true;
+    }
+  });
+  std::thread reads([&] {
+    try {
+      for (int i = 0; i < 12; ++i) {
+        if (!evaluates_to(base, "base_length", 5.0, "m")) {
+          failed = true;
+        }
+      }
+    } catch (const std::exception&) {
+      failed = true;
+    }
+  });
+  edits.join();
+  reads.join();
+  if (failed) {
+    std::println(stderr, "shared cached interpreter leaked concurrent state");
     return 1;
   }
   return 0;
@@ -2490,6 +2898,26 @@ int test_variable_set_replacement_removes_previous_variables() {
   }
   if (!old_setup_rejected || !evaluates_to(setup, "replacement", 5.0, "m")) {
     std::println(stderr, "setup did not replace previous variables");
+    return 1;
+  }
+  const auto snapshot = setup;
+  setup.set_variables({});
+  if (!setup.get_variables().empty() ||
+      !setup.analyze("replacement").diagnostic ||
+      !evaluates_to(snapshot, "replacement", 5.0, "m")) {
+    std::println(stderr, "empty replacement did not isolate the snapshot");
+    return 1;
+  }
+  setup.set_variables({variable("new-id", "", "replacement", "3 s")});
+  if (!evaluates_to(setup, "replacement", 3.0, "s")) {
+    std::println(stderr, "empty replacement retained an old declared type");
+    return 1;
+  }
+  setup.set_variable("direct", from(4.0, units::precise::m));
+  setup.set_variables({});
+  if (!evaluates_to(setup, "direct", 4.0, "m") ||
+      !setup.analyze("replacement").diagnostic) {
+    std::println(stderr, "empty replacement lost a directly assigned global");
     return 1;
   }
   return 0;
@@ -4031,6 +4459,8 @@ constexpr test_case tests[]{
     {"circle_radius_geometry_edit", test_circle_radius_geometry_edit},
     {"flat_rectangle_constructor_edits",
      test_flat_rectangle_constructors_and_editing},
+    {"polygon_rectangle_constructor_edits",
+     test_polygon_rectangle_constructor_and_editing},
     {"flat_ellipse_constructor_edits",
      test_flat_ellipse_constructors_and_editing},
     {"regular_polygon_inscribed_circle", test_regular_polygon_inscribed_circle},
@@ -4119,6 +4549,9 @@ constexpr test_case tests[]{
     {"variable_definition_expression_kinds",
      test_variable_definitions_evaluate_expression_kinds},
     {"variable_document_declarations", test_variable_document_declarations},
+    {"incremental_variable_document", test_incremental_variable_document},
+    {"incremental_variable_document_published_base",
+     test_incremental_variable_document_published_base},
     {"variable_document_recovery_and_duplicates",
      test_variable_document_recovery_and_duplicates},
     {"variable_document_partial_dependencies",
