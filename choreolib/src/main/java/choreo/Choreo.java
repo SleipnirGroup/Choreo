@@ -5,24 +5,22 @@ package choreo;
 import static org.wpilib.util.Alert.Level.HIGH;
 import static org.wpilib.util.ErrorMessages.requireNonNullParam;
 
-import choreo.trajectory.DifferentialSample;
 import choreo.trajectory.EventMarker;
-import choreo.trajectory.SwerveSample;
 import choreo.trajectory.Trajectory;
-import choreo.trajectory.TrajectorySample;
 import choreo.util.ChoreoAlert;
 import choreo.util.ChoreoAlert.*;
 import choreo.util.TrajSchemaVersion;
 import com.google.gson.Gson;
-import com.google.gson.GsonBuilder;
+import com.google.gson.JsonArray;
+import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
-import com.google.gson.JsonSyntaxException;
-import java.io.BufferedReader;
+import com.google.gson.JsonParseException;
+import com.google.gson.JsonPrimitive;
 import java.io.File;
-import java.io.FileNotFoundException;
-import java.io.FileReader;
+import java.io.IOException;
+import java.nio.file.Files;
+import java.nio.file.NoSuchFileException;
 import java.util.ArrayList;
-import java.util.Arrays;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -30,25 +28,24 @@ import java.util.Optional;
 import java.util.function.BiConsumer;
 import org.wpilib.driverstation.DriverStationErrors;
 import org.wpilib.hardware.hal.HAL;
+import org.wpilib.math.geometry.Pose2d;
+import org.wpilib.math.geometry.Rotation2d;
+import org.wpilib.math.kinematics.ChassisAccelerations;
+import org.wpilib.math.kinematics.ChassisVelocities;
+import org.wpilib.math.trajectory.DifferentialSample;
+import org.wpilib.math.trajectory.HolonomicSample;
 import org.wpilib.system.Filesystem;
 import org.wpilib.util.Alert.Level;
 
 /** Utilities to load and follow Choreo Trajectories */
 public final class Choreo {
-  private static final Gson GSON =
-      new GsonBuilder()
-          .registerTypeAdapter(EventMarker.class, new EventMarker.Deserializer())
-          .create();
+  private static final Gson GSON = new Gson();
   private static final String TRAJECTORY_FILE_EXTENSION = ".traj";
   private static final int TRAJ_SCHEMA_VERSION = TrajSchemaVersion.TRAJ_SCHEMA_VERSION;
   private static final MultiAlert cantFindTrajectory =
       ChoreoAlert.multiAlert(causes -> "Could not find trajectory files: " + causes, HIGH);
   private static final MultiAlert cantParseTrajectory =
       ChoreoAlert.multiAlert(causes -> "Could not parse trajectory files: " + causes, Level.HIGH);
-  private static final MultiAlert unknownTrajectoryError =
-      ChoreoAlert.multiAlert(
-          causes -> "Unknown error when parsing " + causes + "; check console for more details",
-          Level.HIGH);
 
   private static File CHOREO_DIR = new File(Filesystem.getDeployDirectory(), "choreo");
 
@@ -62,10 +59,9 @@ public final class Choreo {
    * Trajectory}, {@link Boolean})-&gt;void, where the function consumes a trajectory and a boolean
    * indicating whether the trajectory is starting or finishing.
    *
-   * @param <ST> {@link choreo.trajectory.DifferentialSample} or {@link
-   *     choreo.trajectory.SwerveSample}
+   * @param <ST> WPILib DifferentialSample or HolonomicSample.
    */
-  public interface TrajectoryLogger<ST extends TrajectorySample<ST>>
+  public interface TrajectoryLogger<ST extends HolonomicSample>
       extends BiConsumer<Trajectory<ST>, Boolean> {}
 
   /** Default constructor. */
@@ -83,7 +79,7 @@ public final class Choreo {
    * @return The loaded trajectory, or `Optional.empty()` if the trajectory could not be loaded.
    */
   @SuppressWarnings("unchecked")
-  public static <SampleType extends TrajectorySample<SampleType>>
+  public static <SampleType extends HolonomicSample>
       Optional<Trajectory<SampleType>> loadTrajectory(String trajectoryName) {
     requireNonNullParam(trajectoryName, "trajectoryName", "Choreo.loadTrajectory");
 
@@ -93,17 +89,16 @@ public final class Choreo {
     }
     File trajectoryFile = new File(CHOREO_DIR, trajectoryName + TRAJECTORY_FILE_EXTENSION);
     try {
-      var reader = new BufferedReader(new FileReader(trajectoryFile));
-      String str = reader.lines().reduce("", (a, b) -> a + b);
-      reader.close();
+      String str = Files.readString(trajectoryFile.toPath());
       Trajectory<SampleType> trajectory = (Trajectory<SampleType>) loadTrajectoryString(str);
       return Optional.of(trajectory);
-    } catch (FileNotFoundException ex) {
+    } catch (NoSuchFileException ex) {
       cantFindTrajectory.addCause(trajectoryFile.toString());
-    } catch (JsonSyntaxException ex) {
+    } catch (JsonParseException ex) {
       cantParseTrajectory.addCause(trajectoryFile.toString());
-    } catch (Exception ex) {
-      unknownTrajectoryError.addCause(trajectoryFile.toString());
+      DriverStationErrors.reportError(ex.getMessage(), false);
+    } catch (IOException ex) {
+      cantParseTrajectory.addCause(trajectoryFile.toString());
       DriverStationErrors.reportError(ex.getMessage(), ex.getStackTrace());
     }
     return Optional.empty();
@@ -133,58 +128,204 @@ public final class Choreo {
    * Load a trajectory from a string.
    *
    * @param trajectoryJsonString The JSON string.
-   * @return The loaded trajectory, or `empty std::optional` if the trajectory could not be loaded.
+   * @return The loaded trajectory.
+   * @throws JsonParseException if the trajectory is invalid.
    */
-  static Trajectory<? extends TrajectorySample<?>> loadTrajectoryString(
-      String trajectoryJsonString) {
-    JsonObject wholeTrajectory = GSON.fromJson(trajectoryJsonString, JsonObject.class);
-    String name = wholeTrajectory.get("name").getAsString();
-    int version;
-    try {
-      version = wholeTrajectory.get("version").getAsInt();
-      if (version != TRAJ_SCHEMA_VERSION) {
-        throw new RuntimeException(
-            name + ".traj: Wrong version: " + version + ". Expected " + TRAJ_SCHEMA_VERSION);
+  static Trajectory<? extends HolonomicSample> loadTrajectoryString(String trajectoryJsonString) {
+    JsonObject document =
+        object(GSON.fromJson(trajectoryJsonString, JsonElement.class), "document");
+    String name = string(document.get("name"), "name");
+    if (number(document.get("version"), "version") != TRAJ_SCHEMA_VERSION) {
+      throw new JsonParseException(name + ".traj: Expected version " + TRAJ_SCHEMA_VERSION);
+    }
+    JsonObject output = object(document.get("output"), "output");
+    String sampleType = string(output.get("sampleType"), "sampleType");
+    if (!sampleType.equals("Holonomic") && !sampleType.equals("Differential")) {
+      throw new JsonParseException(name + ".traj: Unknown sample type " + sampleType);
+    }
+    boolean differential = sampleType.equals("Differential");
+    JsonArray rawSamples =
+        array(object(output.get("trajectory"), "trajectory").get("samples"), "samples");
+    List<HolonomicSample> samples = new ArrayList<>();
+    for (JsonElement element : rawSamples) {
+      JsonObject raw = object(element, "sample");
+      JsonObject pose = object(raw.get("pose"), "pose");
+      JsonObject translation = object(pose.get("translation"), "translation");
+      JsonObject rotation = object(pose.get("rotation"), "rotation");
+      JsonObject velocity = object(raw.get("velocity"), "velocity");
+      JsonObject acceleration = object(raw.get("acceleration"), "acceleration");
+      double time = number(raw.get("time"), "time");
+      Pose2d samplePose =
+          new Pose2d(
+              number(translation.get("x"), "pose x"),
+              number(translation.get("y"), "pose y"),
+              Rotation2d.fromRadians(number(rotation.get("radians"), "pose rotation")));
+      ChassisVelocities sampleVelocity =
+          new ChassisVelocities(
+              number(velocity.get("vx"), "velocity vx"),
+              number(velocity.get("vy"), "velocity vy"),
+              number(velocity.get("omega"), "velocity omega"));
+      ChassisAccelerations sampleAcceleration =
+          new ChassisAccelerations(
+              number(acceleration.get("ax"), "acceleration ax"),
+              number(acceleration.get("ay"), "acceleration ay"),
+              number(acceleration.get("alpha"), "acceleration alpha"));
+      if (differential) {
+        samples.add(
+            new DifferentialSample(
+                time,
+                samplePose,
+                sampleVelocity,
+                sampleAcceleration,
+                number(raw.get("leftVelocity"), "left velocity"),
+                number(raw.get("rightVelocity"), "right velocity")));
+      } else {
+        samples.add(new HolonomicSample(time, samplePose, sampleVelocity, sampleAcceleration));
       }
-    } catch (ClassCastException e) {
-      throw new RuntimeException(
-          name
-              + ".traj: Wrong version: "
-              + wholeTrajectory.get("version").getAsString()
-              + ". Expected "
-              + TRAJ_SCHEMA_VERSION);
     }
-    // Filter out markers with negative timestamps or empty names
-    List<EventMarker> unfilteredEvents =
-        new ArrayList<EventMarker>(
-            Arrays.asList(GSON.fromJson(wholeTrajectory.get("events"), EventMarker[].class)));
-    unfilteredEvents.removeIf(marker -> marker.timestamp < 0 || marker.event.length() == 0);
-    EventMarker[] events = new EventMarker[unfilteredEvents.size()];
-    unfilteredEvents.toArray(events);
-
-    JsonObject trajectoryObj = wholeTrajectory.getAsJsonObject("trajectory");
-    Integer[] splits = GSON.fromJson(trajectoryObj.get("splits"), Integer[].class);
-    if (splits.length == 0 || splits[0] != 0) {
-      Integer[] newArray = new Integer[splits.length + 1];
-      newArray[0] = 0;
-      System.arraycopy(splits, 0, newArray, 1, splits.length);
-      splits = newArray;
+    if (samples.size() < 2 || samples.get(0).time != 0) {
+      throw new JsonParseException(name + ".traj: Invalid sample timestamps");
     }
-    String sampleType = trajectoryObj.get("sampleType").getAsString();
-    if (sampleType.equals("Swerve")) {
-      HAL.reportUsage("ChoreoTrajectory", 1, "Swerve");
+    for (int i = 1; i < samples.size(); i++) {
+      if (samples.get(i - 1).time > samples.get(i).time) {
+        throw new JsonParseException(name + ".traj: Invalid sample timestamps");
+      }
+    }
 
-      SwerveSample[] samples = GSON.fromJson(trajectoryObj.get("samples"), SwerveSample[].class);
-      return new Trajectory<SwerveSample>(name, List.of(samples), List.of(splits), List.of(events));
-    } else if (sampleType.equals("Differential")) {
+    JsonArray intervals = array(output.get("intervals"), "intervals");
+    if (intervals.size() == 0) {
+      throw new JsonParseException(name + ".traj: No interval counts");
+    }
+    List<Integer> waypointIndices = new ArrayList<>();
+    waypointIndices.add(0);
+    long count = 0;
+    for (JsonElement interval : intervals) {
+      int value = integer(interval, "interval count");
+      if (value < 1 || (count += value) >= samples.size()) {
+        throw new JsonParseException(name + ".traj: Invalid interval counts");
+      }
+      waypointIndices.add((int) count);
+    }
+    if (count + 1 != samples.size()) {
+      throw new JsonParseException(name + ".traj: Interval counts do not match samples");
+    }
+    JsonArray waypointTimes = array(output.get("waypoints"), "waypoints");
+    if (waypointTimes.size() != waypointIndices.size()) {
+      throw new JsonParseException(name + ".traj: Invalid waypoint timestamps");
+    }
+    for (int i = 0; i < waypointIndices.size(); i++) {
+      if (number(waypointTimes.get(i), "waypoint time")
+          != samples.get(waypointIndices.get(i)).time) {
+        throw new JsonParseException(name + ".traj: Waypoint timestamps do not match samples");
+      }
+    }
+    List<Integer> splits = new ArrayList<>();
+    for (JsonElement split : array(output.get("splits"), "splits")) {
+      splits.add(integer(split, "split"));
+    }
+    if (splits.isEmpty() || splits.get(0) != 0) {
+      splits.add(0, 0);
+    }
+    for (int i = 0; i < splits.size(); i++) {
+      int split = splits.get(i);
+      if (!waypointIndices.subList(0, waypointIndices.size() - 1).contains(split)
+          || (i > 0 && splits.get(i - 1) >= split)) {
+        throw new JsonParseException(name + ".traj: Invalid split indices");
+      }
+    }
+
+    List<EventMarker> events = new ArrayList<>();
+    for (JsonElement element : array(document.get("events"), "events")) {
+      JsonObject event = object(element, "event");
+      String eventName = string(event.get("name"), "event name");
+      if (eventName.isEmpty() || !eventName.equals(eventName.trim())) {
+        throw new JsonParseException(name + ".traj: Invalid event name");
+      }
+      JsonElement enabled = event.get("enabled");
+      if (enabled == null
+          || !enabled.isJsonPrimitive()
+          || !enabled.getAsJsonPrimitive().isBoolean()) {
+        throw new JsonParseException(name + ".traj: Invalid event enabled flag");
+      }
+      if (!enabled.getAsBoolean()) {
+        continue;
+      }
+      JsonObject from = object(event.get("from"), "event from");
+      JsonElement anchor = from.get("targetTime");
+      JsonElement offset = object(from.get("offset"), "event offset").get("val");
+      if (anchor == null || offset == null) {
+        throw new JsonParseException(name + ".traj: Missing event anchor or offset");
+      }
+      if (anchor.isJsonNull() || offset.isJsonNull()) {
+        DriverStationErrors.reportWarning(
+            name + ".traj: Skipping unresolved event " + eventName, false);
+        continue;
+      }
+      double timestamp = number(anchor, "event anchor") + number(offset, "event offset");
+      if (!Double.isFinite(timestamp)) {
+        throw new JsonParseException(name + ".traj: Invalid event timestamp");
+      }
+      if (timestamp >= samples.get(0).time && timestamp <= samples.get(samples.size() - 1).time) {
+        events.add(new EventMarker(timestamp, eventName));
+      }
+    }
+    if (differential) {
       HAL.reportUsage("ChoreoTrajectory", 2, "Differential");
+      return new Trajectory<>(
+          name,
+          DifferentialSample.class,
+          samples.stream().map(DifferentialSample.class::cast).toList(),
+          splits,
+          events);
+    }
+    HAL.reportUsage("ChoreoTrajectory", 1, "Holonomic");
+    return new Trajectory<>(name, HolonomicSample.class, samples, splits, events);
+  }
 
-      DifferentialSample[] sampleArray =
-          GSON.fromJson(trajectoryObj.get("samples"), DifferentialSample[].class);
-      return new Trajectory<DifferentialSample>(
-          name, List.of(sampleArray), List.of(splits), List.of(events));
-    } else {
-      throw new RuntimeException("Unknown drive type: " + sampleType);
+  private static JsonObject object(JsonElement value, String field) {
+    if (value == null || !value.isJsonObject()) {
+      throw new JsonParseException(field + " must be an object");
+    }
+    return value.getAsJsonObject();
+  }
+
+  private static JsonArray array(JsonElement value, String field) {
+    if (value == null || !value.isJsonArray()) {
+      throw new JsonParseException(field + " must be an array");
+    }
+    return value.getAsJsonArray();
+  }
+
+  private static String string(JsonElement value, String field) {
+    if (value == null || !value.isJsonPrimitive() || !value.getAsJsonPrimitive().isString()) {
+      throw new JsonParseException(field + " must be a string");
+    }
+    return value.getAsString();
+  }
+
+  private static double number(JsonElement value, String field) {
+    if (value == null || !value.isJsonPrimitive() || !value.getAsJsonPrimitive().isNumber()) {
+      throw new JsonParseException(field + " must be a finite number");
+    }
+    double result = value.getAsDouble();
+    if (!Double.isFinite(result)) {
+      throw new JsonParseException(field + " must be a finite number");
+    }
+    return result;
+  }
+
+  private static int integer(JsonElement value, String field) {
+    if (value == null || !value.isJsonPrimitive()) {
+      throw new JsonParseException(field + " must be an integer");
+    }
+    JsonPrimitive primitive = value.getAsJsonPrimitive();
+    if (!primitive.isNumber() || !primitive.getAsString().matches("-?(0|[1-9][0-9]*)")) {
+      throw new JsonParseException(field + " must be an integer");
+    }
+    try {
+      return Integer.parseInt(primitive.getAsString());
+    } catch (NumberFormatException exception) {
+      throw new JsonParseException(field + " is out of range", exception);
     }
   }
 

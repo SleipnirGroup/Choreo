@@ -6,7 +6,6 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
-import choreo.trajectory.SwerveSample;
 import choreo.trajectory.Trajectory;
 import choreo.trajectory.TrajectoryTestHelper;
 import java.util.concurrent.atomic.AtomicBoolean;
@@ -21,6 +20,7 @@ import org.wpilib.command3.Mechanism;
 import org.wpilib.command3.Scheduler;
 import org.wpilib.math.geometry.Pose2d;
 import org.wpilib.math.geometry.Rotation2d;
+import org.wpilib.math.trajectory.HolonomicSample;
 
 /**
  * Checks the coroutine patterns the Commands v3 docs show for writing an auto, which use {@code
@@ -37,7 +37,7 @@ public class CoroutineAutoTest {
   private final Mechanism intakeMechanism = new Mechanism() {};
   private final AtomicBoolean intakeCancelled = new AtomicBoolean();
   private AutoFactory factory;
-  private Trajectory<SwerveSample> oneSecond;
+  private Trajectory<HolonomicSample> oneSecond;
 
   /** Never finishes on its own, like a typical "run the intake" command. */
   private Command intake() {
@@ -73,10 +73,10 @@ public class CoroutineAutoTest {
               resets.incrementAndGet();
               pose.set(newPose);
             },
-            (SwerveSample sample) -> pose.set(sample.getPose()),
+            (HolonomicSample sample) -> pose.set(sample.pose),
             false,
             new Mechanism() {});
-    oneSecond = TrajectoryTestHelper.linearTrajectory("one", START, END, 1.0, SwerveSample.class);
+    oneSecond = TrajectoryTestHelper.linearTrajectory("one", START, END, 1.0);
   }
 
   @AfterEach

@@ -6,9 +6,7 @@ import static org.wpilib.util.ErrorMessages.requireNonNullParam;
 
 import choreo.Choreo.TrajectoryCache;
 import choreo.Choreo.TrajectoryLogger;
-import choreo.trajectory.SwerveSample;
 import choreo.trajectory.Trajectory;
-import choreo.trajectory.TrajectorySample;
 import choreo.util.ChoreoAllianceFlipUtil;
 import java.util.HashMap;
 import java.util.List;
@@ -26,6 +24,7 @@ import org.wpilib.driverstation.MatchState;
 import org.wpilib.framework.RobotBase;
 import org.wpilib.hardware.hal.HAL;
 import org.wpilib.math.geometry.Pose2d;
+import org.wpilib.math.trajectory.HolonomicSample;
 
 /**
  * A factory used to create {@link AutoRoutine}s and {@link AutoTrajectory}s.
@@ -90,11 +89,11 @@ public class AutoFactory {
   private final TrajectoryCache trajectoryCache = new TrajectoryCache();
   private final Supplier<Pose2d> poseSupplier;
   private final Consumer<Pose2d> resetOdometry;
-  private final Consumer<? extends TrajectorySample<?>> controller;
+  private final Consumer<? extends HolonomicSample> controller;
   private final AllianceContext allianceCtx;
   private final Subsystem driveSubsystem;
   private final AutoBindings bindings = new AutoBindings();
-  private final TrajectoryLogger<? extends TrajectorySample<?>> trajectoryLogger;
+  private final TrajectoryLogger<? extends HolonomicSample> trajectoryLogger;
   private final AutoRoutine voidRoutine;
 
   /**
@@ -115,7 +114,7 @@ public class AutoFactory {
    *     finish.
    * @see AutoChooser using this factory with AutoChooser to generate auto routines.
    */
-  public <SampleType extends TrajectorySample<SampleType>> AutoFactory(
+  public <SampleType extends HolonomicSample> AutoFactory(
       Supplier<Pose2d> poseSupplier,
       Consumer<Pose2d> resetOdometry,
       Consumer<SampleType> controller,
@@ -164,8 +163,7 @@ public class AutoFactory {
   /**
    * Create a factory that can be used to create {@link AutoRoutine} and {@link AutoTrajectory}.
    *
-   * @param <ST> {@link choreo.trajectory.DifferentialSample} or {@link
-   *     choreo.trajectory.SwerveSample}
+   * @param <ST> WPILib DifferentialSample or HolonomicSample.
    * @param poseSupplier A function that returns the current field-relative {@link Pose2d} of the
    *     robot.
    * @param resetOdometry A function that receives a field-relative {@link Pose2d} to reset the
@@ -177,7 +175,7 @@ public class AutoFactory {
    *     Command}s.
    * @see AutoChooser using this factory with AutoChooser to generate auto routines.
    */
-  public <ST extends TrajectorySample<ST>> AutoFactory(
+  public <ST extends HolonomicSample> AutoFactory(
       Supplier<Pose2d> poseSupplier,
       Consumer<Pose2d> resetOdometry,
       Consumer<ST> controller,
@@ -220,7 +218,8 @@ public class AutoFactory {
     if (optTrajectory.isPresent()) {
       trajectory = optTrajectory.get();
     } else {
-      trajectory = new Trajectory<SwerveSample>(trajectoryName, List.of(), List.of(), List.of());
+      trajectory =
+          new Trajectory<>(trajectoryName, HolonomicSample.class, List.of(), List.of(), List.of());
     }
     return trajectory(trajectory, routine, useBindings);
   }
@@ -239,7 +238,8 @@ public class AutoFactory {
     if (optTrajectory.isPresent()) {
       trajectory = optTrajectory.get();
     } else {
-      trajectory = new Trajectory<SwerveSample>(trajectoryName, List.of(), List.of(), List.of());
+      trajectory =
+          new Trajectory<>(trajectoryName, HolonomicSample.class, List.of(), List.of(), List.of());
     }
     return trajectory(trajectory, routine, useBindings);
   }
@@ -250,7 +250,7 @@ public class AutoFactory {
    *
    * @see AutoRoutine#trajectory(Trajectory)
    */
-  <ST extends TrajectorySample<ST>> AutoTrajectory trajectory(
+  <ST extends HolonomicSample> AutoTrajectory trajectory(
       Trajectory<ST> trajectory, AutoRoutine routine, boolean useBindings) {
     return trajectory(trajectory, routine, useBindings, Function.identity());
   }
@@ -262,7 +262,7 @@ public class AutoFactory {
    * @see AutoRoutine#trajectory(Trajectory)
    */
   @SuppressWarnings("unchecked")
-  <ST extends TrajectorySample<ST>> AutoTrajectory trajectory(
+  <ST extends HolonomicSample> AutoTrajectory trajectory(
       Trajectory<ST> trajectory,
       AutoRoutine routine,
       boolean useBindings,
@@ -392,12 +392,11 @@ public class AutoFactory {
    * does not invoke bindings added via calling {@link #bind} or {@link AutoBindings} passed into
    * the factory constructor.
    *
-   * @param <ST> {@link choreo.trajectory.DifferentialSample} or {@link
-   *     choreo.trajectory.SwerveSample}
+   * @param <ST> WPILib DifferentialSample or HolonomicSample.
    * @param trajectory The trajectory to use.
    * @return A new {@link AutoTrajectory}.
    */
-  public <ST extends TrajectorySample<ST>> Command trajectoryCmd(Trajectory<ST> trajectory) {
+  public <ST extends HolonomicSample> Command trajectoryCmd(Trajectory<ST> trajectory) {
     return trajectory(trajectory, voidRoutine, false).cmd();
   }
 
@@ -425,12 +424,11 @@ public class AutoFactory {
   /**
    * Creates a command that resets the robot's odometry to the start of a trajectory.
    *
-   * @param <ST> {@link choreo.trajectory.DifferentialSample} or {@link
-   *     choreo.trajectory.SwerveSample}
+   * @param <ST> WPILib DifferentialSample or HolonomicSample.
    * @param trajectory The trajectory to use.
    * @return A command that resets the robot's odometry.
    */
-  public <ST extends TrajectorySample<ST>> Command resetOdometry(Trajectory<ST> trajectory) {
+  public <ST extends HolonomicSample> Command resetOdometry(Trajectory<ST> trajectory) {
     return trajectory(trajectory, voidRoutine, false).resetOdometry();
   }
 

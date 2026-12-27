@@ -5,8 +5,6 @@ package choreo.util;
 import static choreo.util.FieldDimensions.FIELD_LENGTH;
 import static choreo.util.FieldDimensions.FIELD_WIDTH;
 
-import choreo.trajectory.DifferentialSample;
-import choreo.trajectory.SwerveSample;
 import java.util.Optional;
 import java.util.function.Supplier;
 import org.wpilib.driverstation.Alliance;
@@ -17,6 +15,10 @@ import org.wpilib.math.geometry.Rotation2d;
 import org.wpilib.math.geometry.Rotation3d;
 import org.wpilib.math.geometry.Translation2d;
 import org.wpilib.math.geometry.Translation3d;
+import org.wpilib.math.kinematics.ChassisAccelerations;
+import org.wpilib.math.kinematics.ChassisVelocities;
+import org.wpilib.math.trajectory.DifferentialSample;
+import org.wpilib.math.trajectory.HolonomicSample;
 
 /**
  * A utility to standardize flipping of coordinate data based on the current alliance across
@@ -34,17 +36,14 @@ public class ChoreoAllianceFlipUtil {
     /** Constructs a flipper. */
     protected Flipper() {}
 
-    /**
-     * X becomes fieldLength - x, leaves the y coordinate unchanged, and heading becomes PI -
-     * heading.
-     */
+    /** X becomes -x, leaves the y coordinate unchanged, and heading becomes PI - heading. */
     static class MirroredX extends Flipper {
       public MirroredX(double fieldLength, double fieldWidth) {
         super(fieldLength, fieldWidth);
       }
 
       public double flipX(double x) {
-        return getFieldLength() - x;
+        return -x;
       }
 
       public double flipY(double y) {
@@ -58,59 +57,11 @@ public class ChoreoAllianceFlipUtil {
       public Rotation2d flip(Rotation2d rotation) {
         return new Rotation2d(-rotation.getCos(), rotation.getSin());
       }
-
-      public SwerveSample flip(SwerveSample sample) {
-        return new SwerveSample(
-            sample.t,
-            flipX(sample.x),
-            flipY(sample.y),
-            flipHeading(sample.heading),
-            -sample.vx,
-            sample.vy,
-            -sample.omega,
-            -sample.ax,
-            sample.ay,
-            -sample.alpha,
-            // FL, FR, BL, BR
-            // Mirrored
-            // -FR, -FL, -BR, -BL
-            new double[] {
-              -sample.moduleForcesX()[1],
-              -sample.moduleForcesX()[0],
-              -sample.moduleForcesX()[3],
-              -sample.moduleForcesX()[2]
-            },
-            // FL, FR, BL, BR
-            // Mirrored
-            // FR, FL, BR, BL
-            new double[] {
-              sample.moduleForcesY()[1],
-              sample.moduleForcesY()[0],
-              sample.moduleForcesY()[3],
-              sample.moduleForcesY()[2]
-            });
-      }
-
-      public DifferentialSample flip(DifferentialSample sample) {
-        return new DifferentialSample(
-            sample.t,
-            flipX(sample.x),
-            flipY(sample.y), // No-op for mirroring
-            flipHeading(sample.heading),
-            sample.vr,
-            sample.vl,
-            -sample.omega,
-            sample.ar,
-            sample.al,
-            -sample.alpha,
-            sample.fr,
-            sample.fl);
-      }
     }
 
     /**
-     * Creates a new flipper that mirrors across x=fieldLength/2. This is intended for
-     * alliance-based flipping in rotationally asymmetric games.
+     * Creates a new flipper that mirrors across x=0. This is intended for alliance-based flipping
+     * in rotationally asymmetric games.
      *
      * @param fieldLength The length of the field.
      * @param fieldWidth The width of the field.
@@ -121,8 +72,8 @@ public class ChoreoAllianceFlipUtil {
     }
 
     /**
-     * More used for left-right variants on the same alliance. X is unchanged, Y becomes
-     * fieldWidth-y, and heading becomes -heading.
+     * More used for left-right variants on the same alliance. X is unchanged, Y becomes -y, and
+     * heading becomes -heading.
      */
     static class MirroredY extends Flipper {
       public MirroredY(double fieldLength, double fieldWidth) {
@@ -134,7 +85,7 @@ public class ChoreoAllianceFlipUtil {
       }
 
       public double flipY(double y) {
-        return getFieldWidth() - y;
+        return -y;
       }
 
       public double flipHeading(double heading) {
@@ -144,62 +95,11 @@ public class ChoreoAllianceFlipUtil {
       public Rotation2d flip(Rotation2d rotation) {
         return new Rotation2d(rotation.getCos(), -rotation.getSin());
       }
-
-      @Override
-      public SwerveSample flip(SwerveSample sample) {
-        return new SwerveSample(
-            sample.t,
-            flipX(sample.x),
-            flipY(sample.y),
-            flipHeading(sample.heading),
-            sample.vx,
-            -sample.vy,
-            -sample.omega,
-            sample.ax,
-            -sample.ay,
-            -sample.alpha,
-            // FL, FR, BL, BR
-            // Mirrored
-            // FR, FL, BR, BL
-            new double[] {
-              sample.moduleForcesX()[1],
-              sample.moduleForcesX()[0],
-              sample.moduleForcesX()[3],
-              sample.moduleForcesX()[2]
-            },
-            // FL, FR, BL, BR
-            // Mirrored
-            // -FR, -FL, -BR, -BL
-            new double[] {
-              -sample.moduleForcesY()[1],
-              -sample.moduleForcesY()[0],
-              -sample.moduleForcesY()[3],
-              -sample.moduleForcesY()[2]
-            });
-      }
-
-      @Override
-      public DifferentialSample flip(DifferentialSample sample) {
-        return new DifferentialSample(
-            sample.t,
-            flipX(sample.x),
-            flipY(sample.y), // No-op for mirroring
-            flipHeading(sample.heading),
-            sample.vr,
-            sample.vl,
-            -sample.omega,
-            sample.ar,
-            sample.al,
-            -sample.alpha,
-            sample.fr,
-            sample.fl);
-      }
     }
 
     /**
-     * Creates a new flipper that mirrors across y=fieldWidth/2. This keeps the positions on the
-     * same alliance half, but can be used to mirror left and right sides of the field, from driver
-     * perspective.
+     * Creates a new flipper that mirrors across y=0. This keeps the positions on the same alliance
+     * half, but can be used to mirror left and right sides of the field, from driver perspective.
      *
      * @param fieldLength The length of the field.
      * @param fieldWidth The width of the field.
@@ -209,7 +109,7 @@ public class ChoreoAllianceFlipUtil {
       return new MirroredY(fieldLength, fieldWidth);
     }
 
-    /** X becomes fieldLength - x, Y becomes fieldWidth - y, and heading becomes PI + heading. */
+    /** X becomes -x, Y becomes -y, and heading becomes PI + heading. */
     static class RotatedAround extends Flipper {
       public RotatedAround(double fieldLength, double fieldWidth) {
         super(fieldLength, fieldWidth);
@@ -234,50 +134,6 @@ public class ChoreoAllianceFlipUtil {
 
       public Rotation2d flip(Rotation2d rotation) {
         return new Rotation2d(-rotation.getCos(), -rotation.getSin());
-      }
-
-      @Override
-      public SwerveSample flip(SwerveSample sample) {
-        return new SwerveSample(
-            sample.t,
-            flipX(sample.x),
-            flipY(sample.y),
-            flipHeading(sample.heading),
-            -sample.vx,
-            -sample.vy,
-            sample.omega,
-            -sample.ax,
-            -sample.ay,
-            sample.alpha,
-            new double[] {
-              -sample.moduleForcesX()[0],
-              -sample.moduleForcesX()[1],
-              -sample.moduleForcesX()[2],
-              -sample.moduleForcesX()[3]
-            },
-            new double[] {
-              -sample.moduleForcesY()[0],
-              -sample.moduleForcesY()[1],
-              -sample.moduleForcesY()[2],
-              -sample.moduleForcesY()[3]
-            });
-      }
-
-      @Override
-      public DifferentialSample flip(DifferentialSample sample) {
-        return new DifferentialSample(
-            sample.t,
-            flipX(sample.x),
-            flipY(sample.y),
-            flipHeading(sample.heading),
-            sample.vl,
-            sample.vr,
-            sample.omega,
-            sample.al,
-            sample.ar,
-            sample.alpha,
-            sample.fl,
-            sample.fr);
       }
     }
     ;
@@ -361,20 +217,49 @@ public class ChoreoAllianceFlipUtil {
     public abstract Rotation2d flip(Rotation2d rotation);
 
     /**
-     * Flips a SwerveSample.
+     * Flips a WPILib trajectory sample, including its field-relative velocity and acceleration.
+     * Differential samples retain their type and wheel velocities.
      *
-     * @param sample The SwerveSample to flip.
-     * @return The flipped SwerveSample.
+     * @param sample The sample to flip.
+     * @return The flipped sample.
      */
-    public abstract SwerveSample flip(SwerveSample sample);
+    public HolonomicSample flip(HolonomicSample sample) {
+      if (sample instanceof DifferentialSample differential) {
+        return flip(differential);
+      }
+      return flipHolonomic(sample);
+    }
 
     /**
-     * Flips a DifferentialSample.
+     * Flips a WPILib differential sample.
      *
-     * @param sample The DifferentialSample to flip.
-     * @return The flipped DifferentialSample.
+     * @param sample The sample to flip.
+     * @return The flipped sample.
      */
-    public abstract DifferentialSample flip(DifferentialSample sample);
+    public DifferentialSample flip(DifferentialSample sample) {
+      boolean reflected = (flipX(1) - flipX(0)) * (flipY(1) - flipY(0)) < 0;
+      return new DifferentialSample(
+          flipHolonomic(sample),
+          reflected ? sample.rightVelocity : sample.leftVelocity,
+          reflected ? sample.leftVelocity : sample.rightVelocity);
+    }
+
+    private HolonomicSample flipHolonomic(HolonomicSample sample) {
+      double xSign = flipX(1) - flipX(0);
+      double ySign = flipY(1) - flipY(0);
+      double angularSign = xSign * ySign;
+      return new HolonomicSample(
+          sample.time,
+          flip(sample.pose),
+          new ChassisVelocities(
+              xSign * sample.velocity.vx,
+              ySign * sample.velocity.vy,
+              angularSign * sample.velocity.omega),
+          new ChassisAccelerations(
+              xSign * sample.acceleration.ax,
+              ySign * sample.acceleration.ay,
+              angularSign * sample.acceleration.alpha));
+    }
 
     /**
      * Flips a Translation2d.
@@ -600,20 +485,20 @@ public class ChoreoAllianceFlipUtil {
   }
 
   /**
-   * Flips the swerve sample to the other alliance.
+   * Flips a WPILib trajectory sample to the other alliance.
    *
-   * @param sample The swerve sample to flip.
-   * @return The flipped swerve sample.
+   * @param sample The sample to flip.
+   * @return The flipped sample.
    */
-  public static SwerveSample flip(SwerveSample sample) {
+  public static HolonomicSample flip(HolonomicSample sample) {
     return activeAllianceFlip.flip(sample);
   }
 
   /**
-   * Flips the differential sample to the other alliance.
+   * Flips a WPILib differential sample to the other alliance.
    *
-   * @param sample The differential sample to flip.
-   * @return The flipped differential sample.
+   * @param sample The sample to flip.
+   * @return The flipped sample.
    */
   public static DifferentialSample flip(DifferentialSample sample) {
     return activeAllianceFlip.flip(sample);

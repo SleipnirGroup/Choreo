@@ -4,7 +4,6 @@ package choreo.commands3;
 
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
-import choreo.trajectory.SwerveSample;
 import java.util.Optional;
 import java.util.concurrent.atomic.AtomicReference;
 import org.wpilib.command3.Mechanism;
@@ -13,6 +12,7 @@ import org.wpilib.driverstation.Alliance;
 import org.wpilib.hardware.hal.AllianceStationID;
 import org.wpilib.hardware.hal.HAL;
 import org.wpilib.math.geometry.Pose2d;
+import org.wpilib.math.trajectory.HolonomicSample;
 import org.wpilib.simulation.DriverStationSim;
 import org.wpilib.simulation.SimHooks;
 
@@ -25,7 +25,7 @@ public class AutoTestHelper {
     return new AutoFactory(
         () -> robotPose.get(),
         newPose -> robotPose.set(newPose),
-        (SwerveSample sample) -> robotPose.set(sample.getPose()),
+        (HolonomicSample sample) -> robotPose.set(sample.pose),
         useAllianceFlipping,
         new Mechanism() {},
         (sample, isStart) -> {});

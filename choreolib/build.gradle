@@ -12,7 +12,7 @@ plugins {
 }
 
 // WPILib Version
-ext.wpilibVersion = "2027.0.0-alpha-7+"
+ext.wpilibVersion = "2027.1-1.0-beta"
 
 repositories {
     mavenCentral()
@@ -38,6 +38,7 @@ dependencies {
     implementation "org.wpilib.wpimath:wpimath-java:$wpilibVersion"
     implementation "org.wpilib.wpiunits:wpiunits-java:$wpilibVersion"
     implementation "org.wpilib.wpiutil:wpiutil-java:$wpilibVersion"
+    implementation "org.ejml:ejml-java9module:0.46.0"
 
     // This is needed to use wpilibj Filesystem class
     testImplementation "org.wpilib.cscore:cscore-java:$wpilibVersion"
@@ -55,7 +56,7 @@ dependencies {
     testImplementation 'org.junit.jupiter:junit-jupiter-params:5.13.4'
     testRuntimeOnly 'org.junit.jupiter:junit-jupiter-engine:5.13.4'
     testRuntimeOnly 'org.junit.platform:junit-platform-launcher'
-    implementation 'io.avaje:avaje-jsonb:3.14'
+    implementation 'io.avaje:avaje-jsonb:3.16'
 }
 
 // src/commands2 and src/commands3 both depend on src/main

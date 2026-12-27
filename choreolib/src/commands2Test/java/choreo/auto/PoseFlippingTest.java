@@ -6,7 +6,6 @@ import static choreo.auto.AutoTestHelper.setAlliance;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
-import choreo.trajectory.SwerveSample;
 import choreo.trajectory.Trajectory;
 import choreo.util.ChoreoAllianceFlipUtil;
 import java.util.List;
@@ -17,6 +16,9 @@ import org.wpilib.driverstation.Alliance;
 import org.wpilib.hardware.hal.HAL;
 import org.wpilib.math.geometry.Pose2d;
 import org.wpilib.math.geometry.Rotation2d;
+import org.wpilib.math.kinematics.ChassisAccelerations;
+import org.wpilib.math.kinematics.ChassisVelocities;
+import org.wpilib.math.trajectory.HolonomicSample;
 
 public class PoseFlippingTest {
   AutoFactory factoryFlip;
@@ -51,36 +53,13 @@ public class PoseFlippingTest {
     Pose2d end = new Pose2d(1, 1, Rotation2d.fromRadians(1));
     Pose2d startFlipped = ChoreoAllianceFlipUtil.flip(start);
     Pose2d endFlipped = ChoreoAllianceFlipUtil.flip(end);
-    Trajectory<SwerveSample> trajectory =
+    Trajectory<HolonomicSample> trajectory =
         new Trajectory<>(
             "test",
+            HolonomicSample.class,
             List.of(
-                new SwerveSample(
-                    0,
-                    start.getX(),
-                    start.getY(),
-                    start.getRotation().getRadians(),
-                    0,
-                    0,
-                    0,
-                    0,
-                    0,
-                    0,
-                    new double[4],
-                    new double[4]),
-                new SwerveSample(
-                    0,
-                    end.getX(),
-                    end.getY(),
-                    end.getRotation().getRadians(),
-                    0,
-                    0,
-                    0,
-                    0,
-                    0,
-                    0,
-                    new double[4],
-                    new double[4])),
+                new HolonomicSample(0, start, new ChassisVelocities(), new ChassisAccelerations()),
+                new HolonomicSample(1, end, new ChassisVelocities(), new ChassisAccelerations())),
             List.of(),
             List.of());
 

@@ -6,7 +6,6 @@ import static org.wpilib.util.Alert.Level.MEDIUM;
 
 import choreo.commands3.AutoFactory.AllianceContext;
 import choreo.trajectory.Trajectory;
-import choreo.trajectory.TrajectorySample;
 import choreo.util.ChoreoAlert;
 import java.util.ArrayList;
 import java.util.List;
@@ -14,6 +13,7 @@ import java.util.function.BooleanSupplier;
 import org.wpilib.command3.Trigger;
 import org.wpilib.driverstation.RobotState;
 import org.wpilib.framework.OpModeRobot;
+import org.wpilib.math.trajectory.HolonomicSample;
 import org.wpilib.opmode.OpMode;
 
 /**
@@ -223,7 +223,7 @@ public class AutoRoutine implements OpMode {
    * @param trajectory The trajectory to use.
    * @return A new {@link AutoTrajectory}.
    */
-  public <SampleType extends TrajectorySample<SampleType>> AutoTrajectory trajectory(
+  public <SampleType extends HolonomicSample> AutoTrajectory trajectory(
       Trajectory<SampleType> trajectory) {
     return factory.trajectory(trajectory, this, true);
   }

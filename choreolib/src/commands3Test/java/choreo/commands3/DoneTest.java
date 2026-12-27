@@ -6,7 +6,6 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
-import choreo.trajectory.SwerveSample;
 import choreo.trajectory.Trajectory;
 import choreo.trajectory.TrajectoryTestHelper;
 import java.util.concurrent.atomic.AtomicInteger;
@@ -19,6 +18,7 @@ import org.wpilib.command3.Scheduler;
 import org.wpilib.command3.Trigger;
 import org.wpilib.math.geometry.Pose2d;
 import org.wpilib.math.geometry.Rotation2d;
+import org.wpilib.math.trajectory.HolonomicSample;
 
 /**
  * Checks the timing of the trajectory triggers ({@code atTime}, {@code done}, {@code doneDelayed},
@@ -56,8 +56,8 @@ public class DoneTest {
   public void testExecution() {
     Scheduler scheduler = Scheduler.getDefault();
     AutoFactory factory = AutoTestHelper.factory();
-    Trajectory<SwerveSample> trajectory =
-        TrajectoryTestHelper.linearTrajectory("test", start, end, 3.0, SwerveSample.class);
+    Trajectory<HolonomicSample> trajectory =
+        TrajectoryTestHelper.linearTrajectory("test", start, end, 3.0);
     AutoRoutine routine = new AutoRoutine(factory, "test") {};
     AutoTrajectory traj = factory.trajectory(trajectory, routine, true);
 

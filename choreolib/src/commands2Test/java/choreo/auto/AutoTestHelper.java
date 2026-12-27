@@ -17,7 +17,7 @@ public class AutoTestHelper {
     return new AutoFactory(
         () -> robotPose.get(),
         newPose -> robotPose.set(newPose),
-        sample -> robotPose.set(sample.getPose()),
+        sample -> robotPose.set(sample.pose),
         useAllianceFlipping,
         new Subsystem() {},
         (sample, isStart) -> {});
