@@ -36,6 +36,11 @@ class TRAJOPT_DLLEXPORT PointAtConstraint {
   }
 
   /// Constructs a constraint using a robot-local direction in radians.
+  ///
+  /// @param field_point Field point.
+  /// @param heading_tolerance Allowed angular deviation in radians.
+  /// @param local_heading Robot-local direction in radians.
+  /// @return The point-at constraint.
   static PointAtConstraint with_heading(Eigen::Vector2d field_point,
                                         double heading_tolerance,
                                         double local_heading) {

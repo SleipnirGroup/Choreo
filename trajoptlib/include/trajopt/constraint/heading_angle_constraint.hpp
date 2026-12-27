@@ -15,13 +15,26 @@
 
 namespace trajopt {
 
+/// Constrains the robot heading to an angular tolerance around a target.
 class TRAJOPT_DLLEXPORT HeadingAngleConstraint {
  public:
+  /// Constructs a heading angle constraint.
+  ///
+  /// @param heading Target heading in radians.
+  /// @param tolerance Allowed angular deviation in radians, nonnegative.
   explicit HeadingAngleConstraint(double heading, double tolerance)
       : m_heading{heading}, m_tolerance{tolerance} {
     assert(tolerance >= 0.0);
   }
 
+  /// Applies this constraint to the given problem.
+  ///
+  /// @param problem The optimization problem.
+  /// @param pose The robot's pose.
+  /// @param linear_velocity The robot's linear velocity.
+  /// @param angular_velocity The robot's angular velocity.
+  /// @param linear_acceleration The robot's linear acceleration.
+  /// @param angular_acceleration The robot's angular acceleration.
   void apply(
       slp::Problem<double>& problem, const slp::Pose2<double>& pose,
       [[maybe_unused]] const slp::RealVector<double>& linear_velocity,
