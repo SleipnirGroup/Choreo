@@ -51,9 +51,7 @@ Creates a new unsaved project.
 
 ## Export Diagnostic Report
 
-This creates a `.zip` containing the current project and trajectories, the
-variables source, and recent logs, then opens its folder. It includes unsaved
-edits; review its contents before sharing it with support.
+This exports a .zip file with your project `.chor` and `.traj` files, as well as some logs. Choreo support may ask for this report when trying to help you.
 
 ## Project Details
 

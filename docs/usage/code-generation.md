@@ -1,55 +1,36 @@
 # Code Generation (Java Only)
-
-In Document Settings, enable Java code generation and choose an output folder
-or enter an output root relative to the project directory. Save the project
-before choosing a folder. Choreo infers the Java package from
-directories following `java`, or you can enter a package explicitly. Choose
-whether to generate variables, trajectory metadata, and ChoreoLib helpers.
-Changes apply immediately when valid; text fields apply when you leave them.
-
-Generated files update after the relevant project files save successfully.
-Invalid variables or robot configuration leave the previous variables file
-unchanged. Save failures pause generation; the workspace reports stale files
-and lets you retry. Existing C++ or Python settings are preserved but reported
-as unsupported. Disabling an output does not delete its previously generated
-file; remove that file manually if it is no longer needed.
+To enable or disable this feature, simply go to the "Code Generation" tab in the document settings and select a folder within your Java robot project's `src/main` directory where the files should be output.
 
 !!! tip
 
-    Generated files depend on WPILib. Enabling ChoreoLib helpers also adds a
-    ChoreoLib dependency.
+    These generated Java files do not depend on ChoreoLib to work. They will be perfectly compatible with any Java project.
 
 !!! tip
 
     We recommend excluding `'**/ChoreoVars.java'` and `'**/ChoreoTraj.java'` from any Java formatter set up in your robot code. Choreo's generated files are readable, but will likely not match your formatter's rules.
 
 
-Names that are not Java identifiers are sanitized. If two names produce the
-same identifier, generation reports the collision rather than overwriting the
-previous output.
+> **NOTE**
+To make this code generation possible, Choreo requires that trajectory names are valid variable names (identifiers) in C++, Python, and Java. **Trajectory names can only contain letters (a-z, A-Z), numbers (0-9), and the underscore character (_). They cannot begin with a number.**
+> Choreo's code generation will intentionally output errored code if this rule is broken, and the code will have a comment explaining the rule. The Choreo app will indicate any trajectories that need to be renamed.
 
 
 ## Variables
 
-Choreo can output evaluated variables from the `.chex` document, including the
-robot configuration. Namespaces become nested Java classes. Supported
-quantities use WPILib units; other dimensions are emitted as SI doubles with a
-warning. Polygons are lists of vertices.
+Choreo can output a Java file containing variables defined in the Choreo GUI. This allows information such as predefined poses and robot characteristics to be shared between the robot code and the GUI, while ensuring consistency. Values will use the Java units library when possible.
 
 ### Example:
 ```java
 import frc.robot.wherever.ChoreoVars;
 
-Pose2d pose = ChoreoVars.myPoseVariable;
-Distance radius = ChoreoVars.config.radius;
-double gearing = ChoreoVars.config.gearing;
+Pose2d pose = ChoreoVars.Poses.myPoseVariable;
+Distance length = ChoreoVars.myLengthVariable;
+double simpleNumber = ChoreoVars.myNumberVariable;
 ```
 
 ## Trajectory Names
 
-Choreo can output trajectory names, split identifiers, duration, and start and
-end poses as constants in `ChoreoTraj.java`. Paths without output are omitted
-with a warning. Saved but stale output is included with a warning.
+Choreo can also output a Java file listing the name, total time, and blue-alliance start and end poses of each trajectory. Each trajectory is represented as a static constant of the ChoreoTraj.java file. The file is rewritten when the project is loaded, and when paths are generated, renamed, or deleted.
 
 ### Example: ChoreoLib
 By creating trajectories with java static constants instead of strings, references to deleted, misspelled, or nonexistent trajectories are caught at compile-time instead of runtime.
@@ -80,7 +61,7 @@ ChoreoTraj metadata = ALL_TRAJECTORIES.get(computedTrajName);
 Pose2d reef5 = metadata.initialPoseBlue();
 double stationToReef5Time = metadata.totalTimeSecs();
 // This will throw an error if the segment doesn't exist.
-double timeOfThirdSegment = metadata.segment(2).totalTimeSecs();
+Pose2d timeOfThirdSegment = metadata.segment(3).totalTimeSecs();
 ```
 
 ### Example: PathPlannerLib
