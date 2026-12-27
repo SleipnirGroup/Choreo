@@ -4,9 +4,10 @@ allowBuilds:
 packages:
   - "."
   - "document/ts"
-  - "expression/ui"
+  - "document/service/ts"
   - "expression/types"
   - "expression/language"
   - "expression/lsp/ts"
+  - "expression/ui"
   - "expression/ui-lsp"
   - "expression/service/websocket"
