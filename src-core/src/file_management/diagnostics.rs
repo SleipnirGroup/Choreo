@@ -8,10 +8,7 @@ use std::{
 
 use zip;
 
-use crate::{
-    ChoreoError, ChoreoResult,
-    spec::{project::ProjectFile, trajectory::TrajectoryFile},
-};
+use crate::{ChoreoError, ChoreoResult};
 
 fn tmpname(prefix: &str, suffix: &str, rand_len: usize) -> OsString {
     let capacity = prefix
@@ -26,39 +23,6 @@ fn tmpname(prefix: &str, suffix: &str, rand_len: usize) -> OsString {
     }
     buf.push(suffix);
     buf
-}
-
-pub fn create_diagnostic_file(
-    project: ProjectFile,
-    trajectory_files: Vec<TrajectoryFile>,
-    logs: Vec<String>,
-) -> ChoreoResult<PathBuf> {
-    let dir = std::env::temp_dir().join("choreo-diagnostics");
-    fs::create_dir_all(&dir)?;
-    let temp_path = dir.join(tmpname("choreo-diagnostics-", ".zip", 8));
-    let writer = BufWriter::new(fs::File::create(&temp_path)?);
-    let mut zip = zip::ZipWriter::new(writer);
-
-    let options = zip::write::SimpleFileOptions::default()
-        .compression_method(zip::CompressionMethod::Stored)
-        .unix_permissions(0o755);
-
-    zip.start_file("project.chor", options)?;
-    serde_json::to_writer(&mut zip, &project)?;
-
-    for trajectory_file in trajectory_files {
-        let trajectory_file_name = format!("{}.traj", trajectory_file.name);
-        zip.start_file(trajectory_file_name, options)?;
-        serde_json::to_writer(&mut zip, &trajectory_file)?;
-    }
-
-    zip.start_file("log.txt", options)?;
-    for log in logs {
-        zip.write_all(log.as_bytes())?;
-    }
-
-    zip.finish()?;
-    Ok(temp_path)
 }
 
 pub fn create_v4_diagnostic_file(

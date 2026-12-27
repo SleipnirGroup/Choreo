@@ -2,7 +2,6 @@ use std::path::PathBuf;
 
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
-use trajoptlib::error::TrajoptError;
 
 #[derive(Error, Debug, Serialize, Deserialize)]
 #[allow(missing_docs)]
@@ -18,51 +17,14 @@ pub enum ChoreoError {
     Json(String),
     #[error("Zip Error: {0}")]
     ZipError(String),
-    #[error("IPC error: {0}")]
-    Ipc(String),
-    #[error("Subprocess error: {0}")]
-    Subprocess(String),
     #[error("File writing error: {0}")]
     FileWrite(PathBuf),
     #[error("File reading error: {0}")]
     FileRead(PathBuf),
     #[error("File not found error: {0:?}")]
     FileNotFound(Option<PathBuf>),
-    #[error("Calculation error: {0}")]
-    Calculation(String),
-    #[error("TrajOpt error: {0}")]
-    TrajOpt(String),
     #[error("No Deploy Path error")]
     NoDeployPath,
-    #[error("Heading Conflict error: waypoint {0} - {1}")]
-    HeadingConflict(usize, String),
-    #[error("{0}")]
-    RemoteGenerationError(Box<ChoreoError>),
-    #[error("Update Choreo. File version too new: {0} > {1} on {2}")]
-    SchemaTooNew(usize, usize, String),
-}
-
-impl ChoreoError {
-    #[inline]
-    pub fn remote(e: impl Into<ChoreoError>) -> Self {
-        Self::RemoteGenerationError(Box::new(e.into()))
-    }
-
-    pub fn sign<T: std::fmt::Display>(actual: T, expected: T) -> Self {
-        Self::Calculation(format!("Sign error: {actual} should be {expected}"))
-    }
-
-    pub fn out_of_bounds<T: std::fmt::Display>(actual: T, expected: T) -> Self {
-        Self::Calculation(format!(
-            "Out Of Bounds error: {actual} should be {expected}"
-        ))
-    }
-
-    pub fn inequality<T: std::fmt::Display>(actual: T, expected: T) -> Self {
-        Self::Calculation(format!(
-            "Inequality error: {actual} wasn't equal to {expected}"
-        ))
-    }
 }
 
 impl From<std::io::Error> for ChoreoError {
@@ -92,17 +54,5 @@ impl From<serde_json::Error> for ChoreoError {
 impl From<zip::result::ZipError> for ChoreoError {
     fn from(e: zip::result::ZipError) -> Self {
         Self::ZipError(e.to_string())
-    }
-}
-
-impl From<TrajoptError> for ChoreoError {
-    fn from(e: TrajoptError) -> Self {
-        Self::TrajOpt(e.to_string())
-    }
-}
-
-impl From<ipc_channel::Error> for ChoreoError {
-    fn from(e: ipc_channel::Error) -> Self {
-        Self::Io(e.to_string())
     }
 }

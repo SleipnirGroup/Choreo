@@ -20,8 +20,6 @@
 )]
 
 mod error;
-mod integration_tests;
-
 pub use error::ChoreoError;
 
 /// The API for generating robot code files
@@ -35,59 +33,5 @@ pub mod spec;
 
 pub use tokio;
 
-use std::error::Error;
-
 /// Type alias for a `Result` with a `ChoreoError` error type.
 pub type ChoreoResult<T> = std::result::Result<T, error::ChoreoError>;
-
-/// Extension trait for `Result` to trace errors and warnings.
-pub trait ResultExt<T, E: Error> {
-    /// Trace an error if the result is an error.
-    #[track_caller]
-    fn trace_err(self) -> Self;
-    /// Trace a warning if the result is an error.
-    #[track_caller]
-    fn trace_warn(self) -> Self;
-    /// Trace an error if the result is an error, then execute a closure.
-    #[allow(clippy::missing_errors_doc)]
-    #[track_caller]
-    fn trace_err_then<U, F: FnOnce() -> U>(self, f: F) -> Result<U, E>;
-    /// Trace a warning if the result is an error, then execute a closure.
-    #[allow(clippy::missing_errors_doc)]
-    #[track_caller]
-    fn trace_warn_then<U, F: FnOnce() -> U>(self, f: F) -> Result<U, E>;
-}
-
-impl<T, E: Error> ResultExt<T, E> for Result<T, E> {
-    #[track_caller]
-    fn trace_err(self) -> Self {
-        if let Err(e) = &self {
-            tracing::error!("{}", e);
-        }
-        self
-    }
-
-    #[track_caller]
-    fn trace_warn(self) -> Self {
-        if let Err(e) = &self {
-            tracing::warn!("{}", e);
-        }
-        self
-    }
-
-    #[track_caller]
-    fn trace_err_then<U, F: FnOnce() -> U>(self, f: F) -> Result<U, E> {
-        if let Err(e) = &self {
-            tracing::error!("{}", e);
-        }
-        self.map(|_| f())
-    }
-
-    #[track_caller]
-    fn trace_warn_then<U, F: FnOnce() -> U>(self, f: F) -> Result<U, E> {
-        if let Err(e) = &self {
-            tracing::warn!("{}", e);
-        }
-        self.map(|_| f())
-    }
-}

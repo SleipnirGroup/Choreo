@@ -3,14 +3,13 @@ use crate::expression::ExpressionBridge;
 use crate::{api::*, logging};
 use choreo_core::ChoreoError;
 use choreo_core::file_management::WritingResources;
-use choreo_core::generation::{generate::setup_progress_sender, remote::RemoteGenerationResources};
 use choreo_core::spec::OpenFilePayload;
 use logging::now_str;
+use std::fs;
 use std::io::Write;
 use std::path::PathBuf;
 use std::sync::OnceLock;
-use std::{fs, thread};
-use tauri::{Emitter, Manager};
+use tauri::Manager;
 use tracing_appender::non_blocking::WorkerGuard;
 use tracing_subscriber::{layer::SubscriberExt, util::SubscriberInitExt};
 
@@ -45,58 +44,6 @@ static REQUESTED_FILE: OnceLock<OpenFilePayload> = OnceLock::new();
 #[tauri::command]
 fn requested_file() -> Option<OpenFilePayload> {
     REQUESTED_FILE.get().cloned()
-}
-
-#[tauri::command]
-fn build_info() -> BuildInfo {
-    BuildInfo::from_build()
-}
-
-#[tauri::command]
-pub async fn tracing_frontend(level: String, msg: String, file: String, function: Option<String>) {
-    match level.as_str() {
-        "trace" => tracing::trace!(
-            source = "frontend",
-            message = msg,
-            file = file,
-            function = function,
-            source = "frontend"
-        ),
-        "debug" => tracing::debug!(
-            source = "frontend",
-            message = msg,
-            file = file,
-            function = function,
-            source = "frontend"
-        ),
-        "info" => tracing::info!(
-            source = "frontend",
-            message = msg,
-            file = file,
-            function = function,
-            source = "frontend"
-        ),
-        "warn" => tracing::warn!(
-            source = "frontend",
-            message = msg,
-            file = file,
-            function = function,
-            source = "frontend"
-        ),
-        "error" => tracing::error!(
-            source = "frontend",
-            message = msg,
-            file = file,
-            function = function,
-            source = "frontend"
-        ),
-        _ => tracing::error!("Invalid log level: {}", level),
-    }
-}
-
-#[tauri::command]
-pub async fn error_message(error: ChoreoError) -> String {
-    error.to_string()
 }
 
 fn setup_tracing() -> Vec<WorkerGuard> {
@@ -180,8 +127,6 @@ pub fn run_tauri(project: Option<PathBuf>) {
             .expect("requested file should be set");
     }
 
-    let rx = setup_progress_sender();
-    let remote_resources = RemoteGenerationResources::new();
     let writing_resources = WritingResources::new();
 
     tauri::Builder::default()
@@ -189,30 +134,14 @@ pub fn run_tauri(project: Option<PathBuf>) {
         .plugin(tauri_plugin_dialog::init())
         .setup(move |app| {
             app.app_handle().manage(writing_resources);
-            app.app_handle().manage(remote_resources);
             app.app_handle().manage(ExpressionBridge::default());
             app.app_handle()
                 .manage(crate::v4_generation::V4Generators::default());
-
-            let progress_emitter = app.handle().clone();
-            let _ = thread::spawn(move || {
-                for received in rx {
-                    let _ = progress_emitter.emit(
-                        &format!("solver-status-{}", received.handle),
-                        received.update,
-                    );
-                }
-            });
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
             render_v4_java,
-            guess_control_interval_counts,
             open_in_explorer,
-            default_project,
-            delete_java_file,
-            read_project,
-            write_project,
             read_v4_project,
             write_v4_project,
             read_all_v4_trajectories,
@@ -224,29 +153,10 @@ pub fn run_tauri(project: Option<PathBuf>) {
             write_variables,
             create_variables,
             create_default_variables,
-            write_trajectory,
-            read_all_trajectory,
-            open_project_dialog,
-            select_codegen_folder,
-            read_trajectory,
-            rename_trajectory,
-            trajectory_up_to_date,
-            config_matches,
             set_deploy_root,
             get_deploy_root,
             requested_file,
-            delete_trajectory,
-            tracing_frontend,
-            generate_remote,
-            cancel_remote_generator,
-            cancel_all_remote_generators,
-            build_info,
-            open_diagnostic_file,
             open_v4_diagnostic_file,
-            error_message,
-            gen_traj_data_file,
-            gen_vars_file,
-            select_field_json,
             get_worker_count,
             crate::expression::expression_service_url,
             crate::v4_generation::generate_v4,
