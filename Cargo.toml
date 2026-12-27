@@ -4,6 +4,5 @@ members = [
     "src-cli",
     "src-core",
     "src-tauri",
-    "trajoptlib",
 ]
 resolver = "2"

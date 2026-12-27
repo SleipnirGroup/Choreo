@@ -38,7 +38,6 @@ option(BUILD_SHARED_LIBS "Build using shared libraries" ON)
 option(TRAJOPT_BUILD_EXAMPLES "Build examples" OFF)
 
 file(GLOB_RECURSE TrajoptLib_src CONFIGURE_DEPENDS src/*.cpp)
-list(FILTER TrajoptLib_src EXCLUDE REGEX rust_ffi.cpp)
 
 add_library(TrajoptLib ${TrajoptLib_src})
 set_target_properties(TrajoptLib PROPERTIES WINDOWS_EXPORT_ALL_SYMBOLS OFF)

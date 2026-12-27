@@ -112,7 +112,6 @@ nav:
       - C++ API: api/choreolib/cpp/index.html
   - TrajoptLib (Internal API):
       - C++ API: api/trajoptlib/cpp/index.html
-      - Rust API: api/trajoptlib/rs/trajoptlib/index.html
   - Contributing:
       - Building Choreo: contributing/building-choreo.md
       - Building ChoreoLib: contributing/building-choreolib.md

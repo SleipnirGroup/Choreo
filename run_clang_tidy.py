@@ -16,11 +16,6 @@ import sys
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
-# Files clang-tidy doesn't check, relative to the current directory.
-# trajoptlib's rust_ffi.hpp is part of the Rust build, which provides rust/cxx.h
-EXCLUDED_FILES = {Path("src/rust_ffi.hpp")}
-
-
 def write_compile_commands(
     compile_commands_filename: Path, filenames: list[Path], output_dir: Path
 ) -> list[Path]:
@@ -116,7 +111,6 @@ def main() -> None:
         for f in subprocess.check_output(
             ["git", "ls-files", "*.cpp", "*.hpp"], encoding="utf-8"
         ).split()
-        if Path(f) not in EXCLUDED_FILES
     ]
 
     # ctcache hashes the clang-tidy arguments, so the compile commands go in a
