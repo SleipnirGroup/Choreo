@@ -77,17 +77,18 @@ DifferentialTrajectoryGenerator::DifferentialTrajectoryGenerator(
   //   v = (vₗ + vᵣ) / 2
   //   ω = (vᵣ - vₗ) / (2r_b)
 
-  auto f = [this](const slp::RealMatrix<double>& x,
-                  const slp::RealMatrix<double>& u) -> slp::RealMatrix<double> {
+  const auto& m = path.drivetrain.mass;
+  double r_b = path.drivetrain.trackwidth / 2;
+  const auto& J = path.drivetrain.moi;
+
+  Eigen::Matrix<double, 2, 2> B{
+      {1.0 / m + r_b * r_b / J, 1.0 / m - r_b * r_b / J},
+      {1.0 / m - r_b * r_b / J, 1.0 / m + r_b * r_b / J}};
+
+  auto f = [this, &B](
+               const slp::RealMatrix<double>& x,
+               const slp::RealMatrix<double>& u) -> slp::RealMatrix<double> {
     slp::RealVector<double> xdot{5};
-
-    const auto& m = path.drivetrain.mass;
-    double r_b = path.drivetrain.trackwidth / 2;
-    const auto& J = path.drivetrain.moi;
-
-    Eigen::Matrix<double, 2, 2> B{
-        {1.0 / m + r_b * r_b / J, 1.0 / m - r_b * r_b / J},
-        {1.0 / m - r_b * r_b / J, 1.0 / m + r_b * r_b / J}};
 
     auto v = (x[3] + x[4]) / 2.0;
     xdot[0] = v * cos(x[2]);
@@ -233,9 +234,6 @@ DifferentialTrajectoryGenerator::DifferentialTrajectoryGenerator(
       auto u_c = 0.5 * (u_k + u_k_1);
 
       problem.subject_to(xdot_c == f(x_c, u_c));
-
-      problem.subject_to(al.at(index) == xdot_k[3]);
-      problem.subject_to(ar.at(index) == xdot_k[4]);
     }
   }
 
@@ -267,6 +265,13 @@ DifferentialTrajectoryGenerator::DifferentialTrajectoryGenerator(
 
     // −Fₘₐₓ < Fᵣ < Fₘₐₓ
     problem.subject_to(slp::bounds(-F_max, Fr.at(index), F_max));
+
+    // Apply wheel acceleration constraints
+    //
+    //   aₖ = Buₖ
+    slp::RealMatrix<double> a_k{{al.at(index)}, {ar.at(index)}};
+    slp::RealMatrix<double> u_k{{Fl.at(index)}, {Fr.at(index)}};
+    problem.subject_to(a_k == B * u_k);
   }
 
   for (size_t wpt_index = 0; wpt_index < wpt_cnt; ++wpt_index) {

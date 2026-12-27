@@ -215,6 +215,13 @@ SwerveTrajectoryGenerator::SwerveTrajectoryGenerator(
     }
   }
 
+  // The last sample's acceleration is that of the last interval
+  if (samp_tot > 1) {
+    problem.subject_to(ax.at(samp_tot - 1) == ax.at(samp_tot - 2));
+    problem.subject_to(ay.at(samp_tot - 1) == ay.at(samp_tot - 2));
+    problem.subject_to(α.at(samp_tot - 1) == α.at(samp_tot - 2));
+  }
+
   for (size_t index = 0; index < samp_tot; ++index) {
     const auto& θ_k = θ.at(index);
     slp::RealVector<double> v_k{{vx.at(index)}, {vy.at(index)}};
