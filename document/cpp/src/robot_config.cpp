@@ -71,10 +71,9 @@ wpi::util::json RobotConfig::ToJson() const {
   const int drive_configs = static_cast<int>(differential.has_value()) +
                             static_cast<int>(swerve.has_value()) +
                             static_cast<int>(mecanum.has_value());
-  const bool matches =
-      (driveType == DriveType::Swerve && swerve) ||
-      (driveType == DriveType::Differential && differential) ||
-      (driveType == DriveType::Mecanum && mecanum);
+  const bool matches = (driveType == DriveType::Swerve && swerve) ||
+                       (driveType == DriveType::Differential && differential) ||
+                       (driveType == DriveType::Mecanum && mecanum);
   if (drive_configs != 1 || !matches) {
     throw std::invalid_argument(
         "exactly one drive configuration matching drive type is required");
@@ -87,8 +86,7 @@ wpi::util::json RobotConfig::ToJson() const {
       : driveType == DriveType::Differential ? "Differential"
                                              : "Mecanum",
       "mass", mass.value(), "inertia", inertia.value(), "gearing", gearing,
-      "radius", radius.value(), "cof", cof, "bumpers", polygon, "motor",
-      motor);
+      "radius", radius.value(), "cof", cof, "bumpers", polygon, "motor", motor);
   if (differential) {
     json["differential"] = *differential;
   }
@@ -123,8 +121,7 @@ RobotConfig RobotConfig::FromJson(const wpi::util::json& json) {
   result.radius = wpi::units::meter_t{json.at("radius").get_number()};
   result.cof = json.at("cof").get_number();
   if (json.contains("differential")) {
-    result.differential =
-        json.at("differential").get<DifferentialWheels>();
+    result.differential = json.at("differential").get<DifferentialWheels>();
   }
   if (json.contains("swerve")) {
     result.swerve = json.at("swerve").get<SwerveWheels>();

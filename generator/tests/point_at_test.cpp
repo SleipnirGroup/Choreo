@@ -30,7 +30,8 @@ void check_initial_guess_headings() {
   for (const auto* solution : {&linear, &spline}) {
     if (solution->heading.size() != 9 ||
         solution->heading.back() <= std::numbers::pi) {
-      throw std::runtime_error("initial guess did not cross the heading branch cut");
+      throw std::runtime_error(
+          "initial guess did not cross the heading branch cut");
     }
     for (size_t i = 1; i < solution->heading.size(); ++i) {
       if (std::abs(solution->heading[i] - solution->heading[i - 1]) >
