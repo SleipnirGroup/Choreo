@@ -1,17 +1,15 @@
 import { Instance, getEnv, getParent, isAlive, types } from "mobx-state-tree";
-import { Expr, Waypoint } from "./schema/DocumentTypes";
+import type { Pose2d, Waypoint } from "@choreo/document";
 import { Env } from "./DocumentManager";
-import { ExpressionStore } from "./ExpressionStore";
+import { literalPose, PoseExpressionStore } from "./PoseExpressionStore";
 import { NavbarItemData } from "./UIData";
 import { tracing } from "./tauriTracing";
 
-export const DEFAULT_WAYPOINT: Omit<Waypoint<number>, "uuid"> = {
-  x: 0,
-  y: 0,
-  heading: 0,
+export const DEFAULT_WAYPOINT: Omit<Waypoint, "uuid"> = {
+  pose: literalPose(0, 0, 0),
   fixTranslation: true,
   fixHeading: true,
-  intervals: 40,
+  intervals: 10,
   split: false,
   overrideIntervals: false
 };
@@ -20,12 +18,10 @@ export const DEFAULT_WAYPOINT: Omit<Waypoint<number>, "uuid"> = {
 // to see all the places that change with every schema upgrade.
 export const HolonomicWaypointStore = types
   .model("WaypointStore", {
-    x: ExpressionStore,
-    y: ExpressionStore,
-    heading: ExpressionStore,
+    pose: PoseExpressionStore,
     fixTranslation: true,
     fixHeading: true,
-    intervals: 40,
+    intervals: 10,
     overrideIntervals: false,
     split: false,
     uuid: types.identifier
@@ -33,13 +29,9 @@ export const HolonomicWaypointStore = types
   .views((self) => {
     return {
       get type(): number {
-        if (self.fixHeading) {
-          return 0; // Full
-        } else if (self.fixTranslation) {
-          return 1; // Translation
-        } else {
-          return 2; // Empty
-        }
+        return self.fixTranslation
+          ? self.fixHeading ? 0 : 1
+          : self.fixHeading ? 3 : 2;
       },
       get selected(): boolean {
         if (!isAlive(self)) {
@@ -47,12 +39,10 @@ export const HolonomicWaypointStore = types
         }
         return self.uuid === getEnv<Env>(self).selectedSidebar();
       },
-      get serialize(): Waypoint<Expr> {
+      get serialize(): Waypoint {
         return {
           uuid: self.uuid,
-          x: self.x.serialize,
-          y: self.y.serialize,
-          heading: self.heading.serialize,
+          pose: self.pose.serialize,
           fixTranslation: self.fixTranslation,
           fixHeading: self.fixHeading,
           intervals: self.intervals,
@@ -78,10 +68,8 @@ export const HolonomicWaypointStore = types
   }))
   .actions((self) => {
     return {
-      deserialize(point: Waypoint<Expr>) {
-        self.x.deserialize(point.x);
-        self.y.deserialize(point.y);
-        self.heading.deserialize(point.heading);
+      deserialize(point: Waypoint) {
+        self.pose.deserialize(point.pose);
         self.fixTranslation = point.fixTranslation;
         self.fixHeading = point.fixHeading;
         self.intervals = point.intervals;
@@ -111,12 +99,22 @@ export const HolonomicWaypointStore = types
       },
       setSplit(split: boolean) {
         self.split = split;
+      },
+      cachePose(source: string, value: Pose2d) {
+        if (self.pose.exp !== source) return;
+        const previous = self.pose.val;
+        if (
+          previous?.translation.x === value.translation.x &&
+          previous.translation.y === value.translation.y &&
+          previous.rotation.radians === value.rotation.radians
+        ) return;
+        getEnv<Env>(self).history().withoutUndo(() => self.pose.setValue(value));
       }
     };
   })
   .actions((self) => ({
     setType(type: number) {
-      self.setFixHeading(type == 0);
+      self.setFixHeading(type == 0 || type == 3);
       self.setFixTranslation(type == 0 || type == 1);
     }
   }))

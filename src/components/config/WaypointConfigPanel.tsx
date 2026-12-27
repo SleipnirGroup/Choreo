@@ -1,15 +1,16 @@
 import { ToggleButton, ToggleButtonGroup, Tooltip } from "@mui/material";
 import { observer } from "mobx-react";
+import { isAlive } from "mobx-state-tree";
 import { Component, ReactElement } from "react";
+import { toast } from "react-toastify";
 import { IHolonomicWaypointStore } from "../../document/HolonomicWaypointStore";
 import { WaypointData } from "../../document/UIData";
 import BooleanInput from "../input/BooleanInput";
-import ExpressionInput from "../input/ExpressionInput";
+import ExpressionField from "../input/ExpressionField";
 import ExpressionInputList from "../input/ExpressionInputList";
 import Input from "../input/Input";
 import InputList from "../input/InputList";
 import styles from "./WaypointConfigPanel.module.css";
-import PoseAssignToWaypointDropdown from "./PoseAssignToWaypointDropdown";
 import { doc } from "../../document/DocumentManager";
 
 type Props = { waypoint: IHolonomicWaypointStore | null; index: number };
@@ -28,29 +29,36 @@ class WaypointPanel extends Component<Props, State> {
     const { waypoint } = this.props;
     const waypointType = this.props.waypoint?.type;
     if (this.isWaypointNonNull(waypoint)) {
+      const source = waypoint.pose.exp;
+      const path = doc.pathlist.activePath;
+      const points = path.params.waypoints;
+      const snapshotIndex = path.snapshot?.waypoints.findIndex(
+        (point) => point.uuid === waypoint.uuid
+      ) ?? -1;
+      const generatedIntervals =
+        snapshotIndex >= 0 &&
+        !waypoint.isLast() &&
+        path.snapshot?.waypoints[snapshotIndex + 1]?.uuid ===
+          points[this.props.index + 1]?.uuid
+          ? (path.trajectory.intervals[snapshotIndex] ?? null)
+          : null;
       return (
         <div className={styles.WaypointPanel}>
           <span>
             <ExpressionInputList>
-              <ExpressionInput
-                title="x"
-                enabled={true}
-                maxWidthCharacters={8}
-                number={waypoint.x}
-              ></ExpressionInput>
-              <ExpressionInput
-                title="y"
-                enabled={true}
-                maxWidthCharacters={8}
-                number={waypoint.y}
-              ></ExpressionInput>
-              <ExpressionInput
-                title="θ"
-                enabled={waypoint.fixHeading}
-                maxWidthCharacters={8}
-                number={waypoint.heading}
-                //setNumber={(heading) => waypoint!.setHeading(heading)}
-              ></ExpressionInput>
+              <ExpressionField
+                label="Pose"
+                ariaLabel={`Waypoint ${this.props.index + 1} pose`}
+                source={source}
+                expectedType="Pose"
+                onDraftChange={waypoint.pose.setDraft}
+                onCommit={(next) => {
+                  if (!isAlive(waypoint) || waypoint.pose.exp !== source) {
+                    throw new Error("The waypoint expression changed while editing.");
+                  }
+                  waypoint.pose.setSource(next);
+                }}
+              />
             </ExpressionInputList>
           </span>
 
@@ -63,25 +71,6 @@ class WaypointPanel extends Component<Props, State> {
             }}
           >
             <InputList>
-              <span style={{ gridColumn: "1 / 5" }}>
-                <PoseAssignToWaypointDropdown
-                  setXExpression={(node) => waypoint.x.set(node)}
-                  setYExpression={(node) => waypoint.y.set(node)}
-                  setHeadingExpression={(node) => waypoint.heading.set(node)}
-                  poses={doc.variables.sortedPoseNames.map((k) => ({
-                    title: k,
-                    variableName: k
-                  }))}
-                  allowDefinePose={true}
-                  onDefinePose={(variableName) => {
-                    doc.variables.addPose(variableName, {
-                      x: waypoint.x.serialize,
-                      y: waypoint.y.serialize,
-                      heading: waypoint.heading.serialize
-                    });
-                  }}
-                ></PoseAssignToWaypointDropdown>
-              </span>
               <Input
                 title="Intervals"
                 suffix=""
@@ -92,16 +81,24 @@ class WaypointPanel extends Component<Props, State> {
                   waypoint.setOverrideIntervals(e);
                 }}
                 maxWidthCharacters={4}
-                number={waypoint.intervals}
+                number={
+                  waypoint.overrideIntervals
+                    ? waypoint.intervals
+                    : generatedIntervals
+                }
                 roundingPrecision={0}
                 setNumber={(num) => {
+                  if (!Number.isSafeInteger(num) || num < 1) {
+                    toast.error("Intervals must be a positive whole number.");
+                    return;
+                  }
                   waypoint.setIntervals(num);
                 }}
                 titleTooltip="Override the number of intervals between this and the next waypoint. Ten intervals produce eleven samples, including both waypoints."
               ></Input>
               <BooleanInput
                 title={"Split"}
-                enabled={true}
+                enabled={!waypoint.isLast() && this.props.index !== 0}
                 value={waypoint.split}
                 setValue={(s) => waypoint.setSplit(s)}
                 titleTooltip="Split trajectory at this point. Does not force stopping."
@@ -114,7 +111,7 @@ class WaypointPanel extends Component<Props, State> {
               exclusive
               value={waypointType}
               onChange={(_e, newSelection) => {
-                waypoint?.setType(newSelection);
+                if (newSelection !== null) waypoint.setType(newSelection);
               }}
             >
               {Object.entries(WaypointData).map((entry) => {
@@ -133,6 +130,7 @@ class WaypointPanel extends Component<Props, State> {
                   >
                     <ToggleButton
                       value={waypoint.index}
+                      aria-label={waypoint.name}
                       sx={{
                         color: "var(--accent-purple)",
                         "&.Mui-selected": {

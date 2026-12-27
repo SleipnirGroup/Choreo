@@ -6,7 +6,7 @@ import {
   PathGradients
 } from "../components/config/robotconfig/PathGradient";
 import LocalStorageKeys from "../util/LocalStorageKeys";
-import { ConstraintKey } from "./ConstraintDefinitions";
+import type { ConstraintKey } from "./UIData";
 import {
   NUM_SETTINGS_TABS,
   NavbarData,
@@ -49,6 +49,7 @@ export const UIStateStore = types
     robotConfigOpen: false,
     mainMenuOpen: false,
     variablesPanelOpen: false,
+    batchGenerating: false,
     settingsTab: types.refinement(
       types.integer,
       (i) => i >= 0 && i < NUM_SETTINGS_TABS
@@ -95,7 +96,8 @@ export const UIStateStore = types
         return (
           self.selectedNavbarItem == NavbarLabels.FullWaypoint ||
           self.selectedNavbarItem == NavbarLabels.TranslationWaypoint ||
-          self.selectedNavbarItem == NavbarLabels.EmptyWaypoint
+          self.selectedNavbarItem == NavbarLabels.EmptyWaypoint ||
+          self.selectedNavbarItem == NavbarLabels.HeadingWaypoint
         );
       },
       isConstraintSelected() {
@@ -170,6 +172,9 @@ export const UIStateStore = types
     },
     setVariablesPanelOpen(open: boolean) {
       self.variablesPanelOpen = open;
+    },
+    setBatchGenerating(running: boolean) {
+      self.batchGenerating = running;
     },
     setPathAnimationTimestamp(time: number) {
       self.pathAnimationTimestamp = time;

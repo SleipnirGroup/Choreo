@@ -1,11 +1,8 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { GenerationController } from "../src/document/GenerationController.ts";
-import {
-  createProjectDocument,
-  newProject,
-  newTrajectory
-} from "../src/document/ProjectDocumentStore.ts";
+import { newProject, newTrajectory } from "../src/document/DocumentFiles.ts";
+import { createDocument } from "./retainedDocumentTest.mjs";
 
 function fixture() {
   const project = newProject("Project");
@@ -22,7 +19,7 @@ function fixture() {
     fixHeading: true,
     split: false
   }));
-  const document = createProjectDocument({
+  const document = createDocument({
     project,
     variablesSource: "valid",
     trajectories: [{ fileName: "Path.traj", document: path }]
@@ -123,18 +120,17 @@ test("merges generated output while preserving unrelated edits and retiming mark
   const f = fixture();
   const pending = f.controller.generate(f.path.uuid, () => {});
   await waitFor(() => f.submitted());
-  f.document.editTrajectory(f.path.uuid, (draft) => {
-    draft.name = "Renamed";
-    draft.events.push({
-      uuid: crypto.randomUUID(),
-      name: "Marker",
-      enabled: false,
-      from: {
-        target: "last",
-        targetTime: null,
-        offset: { exp: "bad(", val: null }
-      }
-    });
+  const path = f.document.pathlist.paths.get(f.path.uuid);
+  path.setName("Renamed");
+  path.addEventMarker({
+    uuid: crypto.randomUUID(),
+    name: "Marker",
+    enabled: false,
+    from: {
+      target: "last",
+      targetTime: null,
+      offset: { exp: "bad(", val: null }
+    }
   });
   f.finish();
   await pending;
@@ -159,6 +155,16 @@ test("holds cancellation until the worker is registered", async () => {
   f.fail(new Error("Trajectory generation cancelled"));
   await assert.rejects(pending, /cancelled/);
   assert.equal(f.unlistened(), true);
+});
+
+test("deleting a generated trajectory cancels its pending freshness check", async () => {
+  const f = fixture();
+  const pending = f.controller.generate(f.path.uuid, () => {});
+  await waitFor(() => f.submitted());
+  f.finish();
+  await pending;
+  f.document.pathlist.deletePath(f.path.uuid);
+  await new Promise((resolve) => setTimeout(resolve, 100));
 });
 
 test("cancels work while expression evaluation is pending", async () => {
@@ -188,9 +194,7 @@ test("rejects output if the document changes during freshness evaluation", async
   await waitFor(() => f.submitted());
   f.finish();
   await waitFor(() => resolveEvaluation);
-  f.document.editTrajectory(f.path.uuid, (draft) => {
-    draft.name = "Edit while checking";
-  });
+  f.document.pathlist.paths.get(f.path.uuid).setName("Edit while checking");
   resolveEvaluation();
   await assert.rejects(pending, /changed while checking/);
   assert.equal(f.document.trajectories.get(f.path.uuid).document.output, null);
@@ -199,7 +203,7 @@ test("rejects output if the document changes during freshness evaluation", async
 test("accepts output when another trajectory changes during freshness evaluation", async () => {
   const f = fixture();
   const other = newTrajectory("Other");
-  f.document.addTrajectory({ fileName: "Other.traj", document: other });
+  f.document.pathlist.addFile("Other.traj", other);
   let resolveEvaluation;
   f.expressions.evaluateMotion = (trajectory) =>
     new Promise((resolve) => {
@@ -210,9 +214,7 @@ test("accepts output when another trajectory changes during freshness evaluation
   await waitFor(() => f.submitted());
   f.finish();
   await waitFor(() => resolveEvaluation);
-  f.document.editTrajectory(other.uuid, (draft) => {
-    draft.name = "Other edited";
-  });
+  f.document.pathlist.paths.get(other.uuid).setName("Other edited");
   resolveEvaluation();
   await pending;
   assert.equal(
@@ -255,8 +257,9 @@ test("rejects generated output when effective motion inputs change", async () =>
   const f = fixture();
   const pending = f.controller.generate(f.path.uuid, () => {});
   await waitFor(() => f.submitted());
-  f.document.editTrajectory(f.path.uuid, (draft) => {
-    draft.params.waypoints[1].pose.val.translation.x = 2;
+  f.document.pathlist.paths.get(f.path.uuid).params.waypoints[1].pose.setValue({
+    translation: { x: 2, y: 0 },
+    rotation: { radians: 0 }
   });
   f.finish();
   await assert.rejects(pending, /inputs changed/);

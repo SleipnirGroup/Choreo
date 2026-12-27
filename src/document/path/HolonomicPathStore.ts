@@ -1,12 +1,16 @@
 import { IReactionDisposer, reaction } from "mobx";
-import type { WaypointID } from "@choreo/document";
+import type {
+  Parameters,
+  RobotConfig as EvaluatedRobotConfig,
+  TrajectoryFile,
+  WaypointID
+} from "@choreo/document";
 import {
   IAnyStateTreeNode,
   Instance,
   destroy,
   getEnv,
   getParentOfType,
-  isAlive,
   types
 } from "mobx-state-tree";
 import {
@@ -14,7 +18,6 @@ import {
   Expr,
   TRAJ_SCHEMA_VERSION,
   Waypoint,
-  type ChoreoPath,
   type Trajectory
 } from "../schema/DocumentTypes";
 import { Env, uiState } from "../DocumentManager";
@@ -27,10 +30,7 @@ import { ChoreoPathStore } from "./ChoreoPathStore";
 import { ChoreoTrajectoryStore } from "./ChoreoTrajectoryStore";
 import { PathUIStore } from "./PathUIStore";
 import { findUUIDIndex } from "./utils";
-import { Commands } from "../tauriCommands";
-import { tracing } from "../tauriTracing";
-import { SavingState } from "../UIStateStore";
-import { toast, ToastContentProps } from "react-toastify";
+import { toast } from "react-toastify";
 export function waypointIDToText(
   id: WaypointID | undefined,
   points: IHolonomicWaypointStore[]
@@ -41,29 +41,31 @@ export function waypointIDToText(
   return findUUIDIndex(id.uuid, points) + 1;
 }
 
-export const DEFAULT_EVENT_MARKER: EventMarker = {
-  name: "Marker",
-  from: {
-    target: undefined,
-    offset: {
-      exp: "0 s",
-      val: 0
-    },
-    targetTimestamp: undefined
-  },
-  event: undefined
-};
+function newEventMarker(): EventMarker {
+  return {
+    uuid: crypto.randomUUID(),
+    name: "Marker",
+    enabled: true,
+    from: {
+      target: "first",
+      offset: { exp: "0 s", val: 0 },
+      targetTime: null
+    }
+  };
+}
 // When adding new fields, consult
 // https://choreo.autos/contributing/schema-upgrade/
 // to see all the places that change with every schema upgrade.
 export const HolonomicPathStore = types
   .model("HolonomicPathStore", {
-    snapshot: types.frozen<ChoreoPath<number>>(),
+    snapshot: types.maybeNull(types.frozen<Parameters>()),
     params: ChoreoPathStore,
     trajectory: ChoreoTrajectoryStore,
     ui: PathUIStore,
     markers: types.array(EventMarkerStore),
     name: "",
+    fileName: "",
+    generatedConfig: types.maybeNull(types.frozen<EvaluatedRobotConfig>()),
     uuid: types.identifier
   })
   .views((self) => {
@@ -88,6 +90,18 @@ export const HolonomicPathStore = types
           trajectory: self.trajectory.serialize,
           snapshot: self.snapshot,
           events: markers
+        };
+      },
+      get file(): TrajectoryFile {
+        return {
+          uuid: self.uuid,
+          name: self.name,
+          version: 4,
+          config: self.generatedConfig,
+          snapshot: self.snapshot,
+          params: self.params.serialize,
+          output: self.trajectory.fileOutput,
+          events: self.markers.map((marker) => marker.serialize)
         };
       },
       lowestSelectedPoint(): IHolonomicWaypointStore | null {
@@ -121,20 +135,48 @@ export const HolonomicPathStore = types
         }
       },
       addEventMarker(marker?: EventMarker): IEventMarkerStore {
-        const m = marker ?? DEFAULT_EVENT_MARKER;
+        const m = marker ?? newEventMarker();
         const toAdd = getEnv<Env>(self).create.EventMarkerStore(m);
 
         self.markers.push(toAdd);
-        toAdd.deserialize(m, getEnv<Env>(self).create.CommandStore);
+        toAdd.deserialize(m);
         return toAdd;
       },
-      setSnapshot(snap: ChoreoPath<number>) {
+      refreshMarkerAnchors() {
+        self.markers.forEach((marker) => marker.from.refreshTargetTimestamp());
+      },
+      setSnapshot(snap: Parameters | null) {
         self.snapshot = snap;
+      },
+      applyGeneratedFile(file: TrajectoryFile) {
+        if (file.uuid !== self.uuid) {
+          throw new Error("Cannot apply output to a different trajectory");
+        }
+        if (file.events.length !== self.markers.length) {
+          throw new Error("A marker changed while applying generated output");
+        }
+        const markerTimes = self.markers.map((marker) => {
+          const generated = file.events.find(
+            (event) => event.uuid === marker.uuid
+          );
+          if (!generated) {
+            throw new Error("A marker changed while applying generated output");
+          }
+          return generated.from.targetTime;
+        });
+        self.generatedConfig = file.config;
+        self.snapshot = file.snapshot;
+        self.trajectory.deserializeFileOutput(file.output);
+        self.markers.forEach((marker, index) =>
+          marker.from.setTargetTimestamp(markerTimes[index] ?? undefined)
+        );
+        self.ui.setUpToDate(true);
       },
       setName(name: string) {
         self.name = name;
+        self.fileName = `${name}.traj`;
       },
-      addWaypoint(waypoint?: Partial<Waypoint<Expr>>): IHolonomicWaypointStore {
+      addWaypoint(waypoint?: Partial<Waypoint>): IHolonomicWaypointStore {
         self.params.waypoints.push(
           getEnv<Env>(self).create.WaypointStore(
             Object.assign(
@@ -143,6 +185,7 @@ export const HolonomicPathStore = types
             )
           )
         );
+        self.markers.forEach((marker) => marker.from.refreshTargetTimestamp());
         if (self.params.waypoints.length === 1) {
           getEnv<Env>(self).select(self.params.waypoints[0]);
         }
@@ -160,13 +203,8 @@ export const HolonomicPathStore = types
 
         return self.params.waypoints[self.params.waypoints.length - 1];
       },
-      checkUpToDate() {
-        return Promise.all([
-          Commands.trajectoryUpToDate(self.serialize),
-          self.trajectory.isConfigUpToDate()
-        ]).then(([trajectoryUpToDate, configUpToDate]) =>
-          self.ui.setUpToDate(trajectoryUpToDate && configUpToDate)
-        );
+      checkUpToDate(): Promise<void> {
+        return getEnv<Env>(self).checkTrajectoryFreshness(self.uuid);
       }
     };
   })
@@ -182,9 +220,6 @@ export const HolonomicPathStore = types
             m.from.setTargetTimestamp(ser.trajectory.waypoints[index]);
           }
         });
-        ser.params.waypoints.forEach((w, i) =>
-          self.params.waypoints[i].setIntervals(w.intervals)
-        );
         self.setSnapshot(ser.snapshot);
         self.ui.setUpToDate(true);
       },
@@ -198,54 +233,40 @@ export const HolonomicPathStore = types
         ser.events.forEach((m) => {
           self.addEventMarker(m);
         });
-        self.checkUpToDate(); // spawned, non awaited promise
+        self.checkUpToDate();
+      },
+      deserializeFile(file: TrajectoryFile, fileName: string) {
+        if (file.uuid !== self.uuid) {
+          throw new Error("Cannot change a trajectory UUID");
+        }
+        self.name = file.name;
+        self.fileName = fileName;
+        self.generatedConfig = file.config;
+        self.snapshot = file.snapshot;
+        self.params.deserialize(file.params);
+        self.trajectory.deserializeFileOutput(file.output);
+        self.markers.clear();
+        file.events.forEach((marker) => self.addEventMarker(marker));
+        self.ui.setVisibleWaypointsStart(0);
+        self.ui.setVisibleWaypointsEnd(
+          Math.max(0, file.params.waypoints.length - 1)
+        );
       }
     };
   })
   .actions((self) => {
     let autosaveDisposer: IReactionDisposer;
     let robotConfigListenerDisposer: IReactionDisposer;
-    let exporter: Env["exporter"] = (uuid) => getEnv(self)?.exporter(uuid);
-    let debounceId: ReturnType<typeof setTimeout> | undefined = undefined;
-    let revision = 0;
+    let checkUpToDateDebounceId: ReturnType<typeof setTimeout> | undefined;
+    let exportEnabled = true;
     const performSave = () => {
-      clearTimeout(debounceId);
-      if (!uiState.hasSaveLocation) {
-        return;
+      if (exportEnabled && uiState.hasSaveLocation) {
+        void getEnv<Env>(self)
+          .exporter(self.uuid)
+          .catch((error: unknown) =>
+            toast.error(`Could not save trajectory: ${String(error)}`)
+          );
       }
-      const savingRevision = revision;
-      const pathName = self.name;
-      self.ui.setSavingState(SavingState.SAVING);
-      void toast
-        .promise(
-          exporter(self.uuid)
-            .then(() => {
-              if (isAlive(self) && revision === savingRevision) {
-                self.ui.setSavingState(SavingState.SAVED);
-              }
-            })
-            .catch((error: unknown) => {
-              if (isAlive(self) && revision === savingRevision) {
-                self.ui.setSavingState(SavingState.ERROR);
-              }
-              throw error;
-            }),
-          {
-            error: {
-              render(toastProps: ToastContentProps<unknown>) {
-                const error = toastProps.data;
-                const detail =
-                  typeof error === "object" &&
-                  error !== null &&
-                  "content" in error
-                    ? String(error.content)
-                    : String(error);
-                return `"${pathName}" save failed: ${detail}`;
-              }
-            }
-          }
-        )
-        .catch(tracing.error);
     };
     const afterCreate = () => {
       // Anything accessed in self.serialize will cause the trajectory to be marked stale
@@ -255,19 +276,13 @@ export const HolonomicPathStore = types
         () => {
           return self.serialize;
         },
-        (ser) => {
-          revision++;
-          self.checkUpToDate();
-          clearTimeout(debounceId);
-          debounceId = setTimeout(performSave, 50);
-        }
-      );
-      let checkUpToDateDebounceId: ReturnType<typeof setTimeout> | undefined =
-        undefined;
-      robotConfigListenerDisposer = reaction(
-        () => self.trajectory.currentConfigSnapshot,
         () => {
           self.checkUpToDate();
+        }
+      );
+      robotConfigListenerDisposer = reaction(
+        () => [self.generatedConfig, self.snapshot, self.trajectory.fileOutput],
+        () => {
           clearTimeout(checkUpToDateDebounceId);
           checkUpToDateDebounceId = setTimeout(() => self.checkUpToDate(), 50);
         }
@@ -275,12 +290,12 @@ export const HolonomicPathStore = types
     };
     /**Only to be used on the default path*/
     const disableExport = () => {
-      exporter = (uuid) => Promise.resolve();
+      exportEnabled = false;
     };
     const beforeDestroy = () => {
+      clearTimeout(checkUpToDateDebounceId);
       autosaveDisposer();
       robotConfigListenerDisposer();
-      clearTimeout(debounceId);
     };
     return {
       afterCreate,

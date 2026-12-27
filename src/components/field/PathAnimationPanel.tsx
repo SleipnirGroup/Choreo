@@ -5,7 +5,7 @@ import PathAnimationSlider from "./PathAnimationSlider";
 import IconButton from "@mui/material/IconButton";
 import PlayIcon from "@mui/icons-material/PlayArrow";
 import PauseIcon from "@mui/icons-material/Pause";
-import { autorun } from "mobx";
+import { autorun, type IReactionDisposer } from "mobx";
 import { Tooltip } from "@mui/material";
 import hotkeys from "hotkeys-js";
 
@@ -25,8 +25,18 @@ class PathAnimationPanel extends Component<Props, State> {
   i = 0;
   then = Date.now();
   step = (dt: number) => this.incrementTimer(dt);
+  private disposePathReaction?: IReactionDisposer;
+  private togglePlayback = (event: KeyboardEvent) => {
+    event.preventDefault();
+    if (this.state.running) {
+      this.onStop();
+    } else {
+      this.onStart();
+    }
+  };
 
   onStart() {
+    if (this.totalTime <= 0) return;
     this.then = Date.now();
     this.setState({ running: true });
     if (Math.abs(this.totalTime - uiState.pathAnimationTimestamp) < 0.05) {
@@ -58,18 +68,16 @@ class PathAnimationPanel extends Component<Props, State> {
     }
   }
   componentDidMount(): void {
-    hotkeys("space", "all", (e) => {
-      e.preventDefault();
-      if (this.state.running) {
-        this.onStop();
-      } else {
-        this.onStart();
-      }
-    });
-    autorun(() => {
+    hotkeys("space", "all", this.togglePlayback);
+    this.disposePathReaction = autorun(() => {
       const _ = doc.pathlist.activePathUUID;
       this.onStop();
     });
+  }
+  componentWillUnmount(): void {
+    hotkeys.unbind("space", "all", this.togglePlayback);
+    this.disposePathReaction?.();
+    window.cancelAnimationFrame(this.timerId);
   }
   render() {
     const activePath = doc.pathlist.activePath;

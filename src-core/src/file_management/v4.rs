@@ -85,6 +85,21 @@ pub async fn write_java_files(
     output_root: &str,
     files: &BTreeMap<String, String>,
 ) -> ChoreoResult<()> {
+    let directory = java_directory(root, output_root)?;
+    if files.keys().any(|name| !is_generated_java_name(name)) {
+        return Err(ChoreoError::Io("Invalid generated Java filename".into()));
+    }
+    if files.is_empty() {
+        return Ok(());
+    }
+    fs::create_dir_all(&directory).await?;
+    for (name, contents) in files {
+        atomic::replace(directory.join(name), contents.as_bytes().to_vec(), false).await?;
+    }
+    Ok(())
+}
+
+fn java_directory(root: &Path, output_root: &str) -> ChoreoResult<std::path::PathBuf> {
     let relative = Path::new(output_root);
     if output_root.trim().is_empty()
         || relative.is_absolute()
@@ -100,19 +115,29 @@ pub async fn write_java_files(
             "Code generation root must be a relative path".into(),
         ));
     }
-    if files
-        .keys()
-        .any(|name| name != "ChoreoVars.java" && name != "ChoreoTraj.java")
-    {
+    Ok(root.join(relative))
+}
+
+fn is_generated_java_name(name: &str) -> bool {
+    name == "ChoreoVars.java" || name == "ChoreoTraj.java"
+}
+
+/// Delete only known generated Java files under a project-relative directory.
+pub async fn delete_java_files(
+    root: &Path,
+    output_root: &str,
+    names: &[String],
+) -> ChoreoResult<()> {
+    let directory = java_directory(root, output_root)?;
+    if names.iter().any(|name| !is_generated_java_name(name)) {
         return Err(ChoreoError::Io("Invalid generated Java filename".into()));
     }
-    if files.is_empty() {
-        return Ok(());
-    }
-    let directory = root.join(relative);
-    fs::create_dir_all(&directory).await?;
-    for (name, contents) in files {
-        atomic::replace(directory.join(name), contents.as_bytes().to_vec(), false).await?;
+    for name in names {
+        match fs::remove_file(directory.join(name)).await {
+            Ok(()) => {}
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+            Err(error) => return Err(error.into()),
+        }
     }
     Ok(())
 }
@@ -201,8 +226,8 @@ mod tests {
     use serde_json::json;
 
     use super::{
-        delete_trajectory, read_all_trajectories, read_project, read_trajectory, rename_trajectory,
-        write_java_files, write_project, write_trajectory,
+        delete_java_files, delete_trajectory, read_all_trajectories, read_project, read_trajectory,
+        rename_trajectory, write_java_files, write_project, write_trajectory,
     };
 
     fn project() -> serde_json::Value {
@@ -423,6 +448,24 @@ mod tests {
                 .unwrap(),
             "generated"
         );
+        assert!(
+            delete_java_files(
+                root.path(),
+                "generated/java",
+                &["ChoreoVars.java".into(), "../other.java".into()]
+            )
+            .await
+            .is_err()
+        );
+        assert!(root.path().join("generated/java/ChoreoVars.java").exists());
+        delete_java_files(
+            root.path(),
+            "generated/java",
+            &["ChoreoVars.java".into(), "ChoreoTraj.java".into()],
+        )
+        .await
+        .unwrap();
+        assert!(!root.path().join("generated/java/ChoreoVars.java").exists());
     }
 
     #[tokio::test]

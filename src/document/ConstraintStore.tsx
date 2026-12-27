@@ -4,7 +4,7 @@ import {
   ConstraintDataObjects,
   IConstraintDataStore
 } from "./ConstraintDataStore";
-import { ConstraintKey } from "./ConstraintDefinitions";
+import type { ConstraintKey } from "./UIData";
 import { Env } from "./DocumentManager";
 import { IHolonomicWaypointStore } from "./HolonomicWaypointStore";
 import { findUUIDIndex, getByWaypointID } from "./path/utils";
@@ -26,7 +26,17 @@ export const ConstraintStore = types
     from: WaypointScope,
     to: types.maybe(WaypointScope),
     enabled: types.boolean,
-    data: types.union(...Object.values(ConstraintDataObjects)),
+    data: types.union(
+      {
+        dispatcher: (snapshot) => {
+          const type = snapshot.type as ConstraintKey;
+          const model = ConstraintDataObjects[type];
+          if (!model) throw new Error(`Unknown constraint type: ${type}`);
+          return model;
+        }
+      },
+      ...Object.values(ConstraintDataObjects)
+    ),
     uuid: types.identifier
   })
   .views((self) => ({

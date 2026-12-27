@@ -35,6 +35,9 @@ class WaypointVisibilityPanel extends Component<Props, State> {
           >
             <div style={{ marginInline: "4ch" }}>
               <Slider
+                getAriaLabel={(index) =>
+                  index === 0 ? "Visible waypoint start" : "Visible waypoint end"
+                }
                 step={null}
                 min={0}
                 max={pointcount - 1}

@@ -12,6 +12,7 @@ import {
   waypointIDToText
 } from "../../document/path/HolonomicPathStore";
 import styles from "./Sidebar.module.css";
+import MarkerOffsetStatus from "./MarkerOffsetStatus";
 
 type Props = {
   marker: IEventMarkerStore;
@@ -35,6 +36,7 @@ class SidebarMarker extends Component<Props, State> {
     return (
       <div
         className={styles.SidebarItem + (selected ? ` ${styles.Selected}` : "")}
+        style={{ height: "auto" }}
         onClick={() => {
           doc.setSelectedSidebarItem(marker);
         }}
@@ -45,7 +47,11 @@ class SidebarMarker extends Component<Props, State> {
         })}
         <span
           className={styles.SidebarLabel}
-          style={{ display: "grid", gridTemplateColumns: "1fr auto auto" }}
+          style={{
+            display: "grid",
+            gridTemplateColumns: "minmax(0, 1fr) auto",
+            minWidth: 0
+          }}
         >
           <Tooltip disableInteractive title={this.props.marker.name}>
             <span style={{ overflow: "hidden", textOverflow: "ellipsis" }}>
@@ -64,14 +70,17 @@ class SidebarMarker extends Component<Props, State> {
           )} */}
           <span>
             <span>{this.waypointIDToText(this.props.marker.from.target)} </span>
-            <span style={{}}>
-              (
-              {(this.props.marker.from.offset.value < 0 ? "" : "+") +
-                this.props.marker.from.offset.value.toFixed(2) +
-                " s"}
-              )
-            </span>
+            {marker.from.offset.val !== null && (
+              <span>
+                (
+                {(marker.from.offset.val < 0 ? "" : "+") +
+                  marker.from.offset.val.toFixed(2) +
+                  " s"}
+                )
+              </span>
+            )}
           </span>
+          <MarkerOffsetStatus marker={marker} />
         </span>
         <Tooltip disableInteractive title="Delete Marker">
           <IconButton

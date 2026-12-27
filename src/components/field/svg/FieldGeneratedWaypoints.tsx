@@ -12,21 +12,25 @@ class FieldSamples extends Component<Props, State> {
 
   render() {
     const path = doc.pathlist.activePath;
+    const snapshot = path.snapshot;
+    if (!snapshot) return null;
     return (
       <>
-        {path.snapshot.waypoints.map((point, idx) => {
+        {snapshot.waypoints.map((point, idx) => {
+          const pose = point.pose.val;
+          if (!pose) return null;
           let color = "white";
           if (idx === 0) {
             color = "green";
-          } else if (idx === path.snapshot.waypoints.length - 1) {
+          } else if (idx === snapshot.waypoints.length - 1) {
             color = "red";
           }
           if (point.fixHeading) {
             return (
               <g
                 key={idx}
-                transform={` translate(${point.x}, ${point.y}) rotate(${
-                  (point.heading * 180) / Math.PI
+                transform={` translate(${pose.translation.x}, ${pose.translation.y}) rotate(${
+                  (pose.rotation.radians * 180) / Math.PI
                 })`}
               >
                 <circle cx={0} cy={0} r={0.04} fill={color}></circle>
@@ -44,7 +48,7 @@ class FieldSamples extends Component<Props, State> {
             );
           } else if (point.fixTranslation) {
             return (
-              <circle cx={point.x} cy={point.y} r={0.08} fill={color}></circle>
+              <circle cx={pose.translation.x} cy={pose.translation.y} r={0.08} fill={color}></circle>
             );
             // Translation
           } else {

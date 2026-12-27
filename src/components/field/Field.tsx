@@ -12,13 +12,15 @@ import { Box, CircularProgress, IconButton, Tooltip } from "@mui/material";
 import { IConstraintStore } from "../../document/ConstraintStore";
 import { IEventMarkerStore } from "../../document/EventMarkerStore";
 import { IHolonomicWaypointStore } from "../../document/HolonomicWaypointStore";
-import { Commands } from "../../document/tauriCommands";
+import { cancelTrajectoryGeneration } from "../../document/GenerationIntegration";
+import { toast } from "react-toastify";
 import ConstraintsConfigPanel from "../config/ConstraintsConfigPanel";
 import ViewOptionsPanel from "../config/ViewOptionsPanel";
 import WaypointVisibilityPanel from "../config/WaypointVisibilityPanel";
 import EventMarkerConfigPanel from "../config/eventmarker/EventMarkerConfigPanel";
 import styles from "./Field.module.css";
 import FieldOverlayRoot from "./svg/FieldOverlayRoot";
+import WaypointKeyboardController from "./WaypointKeyboardController";
 
 type Props = object;
 
@@ -36,7 +38,7 @@ export class Field extends Component<Props, State> {
       return <></>;
     }
     let indexIfWaypoint = -1;
-    if (selectedSidebar !== undefined && "heading" in selectedSidebar) {
+    if (selectedSidebar !== undefined && "pose" in selectedSidebar) {
       indexIfWaypoint = activePath.params.waypoints.findIndex(
         (point: IHolonomicWaypointStore) =>
           point.uuid == (selectedSidebar as IHolonomicWaypointStore)?.uuid
@@ -45,9 +47,10 @@ export class Field extends Component<Props, State> {
 
     return (
       <div className={styles.Container}>
+        <WaypointKeyboardController />
         <FieldOverlayRoot></FieldOverlayRoot>
         {selectedSidebar !== undefined &&
-          "heading" in selectedSidebar &&
+          "pose" in selectedSidebar &&
           indexIfWaypoint !== -1 && (
             <WaypointPanel
               waypoint={selectedSidebar as IHolonomicWaypointStore}
@@ -56,6 +59,7 @@ export class Field extends Component<Props, State> {
           )}
         {selectedSidebar !== undefined &&
           "from" in selectedSidebar &&
+          !("name" in selectedSidebar) &&
           activePath.params.constraints.find(
             (constraint) =>
               constraint.uuid == (selectedSidebar as IConstraintStore)!.uuid
@@ -66,7 +70,8 @@ export class Field extends Component<Props, State> {
             ></ConstraintsConfigPanel>
           )}
         {selectedSidebar !== undefined &&
-          "event" in selectedSidebar &&
+          "from" in selectedSidebar &&
+          "name" in selectedSidebar &&
           activePath.markers.find(
             (marker) =>
               marker.uuid == (selectedSidebar as IEventMarkerStore)!.uuid
@@ -102,7 +107,7 @@ export class Field extends Component<Props, State> {
           >
             {/* cancel button */}
             <IconButton
-              aria-label="add"
+              aria-label="Cancel Generation"
               size="large"
               style={{ pointerEvents: "all" }}
               sx={{
@@ -123,15 +128,18 @@ export class Field extends Component<Props, State> {
                 }
               }}
               onClick={(_event) => {
-                Commands.cancel(activePath.handle);
+                void cancelTrajectoryGeneration(activePathUUID).catch(
+                  (error: unknown) =>
+                    toast.error(`Could not cancel generation: ${String(error)}`)
+                );
               }}
-              disabled={activePath.canGenerate()}
+              disabled={!activePath.ui.generating}
             >
               <Close> </Close>
             </IconButton>
             <IconButton
               color="primary"
-              aria-label="add"
+              aria-label="Generate Path"
               size="large"
               style={{ pointerEvents: "all" }}
               sx={{

@@ -1,6 +1,7 @@
 import { observer } from "mobx-react";
-import { doc } from "../../../../document/DocumentManager";
 import { IHolonomicWaypointStore } from "../../../../document/HolonomicWaypointStore";
+import { useEvaluatedRobotConfig } from "../../../config/robotconfig/RobotConfigSummary";
+import { placeholderBumpers, waypointDimensions } from "../WaypointAppearance";
 
 type Props = {
   points: IHolonomicWaypointStore[];
@@ -16,6 +17,10 @@ type Props = {
 };
 
 function FieldConstraintRangeLayer(props: Props) {
+  const { config } = useEvaluatedRobotConfig();
+  const { size } = waypointDimensions(
+    config?.bumpers.vertices ?? placeholderBumpers
+  );
   const lineColor = props.lineColor ?? "var(--select-yellow)";
   const id = props.id;
   const onCircleClick = props.onCircleClick ?? ((_arg) => {});
@@ -34,18 +39,14 @@ function FieldConstraintRangeLayer(props: Props) {
             visibility={props.showCircles ? "show" : "none"}
           >
             {points.map((w, i) => {
+              const position = w.pose.val?.translation;
+              if (!position) return null;
               return (
                 <circle
                   key={w.uuid}
-                  cx={w.x.value}
-                  cy={w.y.value}
-                  r={
-                    0.225 *
-                    Math.min(
-                      doc.robotConfig.bumper.width,
-                      doc.robotConfig.bumper.length
-                    )
-                  }
+                  cx={position.x}
+                  cy={position.y}
+                  r={0.225 * size}
                   strokeWidth={0.05}
                   onClick={(_e) => onCircleClick(i + props.start)}
                   onMouseOver={(_e) => onCircleMouseOver(i + props.start)}
@@ -76,14 +77,16 @@ function FieldConstraintRangeLayer(props: Props) {
           <g id={`range-lines-${id}`} mask={`url('#range-clip-${id}')`}>
             {points.map((w, i) => {
               const next = points[i + 1];
+              const position = w.pose.val?.translation;
+              const nextPosition = next?.pose.val?.translation;
               return (
                 <g key={w.uuid}>
-                  {next !== undefined && (
+                  {position && nextPosition && (
                     <line
-                      x1={w.x.value}
-                      y1={w.y.value}
-                      x2={next.x.value}
-                      y2={next.y.value}
+                      x1={position.x}
+                      y1={position.y}
+                      x2={nextPosition.x}
+                      y2={nextPosition.y}
                       stroke={lineColor}
                       strokeWidth={0.1}
                       style={{ pointerEvents: "none" }}

@@ -2,18 +2,17 @@ import { Commands } from "../src/document/tauriCommands";
 import React from "react";
 import { createRoot } from "react-dom/client";
 import {
-  createProjectDocument,
   newProject as newSchemaProject,
   newTrajectory
-} from "../src/document/ProjectDocumentStore";
+} from "../src/document/DocumentFiles";
 import { ExpressionProvider } from "../src/document/ExpressionContext";
+import { doc } from "../src/document/DocumentManager";
 import {
   ProjectSession,
   type FileCommands
 } from "../src/document/ProjectSession";
-import WaypointEditor from "../src/components/config/WaypointEditor";
+import WaypointConfigPanel from "../src/components/config/WaypointConfigPanel";
 
-let waypointDocument: ReturnType<typeof createProjectDocument>;
 let waypointTrajectoryId: string;
 
 export function mountWaypointEditor() {
@@ -34,7 +33,7 @@ export function mountWaypointEditor() {
     split: false
   }));
   waypointTrajectoryId = trajectory.uuid;
-  waypointDocument = createProjectDocument({
+  doc.replace({
     project: newSchemaProject("Project"),
     variablesSource: "",
     trajectories: [{ fileName: "Path.traj", document: trajectory }]
@@ -44,23 +43,20 @@ export function mountWaypointEditor() {
   createRoot(container).render(
     React.createElement(
       ExpressionProvider,
-      { document: waypointDocument },
-      React.createElement(WaypointEditor, {
-        document: waypointDocument,
-        trajectoryId: trajectory.uuid,
-        waypointId: trajectory.params.waypoints[0].uuid,
-        onDraftChange: () => {}
+      { document: doc },
+      React.createElement(WaypointConfigPanel, {
+        waypoint: doc.pathlist.activePath.params.waypoints[0],
+        index: 0
       })
     )
   );
 }
 
 export function waypointEditorState() {
-  return waypointDocument.trajectories.get(waypointTrajectoryId)!.document
-    .params.waypoints[0];
+  return doc.pathlist.paths.get(waypointTrajectoryId)!.file.params.waypoints[0];
 }
 
-export function exerciseWaypointIdentities() {
+export async function exerciseWaypointIdentities() {
   const path = newTrajectory("Identity");
   path.params.waypoints = [0, 1].map((x) => ({
     uuid: crypto.randomUUID(),
@@ -108,12 +104,13 @@ export function exerciseWaypointIdentities() {
     variablesSource: "",
     trajectories: [{ fileName: "Identity.traj", document: path }]
   };
-  const original = createProjectDocument(contents);
-  const before = original.contents.trajectories[0].document;
-  const reopened = createProjectDocument(structuredClone(original.contents));
-  const after = reopened.contents.trajectories[0].document;
-  const copyId = reopened.duplicateTrajectory(path.uuid, "Copy", "Copy.traj");
-  const duplicate = reopened.trajectories.get(copyId)!.document;
+  const { doc } = await import("../src/document/DocumentManager");
+  doc.replace(contents);
+  const before = structuredClone(doc.contents.trajectories[0].document);
+  doc.replace(structuredClone(doc.contents));
+  const after = structuredClone(doc.contents.trajectories[0].document);
+  doc.pathlist.duplicatePath(path.uuid);
+  const duplicate = structuredClone(doc.pathlist.activePath.file);
   return {
     before: {
       first: before.params.waypoints[0].uuid,
@@ -233,7 +230,8 @@ export async function exerciseQueuedRootGuard(sameRoot = false) {
 async function sessionFixture() {
   const project = newSchemaProject("Project");
   const trajectory = newTrajectory("Before");
-  const document = createProjectDocument({
+  const { doc: document } = await import("../src/document/DocumentManager");
+  document.replace({
     project,
     variablesSource: "",
     trajectories: [{ fileName: "Before.traj", document: trajectory }]
@@ -273,7 +271,7 @@ async function sessionFixture() {
 
 export async function exerciseTransitionFlush() {
   const { document, session, calls, uuid } = await sessionFixture();
-  document.renameTrajectory(uuid, "LatestEdit");
+  document.pathlist.paths.get(uuid)!.setName("LatestEdit");
   await session.open({ root: "other", fileName: "Other.chor" });
   return calls;
 }
@@ -300,7 +298,7 @@ export async function exerciseEditDuringTransition() {
     if (Date.now() > deadline) throw new Error("Timed out waiting for write");
     await new Promise((resolve) => setTimeout(resolve, 10));
   }
-  document.renameTrajectory(uuid, "DuringSave");
+  document.pathlist.paths.get(uuid)!.setName("DuringSave");
   release();
   return {
     rejected: await transition,
@@ -333,7 +331,7 @@ export async function exerciseEditDuringRootChange() {
     if (Date.now() > deadline) throw new Error("Timed out waiting for root");
     await new Promise((resolve) => setTimeout(resolve, 10));
   }
-  document.renameTrajectory(uuid, "DuringRootChange");
+  document.pathlist.paths.get(uuid)!.setName("DuringRootChange");
   release();
   return {
     rejected: await transition,
@@ -367,7 +365,7 @@ export async function exerciseEditDuringOpen() {
     if (Date.now() > deadline) throw new Error("Timed out waiting for read");
     await new Promise((resolve) => setTimeout(resolve, 10));
   }
-  document.renameTrajectory(uuid, "DuringOpen");
+  document.pathlist.paths.get(uuid)!.setName("DuringOpen");
   release();
   return {
     rejected: await transition,

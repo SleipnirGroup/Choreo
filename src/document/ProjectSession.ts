@@ -1,9 +1,14 @@
 import type { ProjectFile, TrajectoryFile } from "@choreo/document";
-import type {
-  DocumentContents,
-  IProjectDocumentStore,
-  TrajectoryEntry
-} from "./ProjectDocumentStore";
+import type { DocumentContents, TrajectoryEntry } from "./DocumentFiles";
+
+export interface SessionDocument {
+  readonly revision: number;
+  readonly sessionRevision: number;
+  readonly project: ProjectFile;
+  readonly variablesSource: string;
+  readonly contents: DocumentContents;
+  replace(contents: DocumentContents): void;
+}
 
 export interface FileCommands {
   getDeployRoot(): Promise<string>;
@@ -47,7 +52,7 @@ export class ProjectSession {
   private persistedTrajectories = new Set<string>();
 
   constructor(
-    readonly document: IProjectDocumentStore,
+    readonly document: SessionDocument,
     private readonly files: FileCommands
   ) {
     this.cleanRevision = document.revision;
@@ -55,6 +60,10 @@ export class ProjectSession {
 
   get currentLocation(): ProjectLocation | null {
     return this.location === null ? null : { ...this.location };
+  }
+
+  get isTransitioning(): boolean {
+    return this.transitioning;
   }
 
   get isDirty(): boolean {
@@ -68,6 +77,14 @@ export class ProjectSession {
     const revision = this.document.revision;
     const session = this.document.sessionRevision;
     const contents = structuredClone(this.document.contents);
+    const fileNames = new Set<string>();
+    for (const entry of contents.trajectories) {
+      const name = entry.fileName.toLowerCase();
+      if (fileNames.has(name)) {
+        throw new Error(`Duplicate trajectory filename: ${entry.fileName}`);
+      }
+      fileNames.add(name);
+    }
     for (const entry of contents.trajectories) {
       const previous = [...this.persistedTrajectories].find(
         (name) =>

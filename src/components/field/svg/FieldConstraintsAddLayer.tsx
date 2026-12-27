@@ -17,6 +17,8 @@ function FieldConstraintsAddLayer() {
       {selectedConstraintDefinition!.wptScope &&
         waypoints.map((point, index) => {
           const activePath = doc.pathlist.activePath;
+          const position = point.pose.val?.translation;
+          if (!position) return null;
           if (
             (activePath.ui.visibleWaypointsStart <= index &&
               activePath.ui.visibleWaypointsEnd >= index) ||
@@ -25,8 +27,8 @@ function FieldConstraintsAddLayer() {
             return (
               <circle
                 key={index}
-                cx={point.x.value}
-                cy={point.y.value}
+                cx={position.x}
+                cy={position.y}
                 r={0.2}
                 fill={"black"}
                 fillOpacity={0.2}
@@ -59,6 +61,9 @@ function FieldConstraintsAddLayer() {
       {selectedConstraintDefinition!.sgmtScope &&
         activePath.params.waypoints.slice(0, -1).map((point1, index) => {
           const point2 = activePath.params.waypoints[index + 1];
+          const first = point1.pose.val?.translation;
+          const second = point2.pose.val?.translation;
+          if (!first || !second) return null;
           if (
             (activePath.ui.visibleWaypointsStart <= index &&
               activePath.ui.visibleWaypointsEnd >= index + 1) ||
@@ -68,18 +73,18 @@ function FieldConstraintsAddLayer() {
               <Fragment key={`frag-${index}-${index + 1}`}>
                 <line
                   key={`line-${index}-${index + 1}`}
-                  x1={point1.x.value}
-                  x2={point2.x.value}
-                  y1={point1.y.value}
-                  y2={point2.y.value}
+                  x1={first.x}
+                  x2={second.x}
+                  y1={first.y}
+                  y2={second.y}
                   strokeDasharray={0.2}
                   stroke="white"
                   strokeWidth={0.05}
                 ></line>
                 <circle
                   key={`${index}-${index + 1}`}
-                  cx={(point1.x.value + point2.x.value) / 2}
-                  cy={(point1.y.value + point2.y.value) / 2}
+                  cx={(first.x + second.x) / 2}
+                  cy={(first.y + second.y) / 2}
                   r={0.2}
                   fill={"black"}
                   fillOpacity={0.2}

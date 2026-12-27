@@ -13,7 +13,6 @@ import { doc, uiState } from "../../document/DocumentManager";
 import { ViewItemData } from "../../document/UIData";
 import styles from "./WaypointConfigPanel.module.css";
 import { PathGradients } from "./robotconfig/PathGradient";
-import ExpressionsConfigPanel from "./variables/ExpressionsConfigPanel";
 import Variable from "../../assets/Variable";
 
 type Props = object;
@@ -61,6 +60,7 @@ class ViewOptionsPanel extends Component<Props, State> {
           <span>
             {/* If there's no waypoints, then don't allow user to zoom to fit Waypoints */}
             <IconButton
+              aria-label="Zoom to fit trajectory"
               disabled={doc.pathlist.activePath.params.waypoints.length == 0}
               onClick={() => doc.zoomToFitWaypoints()}
             >
@@ -114,6 +114,9 @@ class ViewOptionsPanel extends Component<Props, State> {
         <div>
           <Tooltip disableInteractive title={"Variables"}>
             <IconButton
+              aria-label="Variables"
+              aria-controls="variables-panel"
+              aria-expanded={uiState.variablesPanelOpen}
               onClick={() => {
                 uiState.setVariablesPanelOpen(!uiState.variablesPanelOpen);
               }}
@@ -172,30 +175,6 @@ class ViewOptionsPanel extends Component<Props, State> {
                 </Tooltip>
               ))}
             </ToggleButtonGroup>
-          </div>
-        )}
-
-        {uiState.variablesPanelOpen && (
-          <div
-            style={{
-              maxHeight: "30vh",
-              overflowY: "scroll",
-              position: "absolute",
-              top: "0",
-              right: "105%",
-              background: "var(--background-light-gray)",
-              color: "white",
-              width: "min-content",
-              padding: "8px",
-
-              borderBottomLeftRadius: "10px",
-              borderBottomRightRadius: "10px",
-
-              display: "flex",
-              flexDirection: "column"
-            }}
-          >
-            <ExpressionsConfigPanel></ExpressionsConfigPanel>
           </div>
         )}
       </div>

@@ -1,15 +1,11 @@
-import { useEffect, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
-import { observer } from "mobx-react";
 import { toast } from "react-toastify";
 import { ExpressionProvider } from "../src/document/ExpressionContext";
 import { Commands } from "../src/document/tauriCommands";
-import {
-  createProjectDocument,
-  newProject,
-  newTrajectory
-} from "../src/document/ProjectDocumentStore";
-import WaypointHandles from "../src/components/field/svg/WaypointHandles";
+import { doc } from "../src/document/DocumentManager";
+import { newProject, newTrajectory } from "../src/document/DocumentFiles";
+import { RobotConfigProvider } from "../src/components/config/robotconfig/RobotConfigSummary";
+import OverlayWaypoint from "../src/components/field/svg/OverlayWaypoint";
 
 const original = "Pose(0 m, 0 m, 0 rad)";
 const changed = "Pose(2 m, 0 m, 0 rad)";
@@ -26,12 +22,6 @@ trajectory.params.waypoints.push({
   fixTranslation: true,
   fixHeading: true,
   split: false
-});
-const waypointId = trajectory.params.waypoints[0].uuid;
-const documentStore = createProjectDocument({
-  project: newProject("Project"),
-  variablesSource: "",
-  trajectories: [{ fileName: "Path.traj", document: trajectory }]
 });
 let finishEdit: (() => void) | undefined;
 let editError = "";
@@ -77,6 +67,34 @@ class MockSocket extends EventTarget {
       );
     } else if (request.method === "expression/editGeometryHandle") {
       finishEdit = () => reply({ expression: rewritten });
+    } else if (request.method === "choreo/evaluateConfig") {
+      queueMicrotask(() =>
+        reply({
+          driveType: "Differential",
+          mass: 50,
+          inertia: 6,
+          gearing: 6.75,
+          radius: 0.05,
+          cof: 1.5,
+          differential: { trackwidth: 0.6 },
+          bumpers: {
+            vertices: [
+              { x: 0.5, y: 0.4 },
+              { x: 0.5, y: -0.4 },
+              { x: -0.5, y: -0.4 },
+              { x: -0.5, y: 0.4 }
+            ]
+          },
+          motor: {
+            freeSpeed: 600,
+            stallTorque: 7,
+            kT: 0.02,
+            kV: 0.02,
+            supplyLimit: 80,
+            statorLimit: 60
+          }
+        })
+      );
     } else {
       throw new Error(`Unexpected expression request: ${request.method}`);
     }
@@ -87,58 +105,42 @@ class MockSocket extends EventTarget {
   }
 }
 
-const Fixture = observer(function Fixture() {
-  const frame = useRef<SVGGElement | null>(null);
-  const source = documentStore.trajectories.get(trajectory.uuid)!.document
-    .params.waypoints[0].pose.exp;
-  const [draft, setDraft] = useState(source);
-  useEffect(() => setDraft(source), [source]);
+function Fixture() {
+  const waypoint = doc.pathlist.activePath.params.waypoints[0];
   return (
     <>
-      <button onClick={() => setDraft("unfinished(")}>Edit draft</button>
-      <button
-        onClick={() =>
-          documentStore.editTrajectory(trajectory.uuid, (path) => {
-            path.params.waypoints[0].pose.exp = changed;
-          })
-        }
-      >
+      <button onClick={() => waypoint.pose.setDraft("unfinished(")}>
+        Edit draft
+      </button>
+      <button onClick={() => waypoint.pose.setSource(changed)}>
         Change waypoint
       </button>
       <svg viewBox="-2 -2 4 4">
-        <g ref={frame}>
-          <WaypointHandles
-            document={documentStore}
-            trajectoryId={trajectory.uuid}
-            waypointId={waypointId}
-            frame={frame}
-            draft={draft}
-            index={0}
-            count={1}
-            bumpers={[
-              { x: 0.5, y: 0.4 },
-              { x: 0.5, y: -0.4 },
-              { x: -0.5, y: -0.4 },
-              { x: -0.5, y: 0.4 }
-            ]}
-          />
-        </g>
+        <OverlayWaypoint waypoint={waypoint} index={0} />
       </svg>
     </>
   );
-});
+}
 
 export function mountWaypointHandles(lockComponents = false) {
   locked = lockComponents;
   Reflect.set(window, "WebSocket", MockSocket);
   Commands.expressionServiceUrl = async () => "ws://mock";
+  doc.replace({
+    project: newProject("Project"),
+    variablesSource: "",
+    trajectories: [{ fileName: "Path.traj", document: trajectory }]
+  });
+  doc.setSelectedSidebarItem(doc.pathlist.activePath.params.waypoints[0]);
   toast.error = (message) => {
     editError = String(message);
     return "geometry-error";
   };
   createRoot(document.getElementById("root")!).render(
-    <ExpressionProvider document={documentStore}>
-      <Fixture />
+    <ExpressionProvider document={doc}>
+      <RobotConfigProvider document={doc}>
+        <Fixture />
+      </RobotConfigProvider>
     </ExpressionProvider>
   );
 }
@@ -155,8 +157,7 @@ export function finishWaypointEdit() {
 }
 
 export function waypointPose() {
-  return documentStore.trajectories.get(trajectory.uuid)!.document.params
-    .waypoints[0].pose;
+  return doc.pathlist.paths.get(trajectory.uuid)!.file.params.waypoints[0].pose;
 }
 
 export function waypointEditError() {

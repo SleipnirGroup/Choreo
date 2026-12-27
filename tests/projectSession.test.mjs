@@ -1,11 +1,8 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import {
-  createProjectDocument,
-  newProject,
-  newTrajectory
-} from "../src/document/ProjectDocumentStore.ts";
+import { newProject, newTrajectory } from "../src/document/DocumentFiles.ts";
 import { ProjectSession } from "../src/document/ProjectSession.ts";
+import { createDocument } from "./retainedDocumentTest.mjs";
 
 function fixture() {
   const project = newProject("Initial");
@@ -53,7 +50,7 @@ function fixture() {
       saved.push({ type: "variables", name, value, root: expectedRoot });
     }
   };
-  const document = createProjectDocument(initial);
+  const document = createDocument(initial);
   return { document, commands, saved, root: () => root };
 }
 
@@ -81,7 +78,7 @@ test("saves case-only renames and retries safely after a later write fails", asy
   const session = new ProjectSession(f.document, f.commands);
   await session.open({ root: "project", fileName: "project.chor" });
   const id = f.document.contents.trajectories[0].document.uuid;
-  f.document.renameTrajectory(id, "loaded");
+  f.document.pathlist.paths.get(id).setName("loaded");
   const write = f.commands.writeV4Trajectory;
   f.commands.writeV4Trajectory = async () => {
     throw new Error("locked");
@@ -123,7 +120,7 @@ test("tracks a case-only rename when the document changes during the rename", as
   const session = new ProjectSession(f.document, f.commands);
   await session.open({ root: "project", fileName: "project.chor" });
   const id = f.document.contents.trajectories[0].document.uuid;
-  f.document.renameTrajectory(id, "loaded");
+  f.document.pathlist.paths.get(id).setName("loaded");
   let release;
   f.commands.renameV4Trajectory = async (from, to) => {
     f.saved.push({ type: "renameTrajectory", from, to });
@@ -305,7 +302,7 @@ test("retries failed trajectory deletion before switching projects", async () =>
   const session = new ProjectSession(f.document, f.commands);
   await session.open({ root: "old", fileName: "old.chor" });
   const uuid = f.document.contents.trajectories[0].document.uuid;
-  f.document.removeTrajectory(uuid);
+  f.document.pathlist.deletePath(uuid);
   let attempts = 0;
   f.commands.deleteV4Trajectory = async (name, root) => {
     assert.equal(name, "Loaded.traj");
@@ -329,7 +326,7 @@ test("recreates an undone deletion and does not delete paths in a new root", asy
   const session = new ProjectSession(f.document, f.commands);
   await session.open({ root: "old", fileName: "old.chor" });
   const uuid = f.document.contents.trajectories[0].document.uuid;
-  f.document.removeTrajectory(uuid);
+  f.document.pathlist.deletePath(uuid);
   await session.save();
   f.document.undo();
   await session.save();
@@ -340,7 +337,7 @@ test("recreates an undone deletion and does not delete paths in a new root", asy
     )
   );
   assert.equal(f.saved.at(-1).type, "trajectory");
-  f.document.removeTrajectory(uuid);
+  f.document.pathlist.deletePath(uuid);
   await session.saveAs({ root: "new", fileName: "new.chor" });
   assert.equal(
     f.saved.filter(
@@ -355,7 +352,7 @@ test("does not delete a trajectory if the document changes during writes", async
   const session = new ProjectSession(f.document, f.commands);
   await session.open({ root: "old", fileName: "old.chor" });
   const uuid = f.document.contents.trajectories[0].document.uuid;
-  f.document.removeTrajectory(uuid);
+  f.document.pathlist.deletePath(uuid);
   let release;
   f.commands.writeVariables = () =>
     new Promise((resolve) => {

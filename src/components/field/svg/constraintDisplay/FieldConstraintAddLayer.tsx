@@ -1,6 +1,6 @@
 import { Component } from "react";
 import { doc, uiState } from "../../../../document/DocumentManager";
-import { ConstraintDefinitions } from "../../../../document/ConstraintDefinitions";
+import { ConstraintDefinitions } from "../../../../document/UIData";
 
 import { observer } from "mobx-react";
 import { IHolonomicWaypointStore } from "../../../../document/HolonomicWaypointStore";
@@ -108,6 +108,7 @@ class FieldConstraintsAddLayer extends Component<Props, State> {
         this.setState({ firstIndex: undefined });
         return <></>;
       }
+      const position = point.pose.val?.translation;
       return (
         <>
           <circle
@@ -128,10 +129,11 @@ class FieldConstraintsAddLayer extends Component<Props, State> {
           ></circle>
           {this.state.mouseX !== undefined &&
             this.state.mouseY !== undefined &&
+            position &&
             doc.hoveredWaypointIndex === undefined && (
               <line
-                x1={point.x.value}
-                y1={point.y.value}
+                x1={position.x}
+                y1={position.y}
                 x2={this.state.mouseX}
                 y2={this.state.mouseY}
                 stroke={lineColor}

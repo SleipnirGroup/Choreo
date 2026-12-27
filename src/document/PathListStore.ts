@@ -1,16 +1,11 @@
 import { Instance, getEnv, types } from "mobx-state-tree";
-import {
-  Trajectory,
-  type ExprOrNumber,
-  type Waypoint
-} from "./schema/DocumentTypes";
-import type { WaypointID } from "@choreo/document";
+import type { Trajectory, Waypoint } from "./schema/DocumentTypes";
+import type { TrajectoryFile, WaypointID } from "@choreo/document";
 import { Env } from "./DocumentManager";
 import {
   HolonomicPathStore,
   IHolonomicPathStore
 } from "./path/HolonomicPathStore";
-import * as FieldDimensions from "../components/field/svg/fields/FieldDimensions";
 import { SavingState } from "./UIStateStore";
 import {
   addErrorMessages,
@@ -53,7 +48,14 @@ export const PathListStore = types
   })
   .views((self) => ({
     validateName(name: string, thisUUID?: string): NameIssue | undefined {
-      if (self.pathNamesBesides(thisUUID).includes(name)) {
+      if (
+        Array.from(self.paths.values()).some(
+          (path) =>
+            path.uuid !== thisUUID &&
+            (path.name === name ||
+              path.fileName.toLowerCase() === `${name}.traj`.toLowerCase())
+        )
+      ) {
         return addErrorMessages({ kind: "Exists", name });
       }
       return isValidIdentifier(name);
@@ -78,25 +80,20 @@ export const PathListStore = types
       addDefaultPath() {
         const usedName = "NoPath";
         const newUUID = crypto.randomUUID();
-        const env = getEnv<Env>(self);
         const path = HolonomicPathStore.create({
           uuid: newUUID,
           name: usedName,
           params: {
             constraints: [],
             waypoints: [],
-            targetDt: env.vars().createExpression("0.05 s", "Time")
+            targetDt: { exp: "0.05 s", val: 0.05 }
           },
           ui: {
             visibleWaypointsEnd: 0,
             visibleWaypointsStart: 0,
             savingState: SavingState.SAVED
           },
-          snapshot: {
-            waypoints: [],
-            constraints: [],
-            targetDt: 0.05
-          },
+          snapshot: null,
           trajectory: {
             waypoints: [],
             samples: [],
@@ -111,11 +108,15 @@ export const PathListStore = types
       addPath(
         name: string,
         select: boolean = false,
-        contents?: Trajectory
+        contents?: Trajectory,
+        uuid?: string
       ): string {
         const usedName = this.disambiguateName(name);
         const env = getEnv<Env>(self);
-        const newUUID = crypto.randomUUID();
+        const newUUID = uuid ?? crypto.randomUUID();
+        if (self.paths.has(newUUID)) {
+          throw new Error(`Duplicate trajectory UUID: ${newUUID}`);
+        }
         env.startGroup(() => {
           try {
             const path = HolonomicPathStore.create({
@@ -124,18 +125,14 @@ export const PathListStore = types
               params: {
                 constraints: [],
                 waypoints: [],
-                targetDt: env.vars().createExpression("0.05 s", "Time")
+                targetDt: { exp: "0.05 s", val: 0.05 }
               },
               ui: {
                 visibleWaypointsEnd: 0,
                 visibleWaypointsStart: 0,
                 savingState: SavingState.SAVED
               },
-              snapshot: {
-                waypoints: [],
-                constraints: [],
-                targetDt: 0.05
-              },
+              snapshot: null,
               trajectory: {
                 waypoints: [],
                 samples: [],
@@ -150,30 +147,6 @@ export const PathListStore = types
               path.setName(usedName);
               path.params.addConstraint("StopPoint", true, "first");
               path.params.addConstraint("StopPoint", true, "last");
-              path.params.addConstraint(
-                "KeepInRectangle",
-                false,
-                "first",
-                "last",
-                {
-                  x: {
-                    exp: `${-FieldDimensions.FIELD_LENGTH / 2} m`,
-                    val: -FieldDimensions.FIELD_LENGTH / 2
-                  },
-                  y: {
-                    exp: `${-FieldDimensions.FIELD_WIDTH / 2} m`,
-                    val: -FieldDimensions.FIELD_WIDTH / 2
-                  },
-                  w: {
-                    exp: `${FieldDimensions.FIELD_LENGTH} m`,
-                    val: FieldDimensions.FIELD_LENGTH
-                  },
-                  h: {
-                    exp: `${FieldDimensions.FIELD_WIDTH} m`,
-                    val: FieldDimensions.FIELD_WIDTH
-                  }
-                }
-              );
             }
 
             if (self.paths.size === 1 || select) {
@@ -184,6 +157,19 @@ export const PathListStore = types
           }
         });
         return newUUID;
+      },
+      addFile(fileName: string, file: TrajectoryFile, select = false) {
+        if (
+          Array.from(self.paths.values()).some(
+            (path) => path.fileName.toLowerCase() === fileName.toLowerCase()
+          )
+        ) {
+          throw new Error(`Duplicate trajectory filename: ${fileName}`);
+        }
+        const uuid = this.addPath(file.name, select, undefined, file.uuid);
+        const path = self.paths.get(uuid);
+        if (!path) throw new Error("Could not create trajectory");
+        path.deserializeFile(file, fileName);
       }
     };
     // The annoying thing we have to do to add the above actions to the object before we use them below
@@ -219,9 +205,10 @@ export const PathListStore = types
           if (oldPath === undefined) {
             return;
           }
-          const newuuid = self.addPath(oldPath.name, false);
+          const newuuid = self.addPath(oldPath.name, true);
           const path = self.paths.get(newuuid);
-          const copyOfOldPath = structuredClone(oldPath.serialize);
+          const copyOfOldPath = structuredClone(oldPath.file);
+          copyOfOldPath.uuid = newuuid;
           copyOfOldPath.name = path!.name;
           const waypointIds = new Map<string, string>();
           const constraintIds = new Map<string, string>();
@@ -233,21 +220,23 @@ export const PathListStore = types
             }
             return next;
           };
-          const remapWaypoints = (waypoints: Waypoint<ExprOrNumber>[]) => {
+          const remapWaypoints = (waypoints: Waypoint[]) => {
             waypoints.forEach((point) => {
               point.uuid = remap(waypointIds, point.uuid);
             });
           };
           remapWaypoints(copyOfOldPath.params.waypoints);
-          remapWaypoints(copyOfOldPath.snapshot.waypoints);
+          if (copyOfOldPath.snapshot) {
+            remapWaypoints(copyOfOldPath.snapshot.waypoints);
+          }
           const remapReference = (id: WaypointID): WaypointID =>
             typeof id === "string"
               ? id
               : { uuid: waypointIds.get(id.uuid) ?? id.uuid };
-          for (const parameters of [
-            copyOfOldPath.params,
-            copyOfOldPath.snapshot
-          ]) {
+          const parametersToRemap = copyOfOldPath.snapshot
+            ? [copyOfOldPath.params, copyOfOldPath.snapshot]
+            : [copyOfOldPath.params];
+          for (const parameters of parametersToRemap) {
             for (const constraint of parameters.constraints) {
               constraint.uuid = remap(constraintIds, constraint.uuid);
               constraint.from = remapReference(constraint.from);
@@ -256,11 +245,13 @@ export const PathListStore = types
             }
           }
           for (const marker of copyOfOldPath.events) {
+            marker.uuid = crypto.randomUUID();
             if (marker.from.target !== undefined) {
               marker.from.target = remapReference(marker.from.target);
             }
           }
-          path!.deserialize(copyOfOldPath);
+          path!.deserializeFile(copyOfOldPath, `${copyOfOldPath.name}.traj`);
+          getEnv<Env>(self).select(undefined);
         }
       }
     };

@@ -12,18 +12,25 @@ class FieldPathLines extends Component<Props, State> {
 
   render() {
     let pathString = "";
+    let connected = false;
     doc.pathlist.activePath.params.waypoints.forEach((point, _index) => {
-      pathString += `${point.x.value}, ${point.y.value} `;
+      const position = point.pose.val?.translation;
+      if (!position) {
+        connected = false;
+        return;
+      }
+      pathString += `${connected ? "L" : "M"} ${position.x} ${position.y} `;
+      connected = true;
     });
     return (
       <>
-        <polyline
-          points={pathString}
+        <path
+          d={pathString}
           stroke="grey"
           strokeWidth={0.05}
           fill="transparent"
           style={{ pointerEvents: "none" }}
-        ></polyline>
+        ></path>
       </>
     );
   }

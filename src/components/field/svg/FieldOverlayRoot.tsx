@@ -8,8 +8,9 @@ import {
 import * as d3 from "d3";
 import { observer } from "mobx-react";
 import React, { Component } from "react";
-import { Expr, Waypoint } from "../../../document/schema/DocumentTypes";
-import { ConstraintKey } from "../../../document/ConstraintDefinitions";
+import type { Waypoint } from "@choreo/document";
+import { literalPose } from "../../../document/PoseExpressionStore";
+import type { ConstraintKey } from "../../../document/UIData";
 import { IConstraintStoreKeyed } from "../../../document/ConstraintStore";
 import { doc, uiState } from "../../../document/DocumentManager";
 import {
@@ -87,29 +88,27 @@ class FieldOverlayRoot extends Component<Props, State> {
       .call(this.zoomBehavior.translateTo, x, -y);
   }
 
+  private onResize = () => this.handleResize();
+  private onCenter = (event: Event) => {
+    const { x, y, k } = (event as CustomEvent).detail;
+    this.center(x, y, k);
+  };
+  private onZoomIn = () => {
+    this.fieldSelection()
+      .transition(this.transition())
+      .call(this.zoomBehavior.scaleBy, 2);
+  };
+  private onZoomOut = () => {
+    this.fieldSelection()
+      .transition(this.transition())
+      .call(this.zoomBehavior.scaleBy, 0.5);
+  };
+
   componentDidMount(): void {
-    // add event listeners for external events
-    window.addEventListener("resize", () => this.handleResize());
-
-    window.addEventListener("center", (e) => {
-      this.center(
-        (e as CustomEvent).detail.x,
-        (e as CustomEvent).detail.y,
-        (e as CustomEvent).detail.k
-      );
-    });
-
-    window.addEventListener("zoomIn", () => {
-      this.fieldSelection()
-        .transition(this.transition())
-        .call(this.zoomBehavior.scaleBy, 2);
-    });
-
-    window.addEventListener("zoomOut", () => {
-      this.fieldSelection()
-        .transition(this.transition())
-        .call(this.zoomBehavior.scaleBy, 0.5);
-    });
+    window.addEventListener("resize", this.onResize);
+    window.addEventListener("center", this.onCenter);
+    window.addEventListener("zoomIn", this.onZoomIn);
+    window.addEventListener("zoomOut", this.onZoomOut);
 
     // handle initial resizing and setup
 
@@ -120,6 +119,14 @@ class FieldOverlayRoot extends Component<Props, State> {
     this.fieldSelection().on("contextmenu", (e) => {
       uiState.setContextMenuMouseSelection(e);
     });
+  }
+
+  componentWillUnmount(): void {
+    window.removeEventListener("resize", this.onResize);
+    window.removeEventListener("center", this.onCenter);
+    window.removeEventListener("zoomIn", this.onZoomIn);
+    window.removeEventListener("zoomOut", this.onZoomOut);
+    this.fieldSelection().interrupt().on(".zoom", null).on("contextmenu", null);
   }
 
   private handleCloseContextMenu() {
@@ -215,6 +222,8 @@ class FieldOverlayRoot extends Component<Props, State> {
     return (
       <svg
         ref={this.svgRef}
+        role="img"
+        aria-label="Field"
         viewBox={fieldViewBox}
         xmlns="http://www.w3.org/2000/svg"
         style={{
@@ -404,6 +413,8 @@ class FieldOverlayRoot extends Component<Props, State> {
               {layers[ViewLayers.Trajectory] && (
                 <InterpolatedRobot
                   timestamp={uiState.pathAnimationTimestamp}
+                  frame={this.frameRef}
+                  scale={this.state.zoom}
                 ></InterpolatedRobot>
               )}
             </g>
@@ -429,7 +440,8 @@ class FieldOverlayRoot extends Component<Props, State> {
       ![
         NavbarLabels.FullWaypoint,
         NavbarLabels.TranslationWaypoint,
-        NavbarLabels.EmptyWaypoint
+        NavbarLabels.EmptyWaypoint,
+        NavbarLabels.HeadingWaypoint
       ].includes(waypointType)
     ) {
       return;
@@ -439,19 +451,20 @@ class FieldOverlayRoot extends Component<Props, State> {
       y: e.clientY
     });
     doc.history.startGroup(() => {
-      const initial: Partial<Waypoint<Expr>> = {};
+      const initial: Partial<Waypoint> = {};
       if (
         waypointType == NavbarLabels.TranslationWaypoint ||
         waypointType == NavbarLabels.EmptyWaypoint
       ) {
         initial.fixHeading = false;
       }
-      if (waypointType == NavbarLabels.EmptyWaypoint) {
+      if (
+        waypointType == NavbarLabels.EmptyWaypoint ||
+        waypointType == NavbarLabels.HeadingWaypoint
+      ) {
         initial.fixTranslation = false;
       }
-      initial.x = { exp: `${coords.x} m`, val: coords.x };
-      initial.y = { exp: `${coords.y} m`, val: coords.y };
-      initial.heading = { exp: `0 deg`, val: 0 };
+      initial.pose = literalPose(coords.x, coords.y, 0);
       const newPoint = doc.pathlist.activePath.params.addWaypoint(initial);
       newPoint.setSelected(true);
     });

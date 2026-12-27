@@ -107,6 +107,7 @@ export type NameIssues = {
   IsJavaKeyword: { kind: "IsJavaKeyword"; name: string };
   IsPythonKeyword: { kind: "IsPythonKeyword"; name: string };
   IsMathJSDefined: { kind: "IsMathJSDefined"; name: string };
+  IsReservedFilename: { kind: "IsReservedFilename"; name: string };
 };
 export function isNameIssueWarning(
   issue: NameIssue | undefined
@@ -136,7 +137,8 @@ export const TrajectoryNameErrorMessages = {
   ],
   IsJavaKeyword: (_) => [`Can't be Java keyword`, RENAME],
   IsPythonKeyword: (_) => [`Can't be Python keyword`, RENAME],
-  IsMathJSDefined: (_) => [`Can't be predefined math term`, RENAME]
+  IsMathJSDefined: (_) => [`Can't be predefined math term`, RENAME],
+  IsReservedFilename: (_) => [`Can't be a reserved filename`, RENAME]
 } as const satisfies {
   [I in NameIssueKind]: (issue: NameIssues[I]) => [
     string, //UI and codegen message
@@ -147,6 +149,9 @@ export function internalIsIdentifier(
   name: string
 ): NameIssues[NameIssueKind] | undefined {
   if (name.length === 0) return { kind: "Empty" };
+
+  if (/^(con|prn|aux|nul|com[1-9]|lpt[1-9])$/i.test(name))
+    return { kind: "IsReservedFilename", name };
 
   if (name.at(0)?.match("[0-9_]"))
     return { kind: "InvalidStartCharacter", name };
@@ -195,6 +200,7 @@ function testIdentifierValidators(): boolean {
     IsJavaKeyword: JAVA_KEYWORDS,
     IsPythonKeyword: PYTHON_KEYWORDS,
     IsMathJSDefined: [],
+    IsReservedFilename: ["CON", "lpt1"],
     Exists: OK_TEST_CASES
   } as const satisfies { [I in NameIssueKind]: string[] };
   return (

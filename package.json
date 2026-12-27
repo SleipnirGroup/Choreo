@@ -47,7 +47,6 @@
     "@tauri-apps/plugin-dialog": "2.4.2",
     "d3": "^7.9.0",
     "hotkeys-js": "^4.0.0",
-    "mathjs": "^15.1.0",
     "mobx": "^6.15.0",
     "mobx-react": "^9.2.1",
     "mobx-state-tree": "^7.0.2",

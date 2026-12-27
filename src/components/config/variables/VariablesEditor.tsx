@@ -3,15 +3,20 @@ import { observer } from "mobx-react";
 import { Button } from "@mui/material";
 import { VariablesDocumentEditor } from "@choreo/expression-ui";
 import { createVariableDocumentCompletionProvider } from "@choreo/expression-ui-lsp";
-import type { IProjectDocumentStore } from "../../../document/ProjectDocumentStore";
 import { useExpressions } from "../../../document/ExpressionContext";
+
+type VariablesDocument = {
+  readonly variablesSource: string;
+  readonly variablesRevision: number;
+  setVariablesSource(source: string): void;
+};
 
 export default observer(function VariablesEditor({
   document,
   configError,
   hasPreviousConfig
 }: {
-  document: IProjectDocumentStore;
+  document: VariablesDocument;
   configError: string | null;
   hasPreviousConfig: boolean;
 }) {

@@ -7,7 +7,15 @@ import {
   mergeGeneratedOutput,
   type DocumentExpressionClient
 } from "@choreo/document-service";
-import type { IProjectDocumentStore } from "./ProjectDocumentStore";
+export interface GenerationDocument {
+  readonly sessionRevision: number;
+  readonly variablesRevision: number;
+  readonly project: ProjectFile;
+  readonly trajectories: {
+    get(uuid: string): { readonly document: TrajectoryFile } | undefined;
+  };
+  applyGeneratedTrajectory(uuid: string, trajectory: TrajectoryFile): void;
+}
 
 type Generator = {
   listen(
@@ -41,7 +49,7 @@ export class GenerationController {
   private readonly running = new Map<string, Run>();
 
   constructor(
-    private readonly document: IProjectDocumentStore,
+    private readonly document: GenerationDocument,
     private readonly expressions: Pick<
       DocumentExpressionClient,
       "evaluateGeneration" | "evaluateMotion"
@@ -163,21 +171,23 @@ export class GenerationController {
       if (!currentEntry)
         throw new Error("Trajectory was deleted during generation");
       const currentDocument = currentEntry.document;
+      const currentFingerprint = JSON.stringify(currentDocument);
       const current = await this.expressions.evaluateMotion(
         structuredClone(currentDocument),
         run.abort.signal
       );
       ensureContext();
-      if (this.document.trajectories.get(uuid)?.document !== currentDocument) {
+      if (
+        JSON.stringify(this.document.trajectories.get(uuid)?.document) !==
+        currentFingerprint
+      ) {
         throw new Error("The project changed while checking generated output");
       }
       const merged = mergeGeneratedOutput(submitted, current, generated);
       if (merged === null) {
         throw new Error("Trajectory inputs changed during generation");
       }
-      this.document.editTrajectory(uuid, (draft) =>
-        Object.assign(draft, merged)
-      );
+      this.document.applyGeneratedTrajectory(uuid, merged);
     } finally {
       run.finished = true;
       run.signalReadyOrFinished();

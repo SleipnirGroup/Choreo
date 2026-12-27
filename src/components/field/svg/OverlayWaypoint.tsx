@@ -1,320 +1,601 @@
-import * as d3 from "d3";
+import {
+  dragEdits,
+  useGeometryHandleInteraction,
+  type Drag,
+  type GeometryHandlesProps
+} from "@choreo/expression-ui";
+import type { Pose2d, RobotConfig } from "@choreo/document";
 import { observer } from "mobx-react";
-import React, { Component } from "react";
+import { isAlive } from "mobx-state-tree";
+import {
+  useEffect,
+  useRef,
+  useState,
+  type PointerEvent,
+  type RefObject,
+  type SVGProps
+} from "react";
+import { flushSync } from "react-dom";
+import { toast } from "react-toastify";
 import { doc, uiState } from "../../../document/DocumentManager";
-import { IHolonomicWaypointStore } from "../../../document/HolonomicWaypointStore";
-import { IRobotConfigStore } from "../../../document/RobotConfigStore";
+import { useExpressions } from "../../../document/ExpressionContext";
+import type { IHolonomicWaypointStore } from "../../../document/HolonomicWaypointStore";
+import { rewriteWaypointPose } from "../../../document/waypointPose";
+import { useEvaluatedRobotConfig } from "../../config/robotconfig/RobotConfigSummary";
+import { placeholderBumpers, waypointDimensions } from "./WaypointAppearance";
 
-type Props = { waypoint: IHolonomicWaypointStore; index: number };
-
-type State = object;
-
-type Coordinates = {
-  x: number;
-  y: number;
+type Geometry = GeometryHandlesProps["geometry"];
+type Analysis = { source: string; revision: number; geometry: Geometry };
+type PendingDrag = {
+  pointerId: number;
+  mode: "position" | "heading";
+  start: { x: number; y: number };
+  point: { x: number; y: number };
+  shift: boolean;
+  down: boolean;
+  source: string;
+  revision: number;
 };
 
 const targetRadius = 0.1;
-
-// Find the side length that makes an equilateral triangle have the same area as
-// a circle.
-//
-//   triangle area = circle area
-//   1/2 bh = πr²
-//
-// An equilateral triangle with side length l has a height of √3/2 l.
-//
-//   1/2 (l)(√3/2 l) = πr²
-//   √3/4 l² = πr²
-//   l² = 4πr²/√3
-//   l = √(4πr²/√3)
-//   l = 2r√(π/√3)
-//   l = 2r√(π√3/3)
 const targetSideLength =
   2 * targetRadius * Math.sqrt((Math.PI * Math.sqrt(3)) / 3);
 
-const outlineWidth = 0.03;
-class OverlayWaypoint extends Component<Props, State> {
-  state = {};
-  bumperRef: any;
-  rootRef: React.RefObject<SVGGElement | null> = React.createRef<SVGGElement>();
-
-  BumperBox = observer(
-    ({
-      robotConfig,
-      strokeColor,
-      strokeWidthPx,
-      dashed,
-      index
-    }: {
-      robotConfig: IRobotConfigStore;
-      strokeColor: string;
-      strokeWidthPx: number;
-      dashed: boolean;
-      index: number;
-    }) => (
-      <g>
-        <defs>
-          <path
-            id={this.appendIndexID("bumpers", index)}
-            d={
-              dashed
-                ? robotConfig.dashedBumperSVGElement()
-                : robotConfig.bumperSVGElement()
-            }
-          ></path>
-          <clipPath id={this.appendIndexID("clip", index)}>
-            <use href={`#${this.appendIndexID("bumpers", index)}`} />
-          </clipPath>
-        </defs>
-
-        <use
-          href={`#${this.appendIndexID("bumpers", index)}`}
-          clipPath={`url(#${this.appendIndexID("clip", index)})`}
-          stroke={strokeColor}
-          strokeWidth={strokeWidthPx * uiState.fieldScalingFactor}
-          strokeLinecap="square"
-          fill={"transparent"}
-          vectorEffect={"non-scaling-stroke"}
-          style={{ pointerEvents: "none" }}
+const WaypointShape = observer(function WaypointShape({
+  waypoint,
+  index,
+  pose,
+  bumpers,
+  placeholder,
+  centerHandle,
+  headingHandle
+}: {
+  waypoint: IHolonomicWaypointStore;
+  index: number;
+  pose: Pose2d;
+  bumpers: RobotConfig["bumpers"]["vertices"];
+  placeholder: boolean;
+  centerHandle: SVGProps<SVGCircleElement>;
+  headingHandle: SVGProps<SVGPolygonElement>;
+}) {
+  const count = doc.pathlist.activePath.params.waypoints.length;
+  const selected = waypoint.selected;
+  const hovered = doc.hovered(waypoint);
+  const outline = selected
+    ? "var(--select-yellow)"
+    : hovered
+      ? "white"
+      : "var(--accent-purple)";
+  const centerColor = selected
+    ? "var(--select-yellow)"
+    : hovered
+      ? "white"
+      : count > 1 && index === 0
+        ? "green"
+        : count > 1 && index === count - 1
+          ? "red"
+          : "var(--accent-purple)";
+  const { size, front } = waypointDimensions(bumpers);
+  const side = targetSideLength * size;
+  const height = (Math.sqrt(3) / 2) * side;
+  return (
+    <g
+      id={`waypointGroup${index}`}
+      data-waypoint-appearance
+      data-waypoint-id={waypoint.uuid}
+      transform={`translate(${pose.translation.x}, ${pose.translation.y}) rotate(${(pose.rotation.radians * 180) / Math.PI})`}
+      onContextMenu={(event) => {
+        event.preventDefault();
+        event.stopPropagation();
+        waypoint.setSelected(true);
+        uiState.setContextMenuMouseSelection(event.nativeEvent);
+        uiState.setContextMenuSelectedWaypoint(index);
+        uiState.setContextMenuWaypointType(waypoint.type);
+      }}
+    >
+      {waypoint.type === 0 && (
+        <g pointerEvents="none">
+          <polygon
+            data-waypoint-bumpers
+            points={bumpers.map(({ x, y }) => `${x},${y}`).join(" ")}
+            stroke={outline}
+            strokeWidth={6 * uiState.fieldScalingFactor}
+            strokeLinecap="square"
+            fill="transparent"
+            vectorEffect="non-scaling-stroke"
+            strokeDasharray={placeholder ? "6 6" : undefined}
+          />
+        </g>
+      )}
+      {waypoint.fixHeading && (
+        <polygon
+          id={`rotateTarget${index}`}
+          data-waypoint-heading
+          transform={`translate(${front},0)`}
+          fill={outline}
+          strokeWidth={0.03}
+          stroke="black"
+          points={`${-height / 2},${side / 2} ${-height / 2},${-side / 2} ${height / 2},0`}
+          {...headingHandle}
         />
-      </g>
-    )
+      )}
+      <circle
+        id={`dragTarget${index}`}
+        data-waypoint-center
+        cx={0}
+        cy={0}
+        r={targetRadius * 1.5 * size}
+        fill={waypoint.fixTranslation ? centerColor : "transparent"}
+        stroke={waypoint.fixTranslation ? "black" : centerColor}
+        strokeWidth={0.03}
+        {...centerHandle}
+      />
+    </g>
   );
-  // gets the angle in degrees between two points
-  calcAngleRad(p1: Coordinates, p2: Coordinates) {
-    const p1x = p1.x;
-    const p1y = p1.y;
-    return Math.atan2(p2.y - p1y, p2.x - p1x);
-  }
+});
 
-  coordsFromWaypoint(): Coordinates {
+function pendingEdits(pending: PendingDrag, geometry: Geometry) {
+  if (
+    pending.mode === "heading" &&
+    !geometry.components.find((component) => component.id === "heading")
+      ?.editable
+  )
+    return [];
+  const value = (id: string) => {
+    const component = geometry.components.find((item) => item.id === id);
+    if (!component) throw new Error(`Missing Pose component: ${id}`);
+    return component.value;
+  };
+  const drag: Drag = {
+    pointerId: pending.pointerId,
+    geometry,
+    mode: pending.mode,
+    prefix: "",
+    start: pending.start,
+    center: { x: value("x"), y: value("y") },
+    heading: value("heading"),
+    edits: []
+  };
+  return dragEdits(drag, pending.point, pending.shift);
+}
+
+function previewPose(geometry: Geometry, pending: PendingDrag): Pose2d {
+  const edits = pendingEdits(pending, geometry);
+  const value = (id: string) => {
+    const result =
+      edits.find((edit) => edit.id === id)?.value ??
+      geometry.components.find((component) => component.id === id)?.value;
+    if (result === undefined) throw new Error(`Missing Pose component: ${id}`);
+    return result;
+  };
+  return {
+    translation: { x: value("x"), y: value("y") },
+    rotation: { radians: value("heading") }
+  };
+}
+
+function WaypointGeometry({
+  waypoint,
+  index,
+  geometry,
+  frame,
+  bumpers,
+  placeholder,
+  onCommit
+}: {
+  waypoint: IHolonomicWaypointStore;
+  index: number;
+  geometry: Geometry;
+  frame: RefObject<SVGGElement | null>;
+  bumpers: RobotConfig["bumpers"]["vertices"];
+  placeholder: boolean;
+  onCommit: GeometryHandlesProps["onCommit"];
+}) {
+  const {
+    active,
+    committing,
+    value,
+    canEdit,
+    begin,
+    move,
+    end,
+    cancel,
+    nudge
+  } = useGeometryHandleInteraction({
+    geometry,
+    frame,
+    editable: true,
+    onCommit,
+    onError: (failure) =>
+      toast.error(failure instanceof Error ? failure.message : String(failure))
+  });
+  const [focused, setFocused] = useState<string>();
+  const x = value("x");
+  const y = value("y");
+  const heading = value("heading");
+  const center = { x, y };
+  const { front } = waypointDimensions(bumpers);
+  const headingPoint = {
+    x: x + front * Math.cos(heading),
+    y: y + front * Math.sin(heading)
+  };
+  function handle<Element extends SVGElement>(
+    label: string,
+    location: { x: number; y: number },
+    mode: "position" | "heading",
+    enabled: boolean
+  ): SVGProps<Element> & { "data-geometry-handle": string } {
     return {
-      x: this.props.waypoint.x.value,
-      y: this.props.waypoint.y.value
+      role: "group",
+      "aria-roledescription": "geometry handle",
+      "aria-label": label,
+      "aria-disabled": !enabled || committing.current,
+      "aria-description": enabled
+        ? mode === "heading"
+          ? "Drag to rotate. Hold Shift to snap to 5 degrees, or use the arrow keys."
+          : "Drag to move. Hold Shift to constrain movement to an axis, or use the arrow keys."
+        : "This expression component is not editable with geometry handles.",
+      "aria-keyshortcuts": "ArrowLeft ArrowRight ArrowUp ArrowDown",
+      tabIndex: enabled && !committing.current ? 0 : -1,
+      "data-geometry-handle": label,
+      ...(focused === label ? { stroke: "white" } : {}),
+      pointerEvents: "all",
+      style: { cursor: enabled ? "grab" : "not-allowed", touchAction: "none" },
+      onPointerDown: (event) => {
+        if (enabled) begin(event, mode, "", center);
+        else event.stopPropagation();
+      },
+      onClick: (event) => event.stopPropagation(),
+      onFocus: () => setFocused(label),
+      onBlur: () => setFocused(undefined),
+      onKeyDown: (event) => {
+        if (enabled) nudge(event, mode, "", location, center);
+      }
     };
   }
-  dragPointRotate(event: any) {
-    const pointerPos: Coordinates = { x: 0, y: 0 };
-    pointerPos.x = event.x;
-    pointerPos.y = event.y;
-
-    const waypointCoordinates = this.coordsFromWaypoint();
-    // calculates the difference between the current mouse position and the center line
-    const angleFinal = this.calcAngleRad(waypointCoordinates, pointerPos);
-    // gets the difference of the angles to get to the final angle
-    // converts the values to stay inside the 360 positive
-
-    // creates the new rotate position array
-    this.props.waypoint.heading.set(angleFinal);
-    //d3.select(`#group`).attr('transform', `rotate(${ this.r.angle })`)
-  }
-
-  dragPointTranslate(event: any) {
-    const pointerPos: Coordinates = { x: 0, y: 0 };
-    pointerPos.x = event.x;
-    pointerPos.y = event.y;
-
-    // gets the difference of the angles to get to the final angle
-    // converts the values to stay inside the 360 positive
-
-    // creates the new rotate position array
-    this.props.waypoint.x.set(pointerPos.x);
-    this.props.waypoint.y.set(pointerPos.y);
-
-    //d3.select(`#group`).attr('transform', `rotate(${ this.r.angle })`)
-  }
-  selectWaypoint() {
-    doc.pathlist.activePath.params.selectOnly(this.props.index);
-  }
-  componentDidMount() {
-    if (this.rootRef.current) {
-      d3.select<SVGCircleElement, undefined>(
-        `#waypointGroup${this.props.index}`
-      ).on("contextmenu", (e) => {
-        doc.pathlist.activePath.params.selectOnly(this.props.index);
-        uiState.setContextMenuMouseSelection(e);
-        uiState.setContextMenuSelectedWaypoint(this.props.index);
-        uiState.setContextMenuWaypointType(
-          doc.pathlist.activePath.params.waypoints[this.props.index].type
-        );
-      });
-
-      const rotateHandleDrag = d3
-        .drag<SVGCircleElement, undefined>()
-        .on("drag", (event) => this.dragPointRotate(event))
-        .on("start", () => {
-          this.selectWaypoint();
-          doc.history.startGroup(() => {});
-        })
-        .on("end", (_event) => doc.history.stopGroup())
-        .container(this.rootRef.current);
-      d3.select<SVGCircleElement, undefined>(
-        `#rotateTarget${this.props.index}`
-      ).call(rotateHandleDrag);
-
-      const dragHandleDrag = d3
-        .drag<SVGCircleElement, undefined>()
-        .on("drag", (event) => this.dragPointTranslate(event))
-        .on("start", () => {
-          this.selectWaypoint();
-          doc.history.startGroup(() => {});
-        })
-        .on("end", (_event) => doc.history.stopGroup())
-        .container(this.rootRef.current);
-      d3.select<SVGCircleElement, undefined>(
-        `#dragTarget${this.props.index}`
-      ).call(dragHandleDrag);
-    }
-  }
-
-  appendIndexID(id: string, index: number): string {
-    return `${id}${index}`;
-  }
-
-  getBoxColor() {
-    return this.props.waypoint.selected
-      ? "var(--select-yellow)"
-      : "var(--accent-purple)";
-  }
-  getDragTargetColor(): string {
-    const waypoints = doc.pathlist.activePath.params.waypoints;
-    let color = "var(--accent-purple)";
-    if (waypoints.length >= 2) {
-      if (this.props.index === 0) {
-        color = "green";
-      }
-      if (this.props.index === waypoints.length - 1) {
-        color = "red";
-      }
-    }
-
-    if (this.props.waypoint.selected) {
-      color = "var(--select-yellow)";
-    }
-    return color;
-  }
-
-  render() {
-    const waypoint = this.props.waypoint;
-    const boxColorStr = this.getBoxColor();
-    const robotConfig = doc.robotConfig;
-
-    const headingPointSideLength =
-      targetSideLength *
-      Math.min(robotConfig.bumper.length, robotConfig.bumper.width);
-    const headingPointHeight = (Math.sqrt(3) / 2) * headingPointSideLength;
-    return (
-      <g ref={this.rootRef}>
-        <g
-          transform={`translate(${waypoint.x.value}, ${waypoint.y.value}) rotate(${
-            (waypoint.heading.value * 180) / Math.PI
-          })`}
-          id={this.appendIndexID("waypointGroup", this.props.index)}
-        >
-          {this.props.waypoint.type === 0 && (
-            <this.BumperBox
-              robotConfig={robotConfig}
-              strokeColor={boxColorStr}
-              strokeWidthPx={6}
-              dashed={this.props.waypoint.type !== 0}
-              index={this.props.index}
-            ></this.BumperBox>
-          )}
-
-          {/* Heading drag point */}
-          <polygon
-            transform={`translate(${robotConfig.bumper.length / 2},0)`}
-            id={this.appendIndexID("rotateTarget", this.props.index)}
-            fill={boxColorStr}
-            strokeWidth={outlineWidth}
-            stroke="black"
-            points={
-              `${-headingPointHeight / 2},${headingPointSideLength / 2} ` +
-              `${-headingPointHeight / 2},${-headingPointSideLength / 2} ` +
-              `${headingPointHeight / 2},${0} `
-            }
-            visibility={this.props.waypoint.type === 0 ? "visible" : "hidden"}
-          ></polygon>
-
-          {/* Center Drag Target */}
-          {(() => {
-            const type = this.props.waypoint.type;
-            switch (type) {
-              case 0: // Full
-              case 1: // Translation
-              case 2: // Empty
-              case 3: // Guess
-                return (
-                  <circle
-                    cx={0}
-                    cy={0}
-                    r={
-                      targetRadius *
-                      1.5 *
-                      Math.min(
-                        robotConfig.bumper.width,
-                        robotConfig.bumper.length
-                      )
-                    }
-                    id={this.appendIndexID("dragTarget", this.props.index)}
-                    fill={
-                      type == 2 || type == 3
-                        ? "transparent"
-                        : this.getDragTargetColor()
-                    }
-                    stroke={
-                      type == 2 || type == 3
-                        ? this.getDragTargetColor()
-                        : "black"
-                    }
-                    strokeDasharray={type == 3 ? targetRadius : 0}
-                    strokeWidth={outlineWidth}
-                    onClick={() => this.selectWaypoint()}
-                  ></circle>
-                );
-              case 4: {
-                // Question mark icon's raw svg
-                const boxSize =
-                  ((0.4 * 24) / 20) *
-                  Math.min(robotConfig.bumper.length, robotConfig.bumper.width);
-                const sx = 1;
-                const cx = 12;
-                const cy = 12;
-                const sy = -1;
-                return (
-                  <svg
-                    viewBox="0 0 24 24"
-                    width={boxSize}
-                    height={boxSize}
-                    x={-boxSize / 2}
-                    y={-boxSize / 2}
-                  >
-                    <circle
-                      cx={cx}
-                      cy={cy}
-                      r={10}
-                      fill={"black"}
-                      onClick={() => this.selectWaypoint()}
-                    ></circle>
-                    <path
-                      id={this.appendIndexID("dragTarget", this.props.index)}
-                      fill={this.getDragTargetColor()}
-                      transform={`matrix(${sx}, 0, 0, ${sy}, ${cx - sx * cx}, ${
-                        cy - sy * cy
-                      })`}
-                      xmlns="http://www.w3.org/2000/svg"
-                      d="M15.07,11.25L14.17,12.17C13.45,12.89 13,13.5 13,15H11V14.5C11,13.39 11.45,12.39 12.17,11.67L13.41,10.41C13.78,10.05 14,9.55 14,9C14,7.89 13.1,7 12,7A2,2 0 0,0 10,9H8A4,4 0 0,1 12,5A4,4 0 0,1 16,9C16,9.88 15.64,10.67 15.07,11.25M13,19H11V17H13M12,2A10,10 0 0,0 2,12A10,10 0 0,0 12,22A10,10 0 0,0 22,12C22,6.47 17.5,2 12,2Z"
-                      onClick={() => this.selectWaypoint()}
-                    />
-                  </svg>
-                );
-              }
-            }
-          })()}
-        </g>
-      </g>
-    );
-  }
+  return (
+    <g
+      data-geometry-overlay="Pose"
+      onPointerMove={move}
+      onPointerUp={end}
+      onPointerCancel={(event) => {
+        if (active.current?.pointerId === event.pointerId) cancel();
+      }}
+    >
+      <WaypointShape
+        waypoint={waypoint}
+        index={index}
+        pose={{ translation: center, rotation: { radians: heading } }}
+        bumpers={bumpers}
+        placeholder={placeholder}
+        centerHandle={handle<SVGCircleElement>(
+          "Geometry position",
+          center,
+          "position",
+          canEdit("x") || canEdit("y")
+        )}
+        headingHandle={handle<SVGPolygonElement>(
+          "Geometry heading",
+          headingPoint,
+          "heading",
+          canEdit("heading")
+        )}
+      />
+    </g>
+  );
 }
-export default observer(OverlayWaypoint);
+
+export default observer(function OverlayWaypoint({
+  waypoint,
+  index
+}: {
+  waypoint: IHolonomicWaypointStore;
+  index: number;
+}) {
+  const expression = useExpressions();
+  const robot = useEvaluatedRobotConfig();
+  const bumpers = robot.config?.bumpers.vertices ?? placeholderBumpers;
+  const client = expression.client;
+  const source = waypoint.pose.exp;
+  const draft = waypoint.pose.draft ?? source;
+  const revision = expression.variablesRevision;
+  const selected = waypoint.selected;
+  const frame = useRef<SVGGElement | null>(null);
+  const active = useRef(true);
+  const latest = useRef({ client, expression, draft });
+  latest.current = { client, expression, draft };
+  const [analysis, setAnalysis] = useState<Analysis>();
+  const [pending, setPending] = useState<PendingDrag>();
+  const [error, setError] = useState("");
+  const [focused, setFocused] = useState(false);
+
+  useEffect(() => {
+    active.current = true;
+    return () => {
+      active.current = false;
+    };
+  }, []);
+
+  useEffect(() => {
+    if (!selected || !client || !expression.published) {
+      setAnalysis(undefined);
+      setError("");
+      return;
+    }
+    const abort = new AbortController();
+    const timer = window.setTimeout(
+      () => {
+        void client.analyzeGeometryHandles(source, abort.signal).then(
+          (geometry) => {
+            if (
+              abort.signal.aborted ||
+              !active.current ||
+              !isAlive(waypoint) ||
+              waypoint.pose.exp !== source ||
+              !latest.current.expression.isCurrent(revision)
+            )
+              return;
+            if (
+              geometry.type !== "Pose" ||
+              !["x", "y", "heading"].every((id) =>
+                geometry.components.some((component) => component.id === id)
+              )
+            ) {
+              setAnalysis(undefined);
+              setError("Waypoint expression does not evaluate to a Pose.");
+              return;
+            }
+            setAnalysis({ source, revision, geometry });
+            setError("");
+          },
+          (failure: unknown) => {
+            if (abort.signal.aborted) return;
+            setAnalysis(undefined);
+            setError(
+              failure instanceof Error ? failure.message : String(failure)
+            );
+          }
+        );
+      },
+      pending ? 0 : 150
+    );
+    return () => {
+      window.clearTimeout(timer);
+      abort.abort();
+    };
+  }, [
+    client,
+    expression.published,
+    pending !== undefined,
+    revision,
+    selected,
+    source,
+    waypoint
+  ]);
+
+  const isCurrent = (candidate: Analysis) =>
+    active.current &&
+    isAlive(waypoint) &&
+    waypoint.selected &&
+    waypoint.pose.exp === candidate.source &&
+    latest.current.draft === candidate.source &&
+    latest.current.client === client &&
+    latest.current.expression.isCurrent(candidate.revision);
+  const current =
+    analysis && analysis.source === source && isCurrent(analysis)
+      ? analysis
+      : undefined;
+  const commit: GeometryHandlesProps["onCommit"] = async (geometry, edits) => {
+    if (
+      !client ||
+      !current ||
+      geometry !== current.geometry ||
+      !isCurrent(current)
+    ) {
+      throw new Error(
+        "The waypoint expression changed before the geometry edit."
+      );
+    }
+    const updated = await rewriteWaypointPose(client, geometry, edits, () =>
+      isCurrent(current)
+    );
+    flushSync(() => {
+      waypoint.pose.deserialize(updated.pose);
+      waypoint.pose.setDraft(updated.pose.exp);
+      setAnalysis({
+        ...current,
+        source: updated.pose.exp,
+        geometry: updated.geometry
+      });
+    });
+  };
+  const commitRef = useRef(commit);
+  commitRef.current = commit;
+
+  useEffect(() => {
+    if (!pending?.down) return;
+    const updateShift = (event: KeyboardEvent) => {
+      if (event.key !== "Shift") return;
+      setPending((drag) =>
+        drag?.down ? { ...drag, shift: event.type === "keydown" } : drag
+      );
+    };
+    window.addEventListener("keydown", updateShift);
+    window.addEventListener("keyup", updateShift);
+    return () => {
+      window.removeEventListener("keydown", updateShift);
+      window.removeEventListener("keyup", updateShift);
+    };
+  }, [pending?.down]);
+  useEffect(() => {
+    if (!pending) return;
+    if (
+      !selected ||
+      source !== pending.source ||
+      revision !== pending.revision ||
+      draft !== pending.source ||
+      !expression.isCurrent(pending.revision)
+    ) {
+      setPending(undefined);
+      toast.error("The waypoint expression changed during the geometry edit.");
+      return;
+    }
+    if (error) {
+      setPending(undefined);
+      toast.error(error);
+      return;
+    }
+    if (pending.down) return;
+    if (
+      pending.start.x === pending.point.x &&
+      pending.start.y === pending.point.y
+    ) {
+      setPending(undefined);
+      return;
+    }
+    if (!current) return;
+    const edits = pendingEdits(pending, current.geometry);
+    setPending(undefined);
+    if (edits.length) {
+      void commitRef
+        .current(current.geometry, edits)
+        .catch((failure: unknown) =>
+          toast.error(
+            failure instanceof Error ? failure.message : String(failure)
+          )
+        );
+    }
+  }, [current, draft, error, expression, pending, revision, selected, source]);
+
+  function coordinates(event: PointerEvent<SVGElement>) {
+    const matrix = frame.current?.getScreenCTM();
+    const svg = event.currentTarget.ownerSVGElement;
+    if (!matrix || !svg) return null;
+    const point = svg.createSVGPoint();
+    point.x = event.clientX;
+    point.y = event.clientY;
+    return point.matrixTransform(matrix.inverse());
+  }
+  function startPending(
+    event: PointerEvent<SVGElement>,
+    mode: PendingDrag["mode"]
+  ) {
+    if (event.button !== 0 || !client || !expression.published) return;
+    if (selected && draft !== source) {
+      event.stopPropagation();
+      toast.error("Finish editing the waypoint expression before dragging.");
+      return;
+    }
+    const start = coordinates(event);
+    if (!start) return;
+    event.preventDefault();
+    event.stopPropagation();
+    const target = event.currentTarget;
+    // Selection reorders waypoints in the SVG, which releases pointer capture.
+    flushSync(() => waypoint.setSelected(true));
+    target.setPointerCapture(event.pointerId);
+    setError("");
+    setPending({
+      pointerId: event.pointerId,
+      mode,
+      start: { x: start.x, y: start.y },
+      point: { x: start.x, y: start.y },
+      shift: event.shiftKey,
+      down: true,
+      source,
+      revision
+    });
+  }
+
+  const pose = waypoint.pose.val;
+  return (
+    <g ref={frame}>
+      {current && !pending ? (
+        <WaypointGeometry
+          waypoint={waypoint}
+          index={index}
+          geometry={current.geometry}
+          frame={frame}
+          bumpers={bumpers}
+          placeholder={!robot.config}
+          onCommit={commit}
+        />
+      ) : (
+        <g
+          role={selected ? undefined : "button"}
+          tabIndex={selected ? undefined : 0}
+          aria-label={
+            selected ? undefined : `Select waypoint ${index + 1} on field`
+          }
+          style={{ outline: "none" }}
+          onFocus={() => setFocused(true)}
+          onBlur={() => setFocused(false)}
+          onClick={(event) => {
+            event.stopPropagation();
+            waypoint.setSelected(true);
+          }}
+          onKeyDown={(event) => {
+            if (!selected && (event.key === "Enter" || event.key === " ")) {
+              event.preventDefault();
+              event.stopPropagation();
+              waypoint.setSelected(true);
+            }
+          }}
+          onPointerMove={(event) => {
+            if (!pending?.down || pending.pointerId !== event.pointerId) return;
+            const point = coordinates(event);
+            if (point)
+              setPending({
+                ...pending,
+                point: { x: point.x, y: point.y },
+                shift: event.shiftKey
+              });
+          }}
+          onPointerUp={(event) => {
+            if (!pending?.down || pending.pointerId !== event.pointerId) return;
+            const point = coordinates(event);
+            setPending({
+              ...pending,
+              point: point ? { x: point.x, y: point.y } : pending.point,
+              shift: event.shiftKey,
+              down: false
+            });
+          }}
+          onPointerCancel={(event) => {
+            if (pending?.pointerId === event.pointerId) setPending(undefined);
+          }}
+        >
+          {pose && (
+            <WaypointShape
+              waypoint={waypoint}
+              index={index}
+              pose={
+                current && pending
+                  ? previewPose(current.geometry, pending)
+                  : pose
+              }
+              bumpers={bumpers}
+              placeholder={!robot.config}
+              centerHandle={{
+                ...(focused ? { stroke: "white" } : {}),
+                pointerEvents: "all",
+                style: { cursor: "grab", touchAction: "none" },
+                onPointerDown: (event) => startPending(event, "position")
+              }}
+              headingHandle={{
+                pointerEvents: "all",
+                style: { cursor: "grab", touchAction: "none" },
+                onPointerDown: (event) => startPending(event, "heading")
+              }}
+            />
+          )}
+        </g>
+      )}
+      {error && (
+        <text role="alert" x={-8} y={-4} fill="red" fontSize={0.2}>
+          Waypoint preview unavailable: {error}
+        </text>
+      )}
+    </g>
+  );
+});

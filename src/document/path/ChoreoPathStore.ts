@@ -1,19 +1,16 @@
-import { Instance, destroy, getEnv, types } from "mobx-state-tree";
+import { Instance, destroy, getEnv, getParent, types } from "mobx-state-tree";
 import { moveItem } from "mobx-utils";
-import {
-  ChoreoPath,
-  Constraint,
-  Expr,
-  Waypoint
-} from "../schema/DocumentTypes";
-import { ConstraintKey, DataMap } from "../ConstraintDefinitions";
+import { ChoreoPath, Constraint, Waypoint } from "../schema/DocumentTypes";
+import type { ConstraintKey, ConstraintDataTypeMap } from "../UIData";
+import type { Expr as SchemaExpr } from "@choreo/document";
 import {
   ConstraintStore,
   IConstraintStore,
   IWaypointScope
 } from "../ConstraintStore";
 import { Env } from "../DocumentManager";
-import { ExpressionStore } from "../ExpressionStore";
+import type { IHolonomicPathStore } from "./HolonomicPathStore";
+import { ScalarExpressionStore } from "../ScalarExpressionStore";
 import {
   DEFAULT_WAYPOINT,
   HolonomicWaypointStore,
@@ -27,7 +24,7 @@ export const ChoreoPathStore = types
   .model("ChoreoPathStore", {
     waypoints: types.array(HolonomicWaypointStore),
     constraints: types.array(ConstraintStore),
-    targetDt: ExpressionStore
+    targetDt: ScalarExpressionStore
   })
   .views((self) => ({
     get nonGuessPoints() {
@@ -38,7 +35,7 @@ export const ChoreoPathStore = types
     }
   }))
   .views((self) => ({
-    get serialize(): ChoreoPath<Expr> {
+    get serialize(): ChoreoPath<SchemaExpr> {
       return {
         waypoints: self.waypoints.map((w) => w.serialize),
         constraints: self.constraints.flatMap((constraint) => {
@@ -62,7 +59,7 @@ export const ChoreoPathStore = types
       enabled: boolean,
       from: IWaypointScope,
       to?: IWaypointScope,
-      data: Partial<DataMap[K]["props"]> = {},
+      data: Partial<ConstraintDataTypeMap[K]> = {},
       uuid?: string
     ): Instance<typeof ConstraintStore> | undefined {
       self.constraints.push(
@@ -86,8 +83,9 @@ export const ChoreoPathStore = types
     },
     reorderWaypoint(startIndex: number, endIndex: number) {
       moveItem(self.waypoints, startIndex, endIndex);
+      getParent<IHolonomicPathStore>(self).refreshMarkerAnchors();
     },
-    addWaypoint(waypoint?: Partial<Waypoint<Expr>>): IHolonomicWaypointStore {
+    addWaypoint(waypoint?: Partial<Waypoint>): IHolonomicWaypointStore {
       self.waypoints.push(
         getEnv<Env>(self).create.WaypointStore(
           Object.assign(
@@ -99,6 +97,7 @@ export const ChoreoPathStore = types
       if (self.waypoints.length === 1) {
         getEnv<Env>(self).select(self.waypoints[0]);
       }
+      getParent<IHolonomicPathStore>(self).refreshMarkerAnchors();
       return self.waypoints[self.waypoints.length - 1];
     },
     deleteWaypoint(id: number | string) {
@@ -196,6 +195,7 @@ export const ChoreoPathStore = types
       ) as typeof self.constraints;
 
       destroy(self.waypoints[index]);
+      getParent<IHolonomicPathStore>(self).refreshMarkerAnchors();
       if (self.waypoints.length === 0) {
         return;
       } else if (self.waypoints[index - 1]) {
@@ -225,20 +225,21 @@ export const ChoreoPathStore = types
     }
   }))
   .actions((self) => ({
-    deserialize(ser: ChoreoPath<Expr>) {
+    deserialize(ser: ChoreoPath<SchemaExpr>) {
       self.waypoints.clear();
-      ser.waypoints.forEach((point: Waypoint<Expr>, _index: number): void => {
+      ser.waypoints.forEach((point: Waypoint, _index: number): void => {
         const waypoint = self.addWaypoint(point);
         waypoint.deserialize(point);
       });
       self.constraints.clear();
       ser.constraints.forEach((saved: Constraint) => {
+        const { type, ...data } = saved.data;
         self.addConstraint(
-          saved.data.type,
+          type,
           saved.enabled,
           saved.from,
           saved.to,
-          saved.data.props,
+          data,
           saved.uuid
         );
       });

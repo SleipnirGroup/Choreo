@@ -1,10 +1,8 @@
 import { observer } from "mobx-react";
 import { Component } from "react";
-import { isExpr } from "../../document/schema/DocumentTypes";
 import { IConstraintStore } from "../../document/ConstraintStore";
 import { IHolonomicWaypointStore } from "../../document/HolonomicWaypointStore";
-import BooleanInput from "../input/BooleanInput";
-import ExpressionInput from "../input/ExpressionInput";
+import ExpressionField from "../input/ExpressionField";
 import ExpressionInputList from "../input/ExpressionInputList";
 import ScopeSlider from "./ScopeSlider";
 import styles from "./WaypointConfigPanel.module.css";
@@ -52,6 +50,10 @@ class ConstraintsConfigPanel extends Component<Props, State> {
           isRange={isSegmentConstraint}
           startIndex={startIndex}
           endIndex={endIndex}
+          sliderProps={{
+            getAriaLabel: (index) =>
+              index === 0 ? "Constraint scope start" : "Constraint scope end"
+          }}
           setRange={(selection) => {
             const lastIdx = pointcount + 1;
 
@@ -73,33 +75,28 @@ class ConstraintsConfigPanel extends Component<Props, State> {
         <ExpressionInputList>
           {Object.entries(definition.properties).map((entry) => {
             const [key, propdef] = entry;
-            const setterName =
-              "set" + key.charAt(0).toUpperCase() + key.slice(1);
-            if (isExpr(propdef.defaultVal)) {
-              return (
-                <ExpressionInput
-                  key={key}
-                  title={propdef.name}
-                  enabled={true}
-                  //@ts-expect-error TS doesn't acknowledge that default value being array means this is an expr
-                  number={constraint.data[key]}
-                  titleTooltip={propdef.description}
-                />
-              );
-            } else if (typeof propdef.defaultVal === "boolean") {
-              return (
-                <BooleanInput
-                  key={key}
-                  title={propdef.name}
-                  enabled={true}
-                  // @ts-expect-error TS doesn't acknowledge that default value being boolean means this is boolean
-                  value={constraint.data[key]}
-                  // @ts-expect-error TS doesn't know setterName matches the typing
-                  setValue={(v) => constraint.data[setterName](v)}
-                  titleTooltip={propdef.description}
-                ></BooleanInput>
-              );
-            }
+            const expression = constraint.data.getProperty(key);
+            return (
+              <ExpressionField
+                key={key}
+                label={propdef.name}
+                description={propdef.description}
+                source={expression.exp}
+                expectedType={
+                  propdef.kind === "translation"
+                    ? "Translation"
+                    : propdef.kind === "rotation"
+                      ? "Rotation"
+                      : undefined
+                }
+                onDraftChange={
+                  "setDraft" in expression
+                    ? (source) => expression.setDraft(source)
+                    : undefined
+                }
+                onCommit={(source) => expression.setSource(source)}
+              />
+            );
           })}
         </ExpressionInputList>
       </div>

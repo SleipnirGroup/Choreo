@@ -1,71 +1,71 @@
-import { TextField, Tooltip } from "@mui/material";
+import { Checkbox, FormControlLabel, TextField, Tooltip } from "@mui/material";
 import { observer } from "mobx-react";
-import { resolveIdentifier } from "mobx-state-tree";
-import React, { Component } from "react";
-import { DragDropContext } from "@hello-pangea/dnd";
+import { Component, useEffect, useState } from "react";
+import { toast } from "react-toastify";
 import { IEventMarkerStore } from "../../../document/EventMarkerStore";
-import ExpressionInput from "../../input/ExpressionInput";
+import ExpressionField from "../../input/ExpressionField";
 import ExpressionInputList from "../../input/ExpressionInputList";
 import InputStyles from "../../input/InputList.module.css";
 import ScopeSlider from "../ScopeSlider";
 import styles from "../WaypointConfigPanel.module.css";
-import CommandDraggable from "./CommandDraggable";
-import { CommandStore } from "../../../document/CommandStore";
 import { IHolonomicWaypointStore } from "../../../document/HolonomicWaypointStore";
 
 type Props = { marker: IEventMarkerStore; points: IHolonomicWaypointStore[] };
 
 type State = object;
 
+const MarkerName = observer(function MarkerName({
+  marker
+}: {
+  marker: IEventMarkerStore;
+}) {
+  const [name, setName] = useState(marker.name);
+  useEffect(() => {
+    setName(marker.name);
+  }, [marker, marker.name]);
+  return (
+    <>
+      <Tooltip disableInteractive title="Name of the marker">
+        <span className={InputStyles.Title + " " + InputStyles.Tooltip}>
+          Name
+        </span>
+      </Tooltip>
+      <TextField
+        inputProps={{ "aria-label": "Name" }}
+        value={name}
+        onChange={(event) => setName(event.target.value)}
+        onBlur={() => {
+          const trimmed = name.trim();
+          if (!trimmed) {
+            setName(marker.name);
+            toast.error("Marker name cannot be empty.");
+          } else {
+            marker.setName(trimmed);
+            setName(trimmed);
+          }
+        }}
+        variant="standard"
+        size="small"
+        placeholder="Marker Name"
+        sx={{ ".MuiInput-input": { paddingBottom: "0px" } }}
+        onKeyDown={(event) => {
+          if (
+            event.key === "Enter" &&
+            event.target instanceof HTMLInputElement
+          ) {
+            event.target.blur();
+          }
+        }}
+      />
+      <span />
+      <span />
+    </>
+  );
+});
+
 class EventMarkerConfigPanel extends Component<Props, State> {
-  nameInputRef: React.RefObject<HTMLInputElement | null> =
-    React.createRef<HTMLInputElement>();
   state = {};
 
-  onDragEnd(result: any) {
-    // dropped outside the list
-    if (!result.destination) {
-      return;
-    }
-    const sourceCommandList = result.source?.droppableId;
-    const targetCommandList = result.destination?.droppableId;
-    if (targetCommandList === null) return;
-    const targetCommand = resolveIdentifier(
-      CommandStore,
-      this.props.marker,
-      targetCommandList
-    );
-    if (targetCommand === undefined) {
-      return;
-    }
-    if (targetCommand === undefined) {
-      return;
-    }
-    if (sourceCommandList === targetCommandList) {
-      targetCommand.reorderCommands(
-        result.source.index,
-        result.destination.index
-      );
-    } else {
-      // This section is dead code until we have a DnD library that allows dragging
-      // between layers of nested drop areas
-      const sourceCommand = resolveIdentifier(
-        CommandStore,
-        this.props.marker,
-        sourceCommandList
-      );
-      if (sourceCommand === undefined) {
-        return;
-      }
-      targetCommand.pushCommand(
-        sourceCommand.detachCommand(result.source.index)
-      );
-      targetCommand.reorderCommands(
-        targetCommand.commands.length - 1,
-        result.destination.index
-      );
-    }
-  }
   render() {
     const marker = this.props.marker;
     const data = marker.from;
@@ -106,61 +106,30 @@ class EventMarkerConfigPanel extends Component<Props, State> {
             }
           }}
           sliderProps={{
+            "aria-label": "Anchor",
             color: data.getTargetIndex() === undefined ? "error" : "primary"
           }}
           points={points}
         ></ScopeSlider>
-        <span style={{ width: "100%", fontSize: "0.8em", opacity: 0.8 }}>
-          Changes to waypoint target will not take effect until regeneration.
-        </span>
         <ExpressionInputList>
-          <Tooltip
-            disableInteractive
-            title="Name of the marker (not the command)"
-          >
-            <span className={InputStyles.Title + " " + InputStyles.Tooltip}>
-              Name
-            </span>
-          </Tooltip>
-
-          <TextField
-            inputRef={this.nameInputRef}
-            value={marker.name}
-            onChange={(e) => marker.setName(e.target.value)}
-            variant="standard"
-            size="small"
-            placeholder="Marker Name"
-            sx={{
-              ".MuiInput-input": {
-                paddingBottom: "0px"
-              }
-            }}
-            onKeyDown={(e) => {
-              if (e.key == "Enter") {
-                this.nameInputRef.current?.blur();
-              }
-            }}
-          ></TextField>
-          <span></span>
-          <span></span>
-          <ExpressionInput
-            key={"offset"}
-            title={"Offset"}
-            enabled={true}
-            number={data.offset}
-            titleTooltip={
-              "The marker's time offset before or after this waypoint"
-            }
+          <MarkerName marker={marker} />
+          <ExpressionField
+            label="Offset"
+            description="The marker's time offset before or after this waypoint"
+            source={data.offset.exp}
+            expectedType="Time"
+            onCommit={(source) => data.offset.setSource(source)}
           />
         </ExpressionInputList>
-        <DragDropContext onDragEnd={(result) => this.onDragEnd(result)}>
-          <CommandDraggable
-            command={marker.event}
-            index={0}
-            isDraggable={false}
-            isRoot
-          ></CommandDraggable>
-        </DragDropContext>
+        <FormControlLabel
+          label="Enabled"
+          control={
+            <Checkbox
+              checked={marker.enabled}
+              onChange={(_, enabled) => marker.setEnabled(enabled)}
+            />
+          }
+        />
       </div>
     );
   }

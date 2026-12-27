@@ -1,43 +1,19 @@
-import { ConstraintData } from "../ConstraintDefinitions";
-import { Dimensions } from "../ExpressionStore";
+import type { ConstraintData } from "../UIData";
 import type {
   DriveType,
+  Expr as SchemaExpr,
+  Parameters,
   Constraint as SchemaConstraint,
-  Waypoint as SchemaWaypoint,
+  EventMarker,
+  Waypoint,
   WaypointID,
   WpiDifferentialSample,
   WpiHolonomicSample
 } from "@choreo/document";
 export { TRAJ_SCHEMA_VERSION } from "./TrajSchemaVersion";
 import { TRAJ_SCHEMA_VERSION } from "./TrajSchemaVersion";
-export { PROJECT_SCHEMA_VERSION } from "./ProjectSchemaVersion";
-import { PROJECT_SCHEMA_VERSION } from "./ProjectSchemaVersion";
 export type Expr = { exp: string; val: number };
-
-export function isExpr(arg: any): arg is Expr {
-  return (
-    typeof arg === "object" &&
-    Object.hasOwn(arg, "exp") &&
-    typeof arg["exp"] === "string" &&
-    Object.hasOwn(arg, "val") &&
-    typeof arg["val"] === "number"
-  );
-}
 export type ExprOrNumber = Expr | number;
-export interface Variable {
-  dimension: keyof typeof Dimensions;
-  var: Expr;
-}
-export interface PoseVariable {
-  x: Expr;
-  y: Expr;
-  heading: Expr;
-}
-
-export interface Variables {
-  expressions: Record<string, Variable>;
-  poses: Record<string, PoseVariable>;
-}
 
 export interface Bumper<T extends ExprOrNumber> {
   front: T;
@@ -73,28 +49,7 @@ export interface CodeGenConfig {
   useChoreoLib: boolean;
 }
 
-export interface Project {
-  name: string;
-  type: SampleType;
-  version: typeof PROJECT_SCHEMA_VERSION;
-  variables: Variables;
-  config: RobotConfig<Expr>;
-  codegen: CodeGenConfig;
-}
-
-export interface Waypoint<T extends ExprOrNumber> extends Pick<
-  SchemaWaypoint,
-  | "uuid"
-  | "intervals"
-  | "split"
-  | "fixTranslation"
-  | "fixHeading"
-  | "overrideIntervals"
-> {
-  x: T;
-  y: T;
-  heading: T;
-}
+export type { Waypoint } from "@choreo/document";
 
 export interface Constraint extends Pick<
   SchemaConstraint,
@@ -112,8 +67,8 @@ export interface ProgressUpdate {
   update: WpiHolonomicSample[] | WpiDifferentialSample[] | string | number[];
 }
 
-export interface ChoreoPath<T extends ExprOrNumber> {
-  waypoints: Waypoint<T>[];
+export interface ChoreoPath<T extends ExprOrNumber | SchemaExpr> {
+  waypoints: Waypoint[];
   constraints: Constraint[];
   targetDt: T;
 }
@@ -123,6 +78,7 @@ export interface Output {
   config: RobotConfig<number> | null;
   sampleType: SampleType | undefined;
   waypoints: number[];
+  intervals: number[];
   samples: WpiHolonomicSample[] | WpiDifferentialSample[];
   splits: number[];
 }
@@ -130,46 +86,13 @@ export interface Output {
 export interface Trajectory {
   name: string;
   version: typeof TRAJ_SCHEMA_VERSION;
-  params: ChoreoPath<Expr>;
-  snapshot: ChoreoPath<number>;
+  params: ChoreoPath<SchemaExpr>;
+  snapshot: Parameters | null;
   trajectory: Output;
   events: EventMarker[];
 }
 
-export type GroupCommand = {
-  type: "deadline" | "parallel" | "race" | "sequential";
-  data: {
-    commands: PplibCommand[];
-  };
-};
-export type WaitCommand = {
-  type: "wait";
-  data: {
-    waitTime: Expr;
-  };
-};
-export type NamedCommand = {
-  type: "named";
-  data: {
-    name: string | null;
-  };
-};
-
-export type EventMarkerData = {
-  target: WaypointID | undefined;
-  offset: Expr;
-  /**
-   * The timestamp along the trajectory of the waypoint this marker targeted on the last generation.
-   */
-  targetTimestamp: number | undefined;
-};
-export type PplibCommand = WaitCommand | GroupCommand | NamedCommand;
-export type Command = PplibCommand | undefined | null;
-export interface EventMarker {
-  name: string;
-  from: EventMarkerData;
-  event: Command;
-}
+export type { EventMarker, EventMarkerData } from "@choreo/document";
 
 export type FieldJSON = {
   game: string;

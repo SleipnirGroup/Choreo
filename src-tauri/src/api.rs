@@ -116,6 +116,20 @@ pub async fn write_java_codegen(
 }
 
 #[tauri::command]
+pub async fn delete_java_codegen(
+    app_handle: tauri::AppHandle,
+    output_root: String,
+    names: Vec<String>,
+) -> TauriResult<()> {
+    let resources = app_handle.state::<WritingResources>();
+    let root = resources.root.lock().await;
+    if root.as_os_str().is_empty() {
+        return Err(ChoreoError::NoDeployPath.into());
+    }
+    debug_result!(file_management::v4::delete_java_files(&root, &output_root, &names).await);
+}
+
+#[tauri::command]
 pub async fn rename_v4_trajectory(
     app_handle: tauri::AppHandle,
     from: String,

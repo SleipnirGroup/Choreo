@@ -136,6 +136,8 @@ pub fn run_tauri(project: Option<PathBuf>) {
             app.app_handle().manage(writing_resources);
             app.app_handle().manage(ExpressionBridge::default());
             app.app_handle()
+                .manage(crate::native_sidecar::NativeSidecars::new()?);
+            app.app_handle()
                 .manage(crate::v4_generation::V4Generators::default());
             Ok(())
         })
@@ -147,6 +149,7 @@ pub fn run_tauri(project: Option<PathBuf>) {
             read_all_v4_trajectories,
             write_v4_trajectory,
             write_java_codegen,
+            delete_java_codegen,
             rename_v4_trajectory,
             delete_v4_trajectory,
             read_variables,
@@ -159,6 +162,7 @@ pub fn run_tauri(project: Option<PathBuf>) {
             open_v4_diagnostic_file,
             get_worker_count,
             crate::expression::expression_service_url,
+            crate::native_sidecar::activate_native_build,
             crate::v4_generation::generate_v4,
             crate::v4_generation::cancel_v4_generator,
             crate::v4_generation::cancel_all_v4_generators

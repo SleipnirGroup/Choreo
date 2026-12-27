@@ -1,11 +1,21 @@
-import { getEnv, Instance, types } from "mobx-state-tree";
+import { Instance, types } from "mobx-state-tree";
 import type {
+  Output as TrajectoryOutput,
   WpiDifferentialSample,
   WpiHolonomicSample
 } from "@choreo/document";
 import { SampleType, Output, RobotConfig } from "../schema/DocumentTypes";
-import { Env } from "../DocumentManager";
-import { Commands } from "../tauriCommands";
+
+function isDifferentialSample(
+  sample: WpiHolonomicSample | WpiDifferentialSample
+): sample is WpiDifferentialSample {
+  return (
+    "leftVelocity" in sample &&
+    typeof sample.leftVelocity === "number" &&
+    "rightVelocity" in sample &&
+    typeof sample.rightVelocity === "number"
+  );
+}
 
 // When adding new fields, consult
 // https://choreo.autos/contributing/schema-upgrade/
@@ -15,14 +25,11 @@ export const ChoreoTrajectoryStore = types
     config: types.maybeNull(types.frozen<RobotConfig<number>>()),
     sampleType: types.maybe(types.frozen<SampleType>()),
     waypoints: types.frozen<number[]>(),
+    intervals: types.optional(types.frozen<number[]>(), []),
     samples: types.frozen<WpiHolonomicSample[] | WpiDifferentialSample[]>(),
-    splits: types.frozen<number[]>()
+    splits: types.frozen<number[]>(),
+    hasOutput: false
   })
-  .views((self) => ({
-    get currentConfigSnapshot(): RobotConfig<number> {
-      return getEnv<Env>(self).getConfigSnapshot();
-    }
-  }))
   .views((self) => ({
     get fullTrajectory(): WpiHolonomicSample[] | WpiDifferentialSample[] {
       return self.samples;
@@ -80,16 +87,37 @@ export const ChoreoTrajectoryStore = types
         config: self.config,
         sampleType: self.sampleType,
         waypoints: self.waypoints,
+        intervals: self.intervals,
         samples: self.samples,
         splits: self.splits
       };
     },
-    async isConfigUpToDate(): Promise<boolean> {
-      return (
-        self.config !== null &&
-        self.config !== undefined &&
-        (await Commands.configMatches(self.config, self.currentConfigSnapshot))
-      );
+    get fileOutput(): TrajectoryOutput | null {
+      if (!self.hasOutput) return null;
+      if (self.sampleType === "Swerve") {
+        return {
+          sampleType: "Holonomic",
+          waypoints: self.waypoints,
+          intervals: self.intervals,
+          splits: self.splits,
+          trajectory: { samples: self.samples }
+        };
+      }
+      if (self.sampleType === "Differential") {
+        const samples: (WpiHolonomicSample | WpiDifferentialSample)[] =
+          self.samples;
+        if (!samples.every(isDifferentialSample)) {
+          throw new Error("Differential output contains incompatible samples");
+        }
+        return {
+          sampleType: "Differential",
+          waypoints: self.waypoints,
+          intervals: self.intervals,
+          splits: self.splits,
+          trajectory: { samples }
+        };
+      }
+      throw new Error("Generated output is missing its sample type");
     }
   }))
   .actions((self) => ({
@@ -97,8 +125,24 @@ export const ChoreoTrajectoryStore = types
       self.config = ser.config ?? null;
       self.sampleType = ser.sampleType;
       self.waypoints = ser.waypoints;
+      self.intervals = ser.intervals;
       self.splits = ser.splits;
       self.samples = ser.samples;
+      self.hasOutput = ser.sampleType !== undefined;
+    },
+    deserializeFileOutput(output: TrajectoryOutput | null) {
+      self.hasOutput = output !== null;
+      self.config = null;
+      self.sampleType =
+        output === null
+          ? undefined
+          : output.sampleType === "Holonomic"
+            ? "Swerve"
+            : "Differential";
+      self.waypoints = output?.waypoints ?? [];
+      self.intervals = output?.intervals ?? [];
+      self.splits = output?.splits ?? [];
+      self.samples = output?.trajectory.samples ?? [];
     },
     setSwerveSamples(samples: WpiHolonomicSample[]) {
       self.sampleType = "Swerve";
@@ -113,6 +157,9 @@ export const ChoreoTrajectoryStore = types
     },
     setWaypoints(waypoints: number[]) {
       self.waypoints = waypoints;
+    },
+    setIntervals(intervals: number[]) {
+      self.intervals = intervals;
     }
   }));
 

@@ -7,6 +7,7 @@ import { sample } from "../../../util/MathUtil";
 type MarkerProps = {
   x: number;
   y: number;
+  name: string;
   selected: boolean;
   onSelect: () => void;
 };
@@ -35,7 +36,17 @@ class FieldEventMarker extends Component<MarkerProps, MarkerState> {
                 : "var(--darker-purple)"
             }
             pointerEvents="visible"
+            role="button"
+            aria-label={`Event marker ${this.props.name}`}
+            tabIndex={0}
             onClick={(_e) => this.props.onSelect()}
+            onKeyDown={(event) => {
+              if (event.key === "Enter" || event.key === " ") {
+                event.preventDefault();
+                event.stopPropagation();
+                this.props.onSelect();
+              }
+            }}
           />
         </g>
       </g>
@@ -50,7 +61,7 @@ class FieldEventMarkers extends Component<Props, State> {
     const path = doc.pathlist.activePath;
     const markers = path.markers;
     return markers.flatMap((marker) => {
-      if (marker.from.timestamp === undefined) {
+      if (!marker.enabled || marker.from.timestamp === undefined) {
         return [];
       }
       const marked = sample(marker.from.timestamp, path.trajectory.samples);
@@ -62,6 +73,7 @@ class FieldEventMarkers extends Component<Props, State> {
           key={marker.uuid}
           x={marked.x}
           y={marked.y}
+          name={marker.name}
           selected={marker.selected}
           onSelect={() => doc.setSelectedSidebarItem(marker)}
         ></FieldEventMarker>

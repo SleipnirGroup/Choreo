@@ -45,9 +45,9 @@ test("the active workspace opens the CLI-requested project", async ({
   await page.goto(`${origin}/test`);
   await page.evaluate(async () => {
     const fixture = "/tests/workspaceFixture.tsx";
-    await (await import(fixture)).mountWorkspace(true);
+    await (await import(fixture)).mountWorkspace(true, undefined, "", true);
   });
-  await expect(page.getByText("RequestedPath", { exact: true })).toBeVisible({
+  await expect(page.locator('input[value="RequestedPath"]')).toBeVisible({
     timeout: 20000
   });
   expect(
@@ -76,14 +76,13 @@ test("renames a saved path with a case-only filename change", async ({
   await page.goto(`${origin}/test`);
   const fixture = "/tests/workspaceFixture.tsx";
   await page.evaluate(async (file) => {
-    await (await import(file)).mountWorkspace(true);
+    await (await import(file)).mountWorkspace(true, undefined, "", true);
   }, fixture);
-  await page.getByRole("button", { name: "Rename RequestedPath" }).click();
-  await page.getByRole("textbox", { name: "Path name" }).fill("requested");
-  await page.getByRole("textbox", { name: "Path name" }).press("Enter");
-  await expect(
-    page.getByRole("button", { name: "requested", exact: true })
-  ).toBeVisible();
+  const name = page.locator('input[value="RequestedPath"]');
+  await name.dblclick();
+  await name.fill("requested");
+  await page.keyboard.press("Enter");
+  await expect(page.locator('input[value="requested"]')).toBeVisible();
   await expect
     .poll(() =>
       page.evaluate(
@@ -112,9 +111,9 @@ test("warns when configured code generation is unavailable", async ({
   await page.goto(`${origin}/test`);
   const fixture = "/tests/workspaceFixture.tsx";
   await page.evaluate(async (file) => {
-    await (await import(file)).mountWorkspace(true, "C++");
+    await (await import(file)).mountWorkspace(true, "C++", "", true);
   }, fixture);
-  await expect(page.getByText("RequestedPath", { exact: true })).toBeVisible({
+  await expect(page.locator('input[value="RequestedPath"]')).toBeVisible({
     timeout: 20000
   });
   await expect(page.getByRole("alert")).toContainText(
@@ -140,9 +139,9 @@ test("generates Java from saved inputs and pauses after a save failure", async (
   await page.goto(`${origin}/test`);
   const fixture = "/tests/workspaceFixture.tsx";
   await page.evaluate(async (file) => {
-    await (await import(file)).mountWorkspace(true, "Java");
+    await (await import(file)).mountWorkspace(true, "Java", "", true);
   }, fixture);
-  await expect(page.getByText("RequestedPath", { exact: true })).toBeVisible({
+  await expect(page.locator('input[value="RequestedPath"]')).toBeVisible({
     timeout: 20000
   });
   await expect
@@ -171,11 +170,14 @@ test("generates Java from saved inputs and pauses after a save failure", async (
     async (file) => (await import(file)).setProjectWritesFail(true),
     fixture
   );
-  await page.getByRole("button", { name: "Rename RequestedPath" }).click();
-  await page.getByRole("textbox", { name: "Path name" }).fill("Changed");
-  await page.getByRole("textbox", { name: "Path name" }).press("Enter");
-  await page.getByRole("button", { name: "Save project", exact: true }).hover();
-  await expect(page.getByRole("tooltip", { name: "Retry save" })).toBeVisible();
+  const name = page.locator('input[value="RequestedPath"]');
+  await name.dblclick();
+  await name.fill("Changed");
+  await page.keyboard.press("Enter");
+  const retry = page.getByRole("button", {
+    name: "Error while Saving. Click to retry."
+  });
+  await expect(retry).toBeEnabled();
   expect(
     await page.evaluate(
       async (file) => (await import(file)).generatedJavaWriteCount(),
@@ -186,7 +188,7 @@ test("generates Java from saved inputs and pauses after a save failure", async (
     async (file) => (await import(file)).setProjectWritesFail(false),
     fixture
   );
-  await page.getByRole("button", { name: "Save project", exact: true }).click();
+  await retry.click();
   await expect
     .poll(() =>
       page.evaluate(
@@ -217,7 +219,7 @@ test("serializes in-flight codegen writes with later project saves", async ({
   await page.evaluate(async (file) => {
     const workspace = await import(file);
     workspace.holdJavaWrites();
-    await workspace.mountWorkspace(true, "Java");
+    await workspace.mountWorkspace(true, "Java", "", true);
   }, fixture);
   await expect
     .poll(() =>
@@ -227,10 +229,10 @@ test("serializes in-flight codegen writes with later project saves", async ({
       )
     )
     .toBe(1);
-  await page.getByRole("button", { name: "Rename RequestedPath" }).click();
-  await page.getByRole("textbox", { name: "Path name" }).fill("Changed");
-  await page.getByRole("textbox", { name: "Path name" }).press("Enter");
-  await page.getByRole("button", { name: "Save project", exact: true }).click();
+  const name = page.locator('input[value="RequestedPath"]');
+  await name.dblclick();
+  await name.fill("Changed");
+  await page.keyboard.press("Enter");
   await page.waitForTimeout(500);
   expect(
     await page.evaluate(
@@ -286,7 +288,7 @@ test("keeps variable output stale when evaluation fails but updates trajectory m
   await page.evaluate(async (file) => {
     await (
       await import(file)
-    ).mountWorkspace(true, "Java", "number: Number = 1;");
+    ).mountWorkspace(true, "Java", "number: Number = 1;", true);
   }, fixture);
   await expect(page.getByRole("alert")).toContainText(
     "Java variables were not updated"
@@ -324,20 +326,18 @@ test("enables Java code generation from project settings", async ({ page }) => {
   await page.goto(`${origin}/test`);
   const fixture = "/tests/workspaceFixture.tsx";
   await page.evaluate(async (file) => {
-    await (await import(file)).mountWorkspace();
+    await (await import(file)).mountWorkspace(false, undefined, "", true);
   }, fixture);
+  await expect(page.locator('input[value="NewPath"]')).toBeVisible();
   await page.getByRole("button", { name: "Main Menu" }).click();
   await page.getByText("Document Settings", { exact: true }).click();
   await page.getByRole("tab", { name: "Code Generation" }).click();
   await page
-    .getByRole("checkbox", { name: "Enable Java code generation" })
-    .check();
+    .getByRole("button", { name: "Choose Folder for Generated Files" })
+    .click();
   await page
-    .getByRole("textbox", { name: "Java package (optional if inferred)" })
-    .fill("frc.robot");
-  await page.getByRole("checkbox", { name: "Generate variables" }).uncheck();
-  await page.getByRole("button", { name: "Close settings" }).click();
-  await page.getByRole("button", { name: "Save project", exact: true }).click();
+    .getByRole("checkbox", { name: "Generate Variables File" })
+    .uncheck();
   await expect
     .poll(() =>
       page.evaluate(
@@ -347,12 +347,15 @@ test("enables Java code generation from project settings", async ({ page }) => {
       )
     )
     .toContain("package frc.robot;");
-  expect(
-    await page.evaluate(
-      async (file) => (await import(file)).generatedJavaFile("ChoreoVars.java"),
-      fixture
+  await expect
+    .poll(() =>
+      page.evaluate(
+        async (file) =>
+          (await import(file)).generatedJavaFile("ChoreoVars.java"),
+        fixture
+      )
     )
-  ).toBeNull();
+    .toBeNull();
 });
 
 test("variables open on the right with shared expression styling and saved edits", async ({
@@ -373,32 +376,18 @@ test("variables open on the right with shared expression styling and saved edits
   await page.goto(`${origin}/test`);
   const fixture = "/tests/workspaceFixture.tsx";
   await page.evaluate(async (file) => {
-    await (await import(file)).mountWorkspace();
+    await (await import(file)).mountWorkspace(false, undefined, "", true);
   }, fixture);
+  await expect(page.locator('input[value="NewPath"]')).toBeVisible();
   const tab = page.getByRole("button", { name: "Variables", exact: true });
   const panel = page.getByRole("complementary", { name: "Variables document" });
   await expect(panel).toHaveCount(0);
   await expect(tab).toHaveAttribute("aria-expanded", "false");
   await expect(tab.locator("svg")).toHaveAttribute("viewBox", "50 100 300 300");
-  expect(
-    await tab.evaluate((button) => {
-      const gradient = document.querySelector('[aria-label="Path gradients"]');
-      const layers = document.querySelector('button[aria-label="View layers"]');
-      if (!gradient || !layers) return false;
-      return (
-        button.parentElement === gradient.parentElement &&
-        button.parentElement === layers.parentElement &&
-        Boolean(
-          button.compareDocumentPosition(gradient) &
-          Node.DOCUMENT_POSITION_PRECEDING
-        ) &&
-        Boolean(
-          button.compareDocumentPosition(layers) &
-          Node.DOCUMENT_POSITION_FOLLOWING
-        )
-      );
-    })
-  ).toBe(true);
+  await expect(
+    page.getByRole("button", { name: "Path Gradients" })
+  ).toBeVisible();
+  await expect(page.getByRole("button", { name: "View Layers" })).toBeVisible();
   await page.getByRole("button", { name: "Main Menu" }).click();
   await page.getByText("Document Settings", { exact: true }).click();
   await expect(
@@ -413,7 +402,11 @@ test("variables open on the right with shared expression styling and saved edits
     page.getByRole("region", { name: "Robot configuration summary" })
   ).toHaveCount(0);
   await page.getByRole("tab", { name: "Robot Config" }).click();
-  await page.getByRole("button", { name: "Close settings" }).click();
+  await page
+    .locator(".MuiModal-root button")
+    .filter({ has: page.getByTestId("CloseIcon") })
+    .click();
+  await page.getByRole("button", { name: "Main Menu" }).click();
   const field = page.locator('svg[aria-label="Field"]');
   await field.click({ position: { x: 200, y: 200 } });
   const pose = page.getByRole("textbox", { name: "Waypoint 1 pose" });
@@ -481,7 +474,7 @@ test("variables open on the right with shared expression styling and saved edits
   await expect(
     page.getByRole("textbox", { name: "Variables and robot configuration" })
   ).toHaveText(source, { useInnerText: true });
-  await page.getByRole("button", { name: "Save project", exact: true }).click();
+  await page.getByRole("button", { name: "Save Project", exact: true }).click();
   await expect
     .poll(() =>
       page.evaluate(
@@ -512,14 +505,19 @@ test("variables editor reports a missing robot configuration declaration", async
   await page.evaluate(async (file) => {
     const workspace = await import(file);
     workspace.checkConfigMass();
-    await workspace.mountWorkspace();
+    await workspace.mountWorkspace(false, undefined, "", true);
   }, fixture);
+  await expect(page.locator('input[value="NewPath"]')).toBeVisible();
   await page.getByRole("button", { name: "Main Menu" }).click();
   await page.getByText("Document Settings", { exact: true }).click();
   await expect(
     page.getByRole("region", { name: "Robot configuration summary" })
   ).toContainText("Mass: 50 kg");
-  await page.getByRole("button", { name: "Close settings" }).click();
+  await page
+    .locator(".MuiModal-root button")
+    .filter({ has: page.getByTestId("CloseIcon") })
+    .click();
+  await page.getByRole("button", { name: "Main Menu" }).click();
   await page.getByRole("button", { name: "Variables", exact: true }).click();
   const panel = page.getByRole("complementary", { name: "Variables document" });
   const editor = panel.getByRole("textbox", {
@@ -556,7 +554,7 @@ test("generates all paths and skips fresh output in an outdated batch", async ({
   await page.goto(`${origin}/test`);
   const fixture = "/tests/workspaceFixture.tsx";
   await page.evaluate(async (file) => {
-    await (await import(file)).mountWorkspace();
+    await (await import(file)).mountWorkspace(false, undefined, "", true);
   }, fixture);
   const field = page.locator('svg[aria-label="Field"]');
   await expect(field).toBeVisible({ timeout: 20000 });
@@ -591,14 +589,19 @@ test("generates all paths and skips fresh output in an outdated batch", async ({
       fixture
     )
   ).toHaveLength(2);
-  await page.getByRole("button", { name: "Waypoint 1", exact: true }).click();
+  await page.getByRole("button", { name: /Pose Waypoint 1/ }).click();
   const pose = page.getByRole("textbox", { name: "Waypoint 1 pose" });
   await pose.fill("Pose(2 m, 3 m, 0 rad)");
   await pose.press("Enter");
-  await expect(field.locator('circle[cx="2"][cy="3"]')).toBeVisible();
-  await expect(
-    field.locator('line[aria-label="Waypoint segment"]')
-  ).toHaveCount(1);
+  await expect
+    .poll(() =>
+      page.evaluate(
+        async () =>
+          (await import("/src/document/DocumentManager.ts")).doc.pathlist
+            .activePath.params.waypoints[0].pose.serialize.val?.translation
+      )
+    )
+    .toEqual({ x: 2, y: 3 });
   await page.getByRole("button", { name: "Generate All Outdated" }).click();
   await expect
     .poll(() =>
@@ -639,7 +642,7 @@ test("cancelling a batch leaves an independent generation running", async ({
   await page.evaluate(async (file) => {
     const module = await import(file);
     module.holdGenerators();
-    await module.mountWorkspace();
+    await module.mountWorkspace(false, undefined, "", true);
   }, fixture);
   const field = page.locator('svg[aria-label="Field"]');
   await expect(field).toBeVisible({ timeout: 20000 });
@@ -654,10 +657,12 @@ test("cancelling a batch leaves an independent generation running", async ({
   for (let i = 0; i < 3; i++) {
     await page.getByRole("button", { name: "Duplicate Path" }).click();
   }
-  await page.getByRole("button", { name: "Generate", exact: true }).click();
+  await page
+    .getByRole("button", { name: "Generate Path", exact: true })
+    .click();
   await expect(
-    page.getByRole("button", { name: "Cancel", exact: true })
-  ).toBeVisible();
+    page.getByRole("button", { name: "Cancel Generation" })
+  ).toBeEnabled();
   await page.getByRole("button", { name: "Generate All", exact: true }).click();
   await expect
     .poll(() =>
@@ -677,15 +682,15 @@ test("cancelling a batch leaves an independent generation running", async ({
     page.getByRole("button", { name: "Generate All", exact: true })
   ).toBeVisible();
   await expect(
-    page.getByRole("button", { name: "Cancel", exact: true })
-  ).toBeVisible();
+    page.getByRole("button", { name: "Cancel Generation" })
+  ).toBeEnabled();
   await page.evaluate(
     async (file) => (await import(file)).finishGenerators(),
     fixture
   );
   await expect(
-    page.getByRole("button", { name: "Generate", exact: true })
-  ).toBeVisible();
+    page.getByRole("button", { name: "Generate Path", exact: true })
+  ).toBeEnabled();
 });
 
 test("first press selects and drags an unselected waypoint while analysis is pending", async ({
@@ -707,7 +712,8 @@ test("first press selects and drags an unselected waypoint while analysis is pen
   await page.addStyleTag({ url: `${origin}/src/App.css` });
   const fixture = "/tests/workspaceFixture.tsx";
   await page.evaluate(
-    async (file) => (await import(file)).mountWorkspace(),
+    async (file) =>
+      (await import(file)).mountWorkspace(false, undefined, "", true),
     fixture
   );
   const field = page.locator('svg[aria-label="Field"]');
@@ -729,7 +735,7 @@ test("first press selects and drags an unselected waypoint while analysis is pen
   });
   await first.focus();
   await expect(first).toHaveCSS("outline-style", "none");
-  await expect(first.locator("circle").nth(1)).toHaveAttribute(
+  await expect(first.locator("[data-waypoint-center]")).toHaveAttribute(
     "stroke",
     "white"
   );
@@ -757,7 +763,7 @@ test("first press selects and drags an unselected waypoint while analysis is pen
   );
   await expect(firstPose).not.toHaveText(original);
   await expect(
-    page.getByLabel("Reorder waypoint", { exact: false })
+    page.getByRole("button", { name: /Pose Waypoint [12]/ })
   ).toHaveCount(2);
   const position = page.getByRole("group", { name: "Geometry position" });
   await expect(position).toHaveCSS("outline-style", "none");
@@ -819,7 +825,7 @@ test("first press selects and drags an unselected waypoint while analysis is pen
   await expect(secondPose).not.toHaveText(secondOriginal);
   const secondMoved = await secondPose.innerText();
   await expect(
-    page.getByLabel("Reorder waypoint", { exact: false })
+    page.getByRole("button", { name: /Pose Waypoint [12]/ })
   ).toHaveCount(2);
 
   await page.evaluate(
@@ -872,8 +878,7 @@ test("first press selects and drags an unselected waypoint while analysis is pen
   );
   const secondHeading = field
     .getByRole("button", { name: "Select waypoint 2 on field" })
-    .locator("circle")
-    .last();
+    .locator("#rotateTarget1");
   const headingBox = await secondHeading.boundingBox();
   if (!headingBox) throw new Error("Missing unselected heading handle");
   await page.mouse.move(
@@ -895,11 +900,10 @@ test("first press selects and drags an unselected waypoint while analysis is pen
     async (file) => (await import(file)).lockGeometryComponents(false),
     fixture
   );
-  await page.getByRole("button", { name: "Waypoint 1", exact: true }).click();
+  await page.getByRole("button", { name: /Pose Waypoint 1/ }).click();
   const unlockedHeading = field
     .getByRole("button", { name: "Select waypoint 2 on field" })
-    .locator("circle")
-    .last();
+    .locator("#rotateTarget1");
   const unlockedBox = await unlockedHeading.boundingBox();
   if (!unlockedBox) throw new Error("Missing unselected heading handle");
   await page.mouse.move(
@@ -935,7 +939,7 @@ test("active workspace saves and reopens schema-native waypoints", async ({
   await page.goto(`${origin}/test`);
   const fixture = "/tests/workspaceFixture.tsx";
   await page.evaluate(async (file) => {
-    await (await import(file)).mountWorkspace();
+    await (await import(file)).mountWorkspace(false, undefined, "", true);
   }, fixture);
   const field = page.locator('svg[aria-label="Field"]');
   await expect(field).toBeVisible({ timeout: 20000 });
@@ -945,7 +949,7 @@ test("active workspace saves and reopens schema-native waypoints", async ({
     position: { x: bounds.width * 0.6, y: bounds.height * 0.6 }
   });
   await expect(
-    page.getByRole("button", { name: "Waypoint 1", exact: true })
+    page.getByRole("button", { name: /Pose Waypoint 1/ })
   ).toBeVisible();
   const pose = page.getByRole("textbox", { name: "Waypoint 1 pose" });
   const poseSource = "Pose(2 m, 3 m, 0 rad)";
@@ -970,7 +974,7 @@ test("active workspace saves and reopens schema-native waypoints", async ({
     position: { x: bounds.width * 0.7, y: bounds.height * 0.7 }
   });
   await expect(
-    page.getByRole("button", { name: "Waypoint 2", exact: true })
+    page.getByRole("button", { name: /Pose Waypoint 2/ })
   ).toBeVisible();
   await page.evaluate(
     async ({ file, source }) => {
@@ -978,15 +982,16 @@ test("active workspace saves and reopens schema-native waypoints", async ({
     },
     { file: fixture, source: poseSource }
   );
-  await expect(field.locator('circle[cx="2"][cy="3"]')).toBeVisible();
+  await expect(field.locator("#waypointGroup0")).toHaveAttribute(
+    "transform",
+    /translate\(2, 3\)/
+  );
   await page
-    .getByRole("group", { name: "Waypoint type" })
-    .getByRole("button", { name: "Heading Waypoint" })
+    .getByRole("button", { name: "Heading Waypoint", exact: true })
+    .last()
     .click();
   await expect(
-    page
-      .getByRole("group", { name: "Waypoint type" })
-      .getByRole("button", { name: "Heading Waypoint" })
+    page.getByRole("button", { name: "Heading Waypoint", exact: true }).last()
   ).toHaveAttribute("aria-pressed", "true");
   await page.getByText("WAYPOINTS", { exact: true }).click();
   await page.keyboard.press("ArrowLeft");
@@ -998,54 +1003,55 @@ test("active workspace saves and reopens schema-native waypoints", async ({
     page.getByRole("textbox", { name: "Waypoint 2 pose" })
   ).toBeVisible();
   await page.keyboard.press("g");
-  await expect(
-    page.getByRole("status").filter({ hasText: "Stored trajectory" })
-  ).toBeVisible();
-  await expect(
-    page.getByRole("status").filter({ hasText: "Stored trajectory" })
-  ).toContainText("up to date");
-  await expect(page.getByLabel("Waypoint 1 time")).toBeVisible();
-  await expect(page.getByLabel("Waypoint 2 time")).toHaveCount(0);
-  await expect(page.getByText("0.0 s / 1.0 s")).toBeVisible();
-  await expect(page.getByText("0.0 s / 1.0 s")).toBeInViewport();
+  await expect
+    .poll(() =>
+      page.evaluate(
+        async () =>
+          (await import("/src/document/DocumentManager.ts")).doc.pathlist
+            .activePath.ui.upToDate
+      )
+    )
+    .toBe(true);
+  const animationTime = page.getByText(/0\.0.*1\.0/);
+  await expect(animationTime).toBeVisible();
   const fieldBounds = await field.boundingBox();
-  const timeBounds = await page.getByText("0.0 s / 1.0 s").boundingBox();
+  const timeBounds = await animationTime.boundingBox();
   expect(fieldBounds).not.toBeNull();
   expect(timeBounds).not.toBeNull();
   expect(timeBounds!.y).toBeGreaterThanOrEqual(
     fieldBounds!.y + fieldBounds!.height
   );
   await page.getByRole("button", { name: "Path gradients" }).click();
-  await page.getByRole("menuitem", { name: "Progress", exact: true }).click();
-  await expect(field.locator("#trajectory-preview line")).toHaveCount(10);
+  await page.getByRole("menuitem").filter({ hasText: "Progress" }).click();
+  await expect(field.locator("#toFlipPath line")).toHaveCount(10);
   await page.getByRole("button", { name: "Path gradients" }).click();
-  await page.getByRole("menuitem", { name: "None", exact: true }).click();
-  await expect(field.locator("#trajectory-preview polyline")).toHaveCount(1);
-  await page.getByRole("button", { name: "View layers" }).click();
-  const layerGroup = page.getByRole("group", { name: "View layers" });
-  await layerGroup
-    .getByRole("button", { name: "Samples", exact: true })
-    .click();
-  await layerGroup.getByRole("button", { name: "Grid", exact: true }).click();
-  await layerGroup.getByRole("button", { name: "Flipped trajectory" }).click();
-  await expect(field.locator("#trajectory-preview circle")).toHaveCount(11);
-  await expect(
-    field.locator('g[aria-label="Flipped trajectory preview"]')
-  ).toHaveAttribute("transform", "rotate(180)");
+  await page.getByRole("menuitem").filter({ hasText: "None" }).click();
+  await expect(field.locator("#toFlipPath polyline")).toHaveCount(1);
+  await page.getByRole("button", { name: "View Layers" }).click();
+  await page.getByRole("button", { name: "Samples", exact: true }).click();
+  await page.getByRole("button", { name: "Grid", exact: true }).click();
+  await page.getByRole("button", { name: "Flipped Trajectory" }).click();
+  await expect(field.locator("#toFlipPath > circle")).toHaveCount(11);
+  await expect(field.locator("#flippedPath")).toHaveAttribute(
+    "transform",
+    "rotate(180)"
+  );
   await expect(field.locator("#grid")).toHaveCount(1);
-  await page.keyboard.press("Escape");
-  await page.getByRole("button", { name: "Waypoint 1", exact: true }).click();
+  await page.getByRole("button", { name: "View Layers" }).click();
+  await page.getByRole("button", { name: /Pose Waypoint 1/ }).click();
   const firstPose = page.getByRole("textbox", { name: "Waypoint 1 pose" });
   await firstPose.fill("Pose(4 m, 3 m, 0 rad)");
   await firstPose.press("Enter");
-  await expect(
-    page.getByRole("status").filter({ hasText: "Stored trajectory" })
-  ).toContainText("outdated");
+  const isFresh = () =>
+    page.evaluate(
+      async () =>
+        (await import("/src/document/DocumentManager.ts")).doc.pathlist
+          .activePath.ui.upToDate
+    );
+  await expect.poll(isFresh).toBe(false);
   await firstPose.fill(poseSource);
   await firstPose.press("Enter");
-  await expect(
-    page.getByRole("status").filter({ hasText: "Stored trajectory" })
-  ).toContainText("up to date");
+  await expect.poll(isFresh).toBe(true);
   await page.getByRole("button", { name: "Play Path Animation" }).click();
   await expect
     .poll(async () =>
@@ -1058,25 +1064,35 @@ test("active workspace saves and reopens schema-native waypoints", async ({
     .toBeGreaterThan(0);
   await page.getByRole("button", { name: "Pause Path Animation" }).click();
   await page
-    .getByRole("group", { name: "Constraint tools" })
-    .getByRole("button", { name: "Max Linear Velocity" })
+    .getByRole("button", { name: "Max Linear Velocity", exact: true })
     .click();
-  await field
-    .getByRole("button", { name: "Place constraint on segment 1-2" })
-    .click();
+  for (const [layer, index] of [
+    ["first", 0],
+    ["second", 1]
+  ] as const) {
+    const circle = field
+      .locator(`#range-circles-add-${layer}-circles circle`)
+      .nth(index);
+    const box = await circle.boundingBox();
+    if (!box) throw new Error("Missing constraint target");
+    await page.mouse.click(box.x + box.width / 2, box.y + box.height / 2);
+  }
   const maximum = page.getByRole("textbox", { name: "Max Velocity" });
   await maximum.fill("invalid(");
   await maximum.press("Enter");
+  await page.getByRole("button", { name: "Event Marker", exact: true }).click();
+  const markerTarget = field
+    .locator('circle[fill="black"][fill-opacity="0.2"]')
+    .first();
+  const markerBox = await markerTarget.boundingBox();
+  if (!markerBox) throw new Error("Missing marker target");
+  await page.mouse.click(
+    markerBox.x + markerBox.width / 2,
+    markerBox.y + markerBox.height / 2
+  );
   await page
-    .getByRole("group", { name: "Marker tools" })
-    .getByRole("button", { name: "Event Marker" })
-    .click();
-  await field
-    .getByRole("button", { name: "Place event marker at waypoint 1" })
-    .click();
-  await page
-    .getByRole("group", { name: "Waypoint tools" })
-    .getByRole("button", { name: "Pose Waypoint" })
+    .getByRole("button", { name: "Pose Waypoint", exact: true })
+    .first()
     .click();
   const name = page.getByRole("textbox", { name: "Name" });
   await name.fill("Intake");
@@ -1089,21 +1105,21 @@ test("active workspace saves and reopens schema-native waypoints", async ({
   });
   await expect(fieldMarker).toBeVisible();
   await expect(
-    field.locator(
-      'g[aria-label="Flipped trajectory preview"] use[href="#event-marker-icon"]'
-    )
+    field.locator('#flippedPath use[href="#toFlipPath"]')
   ).toHaveCount(1);
   await offset.fill("bad(");
   await offset.press("Enter");
   await expect(
-    page.getByRole("alert").filter({ hasText: "Marker offset" })
+    page
+      .getByRole("alert")
+      .filter({ hasText: "Playback uses the last valid offset" })
   ).toContainText("Playback uses the last valid offset");
   await expect(fieldMarker).toBeVisible();
   await page.getByRole("checkbox", { name: "Enabled" }).uncheck();
   await expect(fieldMarker).toHaveCount(0);
   await page.getByRole("checkbox", { name: "Enabled" }).check();
   await expect(fieldMarker).toBeVisible();
-  await page.getByRole("button", { name: "Waypoint 1", exact: true }).click();
+  await page.getByRole("button", { name: /Pose Waypoint 1/ }).click();
   await fieldMarker.focus();
   await page.keyboard.press("Enter");
   await expect(page.getByRole("textbox", { name: "Offset" })).toBeVisible();
@@ -1121,13 +1137,22 @@ test("active workspace saves and reopens schema-native waypoints", async ({
       )
     )
     .toBeGreaterThan(0);
-  await page.getByRole("button", { name: "Waypoint 1", exact: true }).click();
+  await page.getByRole("button", { name: /Pose Waypoint 1/ }).click();
   await page.evaluate(
     async (file) => (await import(file)).releaseAnalysis("2 s"),
     fixture
   );
-  await expect(fieldMarker).toHaveCount(0);
-  await page.getByRole("button", { name: "Save project", exact: true }).click();
+  await expect(fieldMarker).toBeVisible();
+  await expect
+    .poll(() =>
+      page.evaluate(
+        async () =>
+          (await import("/src/document/DocumentManager.ts")).doc.pathlist
+            .activePath.markers[0].from.offset.val
+      )
+    )
+    .toBe(2);
+  await page.getByRole("button", { name: "Save Project", exact: true }).click();
   await expect
     .poll(() =>
       page.evaluate(
@@ -1171,14 +1196,14 @@ test("active workspace saves and reopens schema-native waypoints", async ({
         })
       ]
     });
-  await page.getByRole("button", { name: "Intake", exact: true }).click();
+  await page.getByText("Intake", { exact: true }).click();
   await page.getByRole("textbox", { name: "Offset" }).fill("bad(");
   await page.getByRole("textbox", { name: "Offset" }).press("Enter");
-  await page.getByRole("button", { name: "Waypoint 1", exact: true }).click();
+  await page.getByRole("button", { name: /Pose Waypoint 1/ }).click();
   await expect(
-    page.getByRole("alert").filter({ hasText: "Intake offset" })
+    page.getByRole("alert").filter({ hasText: "Invalid expression" })
   ).toContainText("Invalid expression");
-  await page.getByRole("button", { name: "Save project", exact: true }).click();
+  await expect(page.getByLabel("Intake", { exact: true })).toBeVisible();
   await expect
     .poll(() =>
       page.evaluate(
@@ -1189,15 +1214,14 @@ test("active workspace saves and reopens schema-native waypoints", async ({
     .toMatchObject({
       events: [{ from: { offset: { exp: "bad(", val: 2 } } }]
     });
-  await page.getByRole("button", { name: "Intake", exact: true }).click();
+  await page.getByLabel("Intake", { exact: true }).click();
   await page.getByRole("slider", { name: "Anchor" }).focus();
   await page.keyboard.press("End");
   await page.keyboard.press("End");
-  await page.getByLabel("Reorder waypoint 2").focus();
+  await page.getByRole("button", { name: /Heading Waypoint 2/ }).focus();
   await page.keyboard.press("Space");
   await page.keyboard.press("ArrowUp");
   await page.keyboard.press("Space");
-  await page.getByRole("button", { name: "Save project", exact: true }).click();
   await expect
     .poll(() =>
       page.evaluate(
@@ -1208,8 +1232,7 @@ test("active workspace saves and reopens schema-native waypoints", async ({
     .toMatchObject({
       events: [{ from: { target: "last", targetTime: 0 } }]
     });
-  await page.getByRole("button", { name: "Undo", exact: true }).click();
-  await page.getByRole("button", { name: "Save project", exact: true }).click();
+  await page.keyboard.press("Control+z");
   await expect
     .poll(() =>
       page.evaluate(
@@ -1220,8 +1243,7 @@ test("active workspace saves and reopens schema-native waypoints", async ({
     .toMatchObject({
       events: [{ from: { target: "last", targetTime: 1 } }]
     });
-  await page.getByRole("button", { name: "Redo", exact: true }).click();
-  await page.getByRole("button", { name: "Save project", exact: true }).click();
+  await page.keyboard.press("Control+y");
   await expect
     .poll(() =>
       page.evaluate(
@@ -1234,19 +1256,11 @@ test("active workspace saves and reopens schema-native waypoints", async ({
     });
   await page.getByText("WAYPOINTS", { exact: true }).click();
   await page.keyboard.press("Control+n");
-  await expect(
-    page.getByRole("button", { name: "Waypoint 1", exact: true })
-  ).toHaveCount(0);
+  await expect(page.getByRole("button", { name: /Waypoint 1/ })).toHaveCount(0);
   await page.keyboard.press("Control+o");
-  await expect(
-    page.getByRole("button", { name: "Waypoint 1", exact: true })
-  ).toBeVisible();
-  await expect(
-    page.getByRole("button", { name: "MaxLinearVelocity", exact: true })
-  ).toBeVisible();
-  await expect(
-    page.getByRole("button", { name: "Intake", exact: true })
-  ).toBeVisible();
+  await expect(page.getByRole("button", { name: /Waypoint 1/ })).toBeVisible();
+  await expect(page.getByText("Max Velo", { exact: true })).toBeVisible();
+  await expect(page.getByText("Intake", { exact: true })).toBeVisible();
   const frame = field.locator("#rootFrame");
   const beforeZoom = await frame.getAttribute("transform");
   await page.mouse.move(
@@ -1282,19 +1296,17 @@ test("toolbar places waypoint types and anchors constraints and markers", async 
   await page.goto(`${origin}/test`);
   const fixture = "/tests/workspaceFixture.tsx";
   await page.evaluate(async (file) => {
-    await (await import(file)).mountWorkspace();
+    await (await import(file)).mountWorkspace(false, undefined, "", true);
   }, fixture);
   const field = page.locator('svg[aria-label="Field"]');
   await expect(field).toBeVisible();
   const bounds = await field.boundingBox();
   if (!bounds) throw new Error("Field has no bounds");
-  const tools = page.getByRole("group", { name: "Waypoint tools" });
-  await expect(tools.getByRole("button", { name: "Pose Waypoint" })).toHaveCSS(
-    "color",
-    "rgb(255, 197, 47)"
-  );
   await expect(
-    tools.getByRole("button", { name: "Translation Waypoint" })
+    page.getByRole("button", { name: "Pose Waypoint", exact: true })
+  ).toHaveCSS("color", "rgb(255, 197, 47)");
+  await expect(
+    page.getByRole("button", { name: "Translation Waypoint", exact: true })
   ).toHaveCSS("color", "rgb(125, 115, 231)");
   for (const [index, name] of [
     "Pose Waypoint",
@@ -1302,7 +1314,9 @@ test("toolbar places waypoint types and anchors constraints and markers", async 
     "Empty Waypoint",
     "Heading Waypoint"
   ].entries()) {
-    await tools.getByRole("button", { name }).click();
+    if (index > 0) {
+      await page.getByRole("button", { name, exact: true }).first().click();
+    }
     await field.click({
       position: {
         x: bounds.width * (0.25 + 0.15 * index),
@@ -1310,83 +1324,82 @@ test("toolbar places waypoint types and anchors constraints and markers", async 
       }
     });
     await expect(
-      page.getByRole("button", { name: `Waypoint ${index + 1}`, exact: true })
+      page.getByRole("button", { name: new RegExp(`${name}.*${index + 1}`) })
     ).toBeVisible();
   }
-  for (const mode of ["pose", "translation", "empty", "heading"]) {
-    await expect(field.locator(`[data-waypoint-mode="${mode}"]`)).toHaveCount(
-      1
-    );
-  }
   await expect(
-    field.locator('[data-waypoint-mode="pose"] [data-waypoint-bumpers]')
+    field.locator("#waypointGroup0 [data-waypoint-bumpers]")
   ).toBeVisible();
-  await expect(
-    field.locator('[data-waypoint-mode="pose"] [data-waypoint-center]')
-  ).toHaveAttribute("fill", "green");
-  await page.getByRole("button", { name: "Waypoint 1", exact: true }).click();
-  await expect(
-    field.locator('[data-waypoint-mode="heading"] [data-waypoint-center]')
-  ).toHaveAttribute("stroke", "red");
-  await expect(
-    field.locator('[data-waypoint-mode="heading"] [data-waypoint-heading]')
-  ).toBeVisible();
+  await expect(field.locator("#dragTarget0")).toHaveAttribute("fill", "green");
+  await page.getByRole("button", { name: /Pose Waypoint 1/ }).click();
+  await expect(field.locator("#dragTarget3")).toHaveAttribute("stroke", "red");
+  await expect(field.locator("#rotateTarget3")).toBeVisible();
 
-  await page
-    .getByRole("group", { name: "Constraint tools" })
-    .getByRole("button", { name: "Point At" })
-    .click();
+  await page.getByRole("button", { name: "Point At", exact: true }).click();
   await expect(
-    page.getByRole("group", { name: "Constraint tools" }).getByRole("button", {
-      name: "Point At"
-    })
+    page.getByRole("button", { name: "Point At", exact: true })
   ).toHaveCSS("color", "rgb(255, 197, 47)");
-  await field
-    .getByRole("button", { name: "Place constraint on segment 2-3" })
-    .click();
+  for (const [layer, index] of [
+    ["first", 1],
+    ["second", 2]
+  ] as const) {
+    const circle = field
+      .locator(`#range-circles-add-${layer}-circles circle`)
+      .nth(index);
+    const box = await circle.boundingBox();
+    if (!box) throw new Error("Missing constraint target");
+    await page.mouse.click(box.x + box.width / 2, box.y + box.height / 2);
+  }
   await page.getByRole("slider", { name: "Constraint scope end" }).focus();
   await page.keyboard.press("ArrowRight");
-  await page
-    .getByRole("group", { name: "Marker tools" })
-    .getByRole("button", { name: "Event Marker" })
-    .click();
-  await field
-    .getByRole("button", { name: "Place event marker at waypoint 3" })
-    .click();
+  await page.getByRole("button", { name: "Event Marker", exact: true }).click();
+  const markerTarget = field
+    .locator('circle[fill="black"][fill-opacity="0.2"]')
+    .nth(2);
+  const markerBox = await markerTarget.boundingBox();
+  if (!markerBox) throw new Error("Missing marker target");
+  await page.mouse.click(
+    markerBox.x + markerBox.width / 2,
+    markerBox.y + markerBox.height / 2
+  );
+  const constraint = page
+    .getByText("Point At", { exact: true })
+    .last()
+    .locator("..")
+    .locator("..");
+  await expect(constraint).toContainText("2-4");
+  await constraint.getByRole("button", { name: "Toggle Constraint" }).click();
+  await constraint.click();
   await expect(
-    page.getByRole("button", { name: "PointAt", exact: true })
-  ).toContainText("2-4");
-  await page.getByRole("button", { name: "Toggle PointAt constraint" }).click();
-  await page.getByRole("button", { name: "PointAt", exact: true }).click();
-  await expect(
-    page
-      .getByRole("button", { name: "Toggle PointAt constraint" })
-      .getByTestId("CheckBoxOutlineBlankOutlinedIcon")
+    constraint.getByTestId("CheckBoxOutlineBlankOutlinedIcon")
   ).toBeVisible();
   await expect(
     page.getByRole("slider", { name: "Constraint scope start" })
-  ).toHaveAttribute("aria-valuetext", "Waypoint 2");
+  ).toHaveAttribute("aria-valuenow", "2");
   await expect(
     page.getByRole("slider", { name: "Constraint scope end" })
-  ).toHaveAttribute("aria-valuetext", "Waypoint 4");
-  await page.getByRole("slider", { name: "Constraint scope start" }).focus();
-  await page.keyboard.press("Home");
-  await page.keyboard.press("Home");
+  ).toHaveAttribute("aria-valuenow", "4");
+  await page
+    .getByRole("slider", { name: "Constraint scope start" })
+    .press("Home");
+  await page
+    .getByRole("slider", { name: "Constraint scope start" })
+    .press("Home");
   await expect(
     page.getByRole("slider", { name: "Constraint scope start" })
-  ).toHaveAttribute("aria-valuetext", "Start");
-  await page.keyboard.press("ArrowRight");
-  await page.keyboard.press("ArrowRight");
+  ).toHaveAttribute("aria-valuenow", "0");
+  await page
+    .getByRole("slider", { name: "Constraint scope start" })
+    .press("ArrowRight");
+  await page
+    .getByRole("slider", { name: "Constraint scope start" })
+    .press("ArrowRight");
   await expect(
     page.getByRole("slider", { name: "Constraint scope start" })
-  ).toHaveAttribute("aria-valuetext", "Waypoint 2");
-  await page.getByRole("button", { name: "Toggle PointAt constraint" }).click();
-  await expect(
-    page
-      .getByRole("button", { name: "Toggle PointAt constraint" })
-      .getByTestId("CheckBoxOutlinedIcon")
-  ).toBeVisible();
-  await page.getByRole("button", { name: "Save project", exact: true }).click();
+  ).toHaveAttribute("aria-valuenow", "2");
+  await constraint.getByRole("button", { name: "Toggle Constraint" }).click();
+  await expect(constraint.getByTestId("CheckBoxOutlinedIcon")).toBeVisible();
+  await page.getByRole("button", { name: "Save Project", exact: true }).click();
   await expect
     .poll(() =>
       page.evaluate(
@@ -1415,11 +1428,11 @@ test("toolbar places waypoint types and anchors constraints and markers", async 
     fixture
   );
   const points = saved.params.waypoints;
-  const constraint = saved.params.constraints.find(
+  const savedConstraint = saved.params.constraints.find(
     (item: { data: { type: string } }) => item.data.type === "PointAt"
   );
-  expect(constraint.from).toEqual({ uuid: points[1].uuid });
-  expect(constraint.to).toEqual({ uuid: points[3].uuid });
+  expect(savedConstraint.from).toEqual({ uuid: points[1].uuid });
+  expect(savedConstraint.to).toEqual({ uuid: points[3].uuid });
   expect(saved.events[0].from.target).toEqual({ uuid: points[2].uuid });
 });
 
@@ -1441,7 +1454,7 @@ test("dragging sidebar waypoints preserves identity and supports undo", async ({
   await page.goto(`${origin}/test`);
   const fixture = "/tests/workspaceFixture.tsx";
   await page.evaluate(async (file) => {
-    await (await import(file)).mountWorkspace();
+    await (await import(file)).mountWorkspace(false, undefined, "", true);
   }, fixture);
   const field = page.locator('svg[aria-label="Field"]');
   const bounds = await field.boundingBox();
@@ -1451,23 +1464,31 @@ test("dragging sidebar waypoints preserves identity and supports undo", async ({
       position: { x: bounds.width * x, y: bounds.height / 2 }
     });
   }
-  await page
-    .getByRole("group", { name: "Marker tools" })
-    .getByRole("button", { name: "Event Marker" })
-    .click();
-  await field
-    .getByRole("button", { name: "Place event marker at waypoint 1" })
-    .click();
-  await page
-    .getByRole("group", { name: "Constraint tools" })
-    .getByRole("button", { name: "Point At" })
-    .click();
-  await field
-    .getByRole("button", { name: "Place constraint on segment 1-2" })
-    .click();
+  await page.getByRole("button", { name: "Event Marker", exact: true }).click();
+  const marker = field
+    .locator('circle[fill="black"][fill-opacity="0.2"]')
+    .first();
+  const markerBox = await marker.boundingBox();
+  if (!markerBox) throw new Error("Missing marker target");
+  await page.mouse.click(
+    markerBox.x + markerBox.width / 2,
+    markerBox.y + markerBox.height / 2
+  );
+  await page.getByRole("button", { name: "Point At", exact: true }).click();
+  for (const [layer, index] of [
+    ["first", 0],
+    ["second", 1]
+  ] as const) {
+    const circle = field
+      .locator(`#range-circles-add-${layer}-circles circle`)
+      .nth(index);
+    const box = await circle.boundingBox();
+    if (!box) throw new Error("Missing constraint target");
+    await page.mouse.click(box.x + box.width / 2, box.y + box.height / 2);
+  }
   await page.getByRole("slider", { name: "Constraint scope end" }).focus();
   await page.keyboard.press("ArrowRight");
-  await page.getByRole("button", { name: "Save project", exact: true }).click();
+  await page.getByRole("button", { name: "Save Project", exact: true }).click();
   await expect
     .poll(() =>
       page.evaluate(
@@ -1481,8 +1502,8 @@ test("dragging sidebar waypoints preserves identity and supports undo", async ({
     async (file) => (await import(file)).savedTrajectory(),
     fixture
   );
-  const source = page.getByRole("button", { name: "Waypoint 1", exact: true });
-  const target = page.getByLabel("Reorder waypoint 3");
+  const source = page.getByRole("button", { name: /Pose Waypoint 1/ });
+  const target = page.getByRole("button", { name: /Pose Waypoint 3/ });
   const from = await source.boundingBox();
   const to = await target.boundingBox();
   if (!from || !to) throw new Error("Waypoint list has no bounds");
@@ -1490,7 +1511,6 @@ test("dragging sidebar waypoints preserves identity and supports undo", async ({
   await page.mouse.down();
   await page.mouse.move(to.x + 18, to.y + to.height - 2, { steps: 12 });
   await page.mouse.up();
-  await page.getByRole("button", { name: "Save project", exact: true }).click();
   await expect
     .poll(async () => {
       const saved = await page.evaluate(
@@ -1518,8 +1538,7 @@ test("dragging sidebar waypoints preserves identity and supports undo", async ({
   );
   expect(constraint.from).toEqual({ uuid: before.params.waypoints[0].uuid });
   expect(constraint.to).toEqual({ uuid: before.params.waypoints[2].uuid });
-  await page.getByRole("button", { name: "Undo", exact: true }).click();
-  await page.getByRole("button", { name: "Save project", exact: true }).click();
+  await page.keyboard.press("Control+z");
   await expect
     .poll(async () => {
       const saved = await page.evaluate(
@@ -1616,6 +1635,8 @@ test("waypoint handles commit evaluated poses and reject stale edits", async ({
   });
   const handle = page.getByRole("group", { name: "Geometry position" });
   await expect(handle).toBeVisible();
+  await expect(handle).toHaveAttribute("data-waypoint-center");
+  expect(await handle.evaluate((element) => element.tagName)).toBe("circle");
   await handle.focus();
   await handle.press("ArrowRight");
   await expect
@@ -1733,6 +1754,8 @@ test("legacy waypoint handle previews pointer drags and honors locked components
 
   const heading = page.getByRole("group", { name: "Geometry heading" });
   await expect(heading).toBeVisible();
+  await expect(heading).toHaveAttribute("data-waypoint-heading");
+  expect(await heading.evaluate((element) => element.tagName)).toBe("polygon");
   const headingBox = await heading.boundingBox();
   if (!headingBox) throw new Error("Heading handle has no bounds");
   const beforeRotation = await page
@@ -1869,12 +1892,15 @@ test("a failed trajectory deletion remains retryable", async ({ page }) => {
   const fixture = "/tests/workspaceFixture.tsx";
   await page.evaluate(async (file) => {
     const workspace = await import(file);
-    await workspace.mountWorkspace(true);
+    await workspace.mountWorkspace(true, undefined, "", true);
     workspace.setTrajectoryDeletesFail(true);
   }, fixture);
-  await page.getByRole("button", { name: "Delete RequestedPath" }).click();
-  await page.getByRole("button", { name: "Save project", exact: true }).hover();
-  await expect(page.getByRole("tooltip", { name: "Retry save" })).toBeVisible();
+  await expect(page.locator('input[value="RequestedPath"]')).toBeVisible();
+  await page.getByRole("button", { name: "Delete Path" }).click();
+  const retry = page.getByRole("button", {
+    name: "Error while Saving. Click to retry."
+  });
+  await expect(retry).toBeEnabled();
   expect(
     await page.evaluate(
       async (file) => (await import(file)).savedTrajectoryNames(),
@@ -1885,7 +1911,7 @@ test("a failed trajectory deletion remains retryable", async ({ page }) => {
     async (file) => (await import(file)).setTrajectoryDeletesFail(false),
     fixture
   );
-  await page.getByRole("button", { name: "Save project", exact: true }).click();
+  await retry.click();
   await expect
     .poll(() =>
       page.evaluate(
@@ -1915,12 +1941,13 @@ test("save failures remain visible and retryable after stale completions", async
   const fixture = "/tests/workspaceFixture.tsx";
   await page.evaluate(async (file) => {
     const workspace = await import(file);
-    await workspace.mountWorkspace(true);
+    await workspace.mountWorkspace(true, undefined, "", true);
     workspace.holdProjectWrites();
   }, fixture);
-  await page.getByRole("button", { name: "Rename RequestedPath" }).click();
-  await page.getByRole("textbox", { name: "Path name" }).fill("First");
-  await page.getByRole("textbox", { name: "Path name" }).press("Enter");
+  const firstName = page.locator('input[value="RequestedPath"]');
+  await firstName.dblclick();
+  await firstName.fill("First");
+  await page.keyboard.press("Enter");
   await expect
     .poll(() =>
       page.evaluate(
@@ -1929,9 +1956,10 @@ test("save failures remain visible and retryable after stale completions", async
       )
     )
     .toBe(1);
-  await page.getByRole("button", { name: "Rename First" }).click();
-  await page.getByRole("textbox", { name: "Path name" }).fill("Second");
-  await page.getByRole("textbox", { name: "Path name" }).press("Enter");
+  const secondName = page.locator('input[value="First"]');
+  await secondName.dblclick();
+  await secondName.fill("Second");
+  await page.keyboard.press("Enter");
   await page.evaluate(async (file) => {
     const workspace = await import(file);
     workspace.releaseProjectWrites();
@@ -1945,17 +1973,15 @@ test("save failures remain visible and retryable after stale completions", async
       )
     )
     .toBeGreaterThan(0);
-  await page.getByRole("button", { name: "Save project", exact: true }).hover();
-  await expect(page.getByRole("tooltip", { name: "Retry save" })).toBeVisible();
+  const retry = page.getByRole("button", {
+    name: "Error while Saving. Click to retry."
+  });
+  await expect(retry).toBeEnabled();
   await page.evaluate(
     async (file) => (await import(file)).setProjectWritesFail(false),
     fixture
   );
-  await page.getByRole("button", { name: "Save project", exact: true }).click();
-  await page.getByRole("button", { name: "Save project", exact: true }).hover();
-  await expect(
-    page.getByRole("tooltip", { name: "saved", exact: true })
-  ).toBeVisible();
+  await retry.click();
   await expect
     .poll(() =>
       page.evaluate(

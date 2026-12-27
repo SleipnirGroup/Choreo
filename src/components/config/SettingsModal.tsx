@@ -3,7 +3,25 @@ import { Fade, IconButton, Modal, Tab, Tabs } from "@mui/material";
 import { observer } from "mobx-react";
 import { Component } from "react";
 import { uiState } from "../../document/DocumentManager";
-import { SETTINGS_TABS } from "../../document/UIData";
+import { SETTINGS_TAB_NAMES } from "../../document/UIData";
+import KeyboardShortcutsPanel from "./KeyboardShortcutsPanel";
+import RobotConfigSummary, {
+  useEvaluatedRobotConfig
+} from "./robotconfig/RobotConfigSummary";
+import CodeGenConfigPanel from "./CodeGenConfigPanel";
+
+function RobotConfigSettings() {
+  return <RobotConfigSummary state={useEvaluatedRobotConfig()} />;
+}
+
+const SETTINGS_TABS: Record<
+  (typeof SETTINGS_TAB_NAMES)[number],
+  () => React.JSX.Element
+> = {
+  "Robot Config": () => <RobotConfigSettings />,
+  Controls: () => <KeyboardShortcutsPanel />,
+  "Code Generation": () => <CodeGenConfigPanel />
+};
 
 type Props = object;
 
@@ -62,8 +80,8 @@ class SettingsModal extends Component<Props, State> {
                   marginLeft: "8px"
                 }}
               >
-                {SETTINGS_TABS.map((data) => (
-                  <Tab key={data.name} label={data.name} />
+                {SETTINGS_TAB_NAMES.map((name) => (
+                  <Tab key={name} label={name} />
                 ))}
               </Tabs>
               <IconButton onClick={() => uiState.setRobotConfigOpen(false)}>
@@ -71,8 +89,8 @@ class SettingsModal extends Component<Props, State> {
               </IconButton>
             </div>
             <div style={{ paddingTop: 8, flexGrow: 1, overflowY: "scroll" }}>
-              {SETTINGS_TABS.map((data, i) => (
-                <>{uiState.settingsTab == i && data.component()}</>
+              {SETTINGS_TAB_NAMES.map((name, i) => (
+                <>{uiState.settingsTab == i && SETTINGS_TABS[name]()}</>
               ))}
             </div>
           </div>

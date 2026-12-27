@@ -1,216 +1,129 @@
 import {
-  IModelType,
-  ISimpleType,
-  IType,
-  Instance,
-  ModelPropertiesDeclarationToProperties,
+  applySnapshot,
+  type Instance,
+  type SnapshotIn,
   types
 } from "mobx-state-tree";
-import { Expr, isExpr } from "./schema/DocumentTypes";
 import {
-  ConstraintData,
-  ConstraintDefinition,
-  ConstraintKey,
-  ConstraintPropertyDefinition,
-  ConstraintPropertyType,
-  DataMap,
-  PropertyDefinitionList,
-  consts
-} from "./ConstraintDefinitions";
-import {
-  ExpressionStore,
-  IExpressionStore,
-  IVariables
-} from "./ExpressionStore";
+  ConstraintDefinitions,
+  type ConstraintData,
+  type ConstraintDataTypeMap,
+  type ConstraintDefinition,
+  type ConstraintKey,
+  type ConstraintPropertyDefinition,
+  type ConstraintPropertyType
+} from "./UIData";
+import { RotationExpressionStore } from "./RotationExpressionStore";
+import { ScalarExpressionStore } from "./ScalarExpressionStore";
+import { TranslationExpressionStore } from "./TranslationExpressionStore";
 
-type lookup<T extends ConstraintPropertyType> = T extends Expr
-  ? typeof ExpressionStore
-  : T extends boolean
-    ? boolean
-    : never;
-
-type Props<K extends ConstraintKey, D extends ConstraintData = DataMap[K]> = {
-  [propkey in keyof D["props"]]: lookup<
-    D["props"][propkey] & ConstraintPropertyType
-  >;
-} & {
-  type: ISimpleType<D["type"]>;
-  def: IType<
-    ConstraintDefinition<K> | null | undefined,
-    ConstraintDefinition<K>,
-    ConstraintDefinition<K>
-  >;
-};
-type DataStoreProps<K extends ConstraintKey> =
-  ModelPropertiesDeclarationToProperties<Props<K>>;
-
-export type ConstraintSetters<
-  K extends ConstraintKey,
-  D extends ConstraintData = DataMap[K]
-> = {
-  [setterkey in keyof D["props"] as `set${Capitalize<string & setterkey>}`]: (
-    arg: D["props"][setterkey]
-  ) => void;
-};
-export type ConstraintDataStore<
-  K extends ConstraintKey,
-  D extends ConstraintData = DataMap[K]
-> = IModelType<
-  DataStoreProps<K>,
-  ConstraintSetters<K> & {
-    serialize: D;
-    deserialize: (ser: D) => void;
-    deserPartial: (ser: Partial<D["props"]>) => void;
-  }
->;
-
-export type IConstraintDataStore<K extends ConstraintKey> = Instance<
-  ConstraintDataStore<K>
->;
-
-function createDataStore<
-  K extends ConstraintKey,
-  D extends ConstraintData = DataMap[K]
->(def: ConstraintDefinition<K>): ConstraintDataStore<K> {
-  // The object mapping the properties to ExpressionStore or to default primitives
-  const props: Partial<Props<K>> = {};
-  // The object of setters for primitives
-  type Setter<U> = U extends any ? (self: any) => (arg: U) => void : never;
-  type PropertySetter = Setter<ConstraintPropertyType>;
-  const setters: { [key: string]: PropertySetter } = {};
-  // The function to serialize into a data object
-  let serialize: (self: any) => Partial<D["props"]> = (_self) => ({});
-  let deserialize: (self: any, data: D["props"]) => void = (_self, _data) => {};
-  let deserPartial: (self: any, data: Partial<D["props"]>) => void = (
-    self,
-    data
-  ) => {};
-  // Iterate through each property. based on the type of its default value, add the correct infrastructure
-  Object.keys(def.properties).forEach((k) => {
-    const key = k as keyof D["props"] & string;
-    const defau = def.properties[key].defaultVal;
-    const settername = "set" + key[0].toUpperCase() + key.slice(1);
-    const oldSerialize = serialize;
-    const oldDeserialize = deserialize;
-    const oldDeserPartial = deserPartial;
-    if (isExpr(defau)) {
-      //@ts-expect-error not assignable
-      props[key] = ExpressionStore as lookup<Expr>;
-      setters[settername] = (self: any) => (arg: Expr) => {
-        self[key] = arg;
-      };
-      serialize = (self) => {
-        const part = oldSerialize(self);
-        part[key] = (self[key] as IExpressionStore)
-          .serialize as D["props"][typeof key];
-
-        return part;
-      };
-      deserialize = (self, data) => {
-        oldDeserialize(self, data);
-        (self[key] as IExpressionStore).deserialize(data[key] as Expr);
-      };
-      deserPartial = (self, data) => {
-        oldDeserPartial(self, data);
-        if (data[key] !== undefined) {
-          (self[key] as IExpressionStore).deserialize(data[key] as Expr);
-        }
-      };
-    } else if (typeof defau === "boolean") {
-      //@ts-expect-error not assignable
-      props[key] = defau;
-      setters[settername] = (self: any) => (arg: boolean) => {
-        self[key] = arg;
-      };
-      serialize = (self) => {
-        const part = oldSerialize(self);
-        part[key] = self[key];
-        return part;
-      };
-      deserialize = (self, data) => {
-        oldDeserialize(self, data);
-        self[key] = data[key];
-      };
-      deserPartial = (self, data) => {
-        oldDeserPartial(self, data);
-        if (data[key] !== undefined) {
-          self[key] = data[key];
-        }
-      };
+const ExpressionStore = types.union(
+  {
+    dispatcher: (snapshot) => {
+      switch (snapshot.kind) {
+        case "scalar":
+          return ScalarExpressionStore;
+        case "translation":
+          return TranslationExpressionStore;
+        case "rotation":
+          return RotationExpressionStore;
+        default:
+          throw new Error("Unknown constraint expression kind");
+      }
     }
+  },
+  ScalarExpressionStore,
+  TranslationExpressionStore,
+  RotationExpressionStore
+);
+
+export type ConstraintExpression = Instance<typeof ExpressionStore>;
+
+const ConstraintDataStore = types
+  .model("ConstraintData", {
+    type: types.enumeration<ConstraintKey>(
+      Object.keys(ConstraintDefinitions) as ConstraintKey[]
+    ),
+    properties: types.map(ExpressionStore)
+  })
+  .views((self) => ({
+    get def() {
+      return ConstraintDefinitions[self.type];
+    },
+    getProperty(name: string): ConstraintExpression {
+      const property = self.properties.get(name);
+      if (!property) throw new Error(`Unknown constraint property: ${name}`);
+      return property;
+    },
+    get serialize(): ConstraintData {
+      const result = { type: self.type };
+      for (const name of Object.keys(ConstraintDefinitions[self.type].properties)) {
+        const property = self.properties.get(name);
+        if (!property) throw new Error(`Missing constraint property: ${name}`);
+        Reflect.set(result, name, property.serialize);
+      }
+      return result as ConstraintData;
+    }
+  }))
+  .actions((self) => {
+    const setProperties = (data: object, requireAll: boolean) => {
+      for (const name of Object.keys(self.def.properties)) {
+        if (!Object.hasOwn(data, name)) {
+          if (requireAll) throw new Error(`Missing constraint property: ${name}`);
+          continue;
+        }
+        const property = self.getProperty(name);
+        const value: unknown = Reflect.get(data, name);
+        if (typeof value !== "object" || value === null) {
+          throw new Error(`Invalid constraint property: ${name}`);
+        }
+        applySnapshot(property, {
+          ...value,
+          kind: property.kind
+        } as SnapshotIn<typeof ExpressionStore>);
+      }
+    };
+    return {
+      deserialize(data: ConstraintData) {
+        if (data.type !== self.type) throw new Error("Constraint type changed");
+        setProperties(data, true);
+      },
+      deserPartial(data: Partial<ConstraintDataTypeMap[ConstraintKey]>) {
+        setProperties(data, false);
+      }
+    };
   });
 
-  const store = types
-    .model(def.type, {
-      type: types.literal(def.type),
-      def: types.frozen<ConstraintDefinition<K>>(def),
-      ...props
-    } as Props<K>)
-    .actions(
-      (self) =>
-        Object.fromEntries(
-          Object.entries(setters).map(([key, val]) => [
-            key as keyof ConstraintSetters<K>,
-            val(self)
-          ])
-        ) as unknown as ConstraintSetters<K>
-    )
-    .views((self) => ({
-      get serialize(): D {
-        return {
-          type: def.type,
-          props: serialize(self) as D["props"]
-        } as D;
-      }
-    }))
-    .actions((self) => ({
-      deserialize(ser: D) {
-        deserialize(self, ser.props);
-      },
-      deserPartial(ser: Partial<D["props"]>) {
-        deserPartial(self, ser);
-      }
-    }));
-  //@ts-expect-error just force ts to acknowledge that it's correct
-  return store as ConstraintDataStore<K>;
-}
+export type IConstraintDataStore<K extends ConstraintKey> = Instance<
+  typeof ConstraintDataStore
+> & { type: K };
 
 export const ConstraintDataObjects = Object.fromEntries(
-  consts.map(<K extends ConstraintKey>(def: ConstraintDefinition<K>) => [
-    def.type,
-    createDataStore(def)
+  Object.keys(ConstraintDefinitions).map((type) => [
+    type,
+    ConstraintDataStore.named(type)
   ])
-) as {
-  [key in ConstraintKey]: ConstraintDataStore<key>;
-};
+) as { [K in ConstraintKey]: typeof ConstraintDataStore };
 
-export function defineCreateConstraintData<
-  K extends ConstraintKey,
-  D extends DataMap[K],
-  P extends D["props"]
->(
+export function defineCreateConstraintData<K extends ConstraintKey>(
   key: K,
-  def: ConstraintDefinition<K>,
-  vars: () => IVariables
-): (data: Partial<P>) => (typeof ConstraintDataObjects)[K]["Type"] {
-  return (data: Partial<P>) => {
-    const snapshot: any = {};
-    Object.keys(def.properties).forEach((key) => {
-      const prop =
-        def.properties[
-          key as keyof PropertyDefinitionList<DataMap[K]["props"]>
-        ];
-      if (isExpr(prop.defaultVal)) {
-        const exprProp = prop as ConstraintPropertyDefinition<Expr>;
-        snapshot[key as keyof P] = vars().createExpression(
-          exprProp.defaultVal,
-          exprProp!.dimension.type
-        );
-      }
-      // defaults for primitives are set in the store definition
-    });
-    const store = ConstraintDataObjects[key].create({ type: key, ...snapshot });
-    //store.apply(data);
-    return store;
+  def: ConstraintDefinition<K>
+): (data: Partial<ConstraintDataTypeMap[K]>) => IConstraintDataStore<K> {
+  return (data) => {
+    const properties: Record<string, SnapshotIn<typeof ExpressionStore>> = {};
+    for (const [name, property] of Object.entries(def.properties) as [
+      string,
+      ConstraintPropertyDefinition<ConstraintPropertyType>
+    ][]) {
+      const supplied = data[name as keyof ConstraintDataTypeMap[K]];
+      properties[name] = {
+        ...(supplied ?? property.defaultVal),
+        kind: property.kind
+      } as SnapshotIn<typeof ExpressionStore>;
+    }
+    return ConstraintDataObjects[key].create({
+      type: key,
+      properties
+    }) as IConstraintDataStore<K>;
   };
 }

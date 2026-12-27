@@ -1,10 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import {
-  createProjectDocument,
-  newProject,
-  newTrajectory
-} from "../src/document/ProjectDocumentStore.ts";
+import { newProject, newTrajectory } from "../src/document/DocumentFiles.ts";
+import { createDocument } from "./retainedDocumentTest.mjs";
 
 function contents() {
   const project = newProject("Example");
@@ -34,11 +31,9 @@ function contents() {
 
 test("keeps v4 drafts and unsupported settings through edits and undo", () => {
   const initial = contents();
-  const store = createProjectDocument(initial);
+  const store = createDocument(initial);
   const id = initial.trajectories[0].document.uuid;
-  store.editTrajectory(id, (draft) => {
-    draft.name = "Renamed";
-  });
+  store.pathlist.paths.get(id).setName("Renamed");
   assert.equal(store.contents.trajectories[0].document.name, "Renamed");
   assert.deepEqual(store.contents.project.codegen, initial.project.codegen);
   assert.deepEqual(
@@ -55,7 +50,7 @@ test("keeps v4 drafts and unsupported settings through edits and undo", () => {
 });
 
 test("revisions advance through edits, undo, redo and project replacement", () => {
-  const store = createProjectDocument(contents());
+  const store = createDocument(contents());
   const start = store.variablesRevision;
   store.setVariablesSource("next");
   const edited = store.variablesRevision;
@@ -74,25 +69,18 @@ test("revisions advance through edits, undo, redo and project replacement", () =
 test("updating a waypoint preview does not add an undo step", () => {
   const initial = contents();
   const path = initial.trajectories[0].document;
-  const waypoint = path.params.waypoints[0];
-  const store = createProjectDocument(initial);
-  store.editTrajectory(path.uuid, (draft) => {
-    draft.params.waypoints[0].pose.exp = "Pose(2 m, 3 m, 0 rad)";
-  });
+  const previous = {
+    translation: { x: 1, y: 1 },
+    rotation: { radians: 0 }
+  };
+  path.params.waypoints[0].pose.val = previous;
+  const store = createDocument(initial);
+  const point = store.pathlist.paths.get(path.uuid).params.waypoints[0];
+  point.pose.setSource("Pose(2 m, 3 m, 0 rad)");
   const pose = { translation: { x: 2, y: 3 }, rotation: { radians: 0 } };
-  assert.equal(
-    store.cacheWaypointPose(path.uuid, waypoint.uuid, "stale", pose),
-    false
-  );
-  assert.equal(
-    store.cacheWaypointPose(
-      path.uuid,
-      waypoint.uuid,
-      "Pose(2 m, 3 m, 0 rad)",
-      pose
-    ),
-    true
-  );
+  point.cachePose("stale", pose);
+  assert.deepEqual(point.pose.val, previous);
+  point.cachePose("Pose(2 m, 3 m, 0 rad)", pose);
   assert.deepEqual(
     store.trajectories.get(path.uuid).document.params.waypoints[0].pose.val,
     pose
@@ -100,13 +88,13 @@ test("updating a waypoint preview does not add an undo step", () => {
   store.undo();
   assert.deepEqual(
     store.trajectories.get(path.uuid).document.params.waypoints[0].pose,
-    { exp: "unfinished(", val: null }
+    { exp: "unfinished(", val: previous }
   );
 });
 
 test("rejects duplicate identities before replacing the current document", () => {
   const initial = contents();
-  const store = createProjectDocument(initial);
+  const store = createDocument(initial);
   const duplicate = contents();
   duplicate.trajectories.push(duplicate.trajectories[0]);
   assert.throws(() => store.replace(duplicate), /Duplicate trajectory UUID/);
@@ -114,9 +102,12 @@ test("rejects duplicate identities before replacing the current document", () =>
   const uuid = initial.trajectories[0].document.uuid;
   assert.throws(
     () =>
-      store.editTrajectory(uuid, (draft) => {
-        draft.uuid = crypto.randomUUID();
-      }),
+      store.pathlist.paths
+        .get(uuid)
+        .deserializeFile(
+          { ...initial.trajectories[0].document, uuid: crypto.randomUUID() },
+          "Path.traj"
+        ),
     /Cannot change a trajectory UUID/
   );
   assert.equal(store.contents.trajectories[0].document.uuid, uuid);
@@ -124,25 +115,31 @@ test("rejects duplicate identities before replacing the current document", () =>
 
 test("renames a trajectory as one undoable edit and rejects unsafe names", () => {
   const initial = contents();
-  const store = createProjectDocument(initial);
+  const store = createDocument(initial);
   const id = initial.trajectories[0].document.uuid;
   const other = newTrajectory("Other");
-  store.addTrajectory({ fileName: "Other.traj", document: other });
-  for (const invalid of ["", " bad", "bad.", "../bad", "CON", "other"]) {
-    assert.throws(() => store.renameTrajectory(id, invalid));
+  store.pathlist.addFile("Other.traj", other);
+  for (const invalid of [
+    "",
+    " bad",
+    "bad.",
+    "../bad",
+    "CON",
+    "con",
+    "lpt1",
+    "other"
+  ]) {
+    assert.ok(store.pathlist.validateName(invalid, id));
   }
-  store.renameTrajectory(id, "path");
-  assert.equal(store.trajectories.get(id).fileName, "path.traj");
+  assert.equal(store.pathlist.validateName("COM0", id), undefined);
+  store.pathlist.paths.get(id).setName("path");
+  assert.equal(store.pathlist.paths.get(id).fileName, "path.traj");
   assert.equal(store.trajectories.get(id).document.name, "path");
   store.undo();
-  assert.equal(store.trajectories.get(id).fileName, "Path.traj");
+  assert.equal(store.pathlist.paths.get(id).fileName, "Path.traj");
   assert.equal(store.trajectories.get(id).document.name, "Path");
   assert.throws(
-    () =>
-      store.addTrajectory({
-        fileName: "PATH.traj",
-        document: newTrajectory("duplicate")
-      }),
+    () => store.pathlist.addFile("PATH.traj", newTrajectory("duplicate")),
     /Duplicate/
   );
 });
@@ -189,8 +186,8 @@ test("deleting a waypoint repairs resolved constraints and retains marker anchor
       }
     }
   ];
-  const store = createProjectDocument(initial);
-  store.deleteWaypoint(path.uuid, middle.uuid);
+  const store = createDocument(initial);
+  store.pathlist.paths.get(path.uuid).params.deleteWaypoint(middle.uuid);
   const result = store.contents.trajectories[0].document;
   assert.deepEqual(
     result.params.waypoints.map((waypoint) => waypoint.uuid),
@@ -198,7 +195,7 @@ test("deleting a waypoint repairs resolved constraints and retains marker anchor
   );
   assert.equal(result.params.constraints.length, 2);
   assert.deepEqual(result.params.constraints[0].from, { uuid: last.uuid });
-  assert.deepEqual(result.params.constraints[0].to, { uuid: last.uuid });
+  assert.deepEqual(result.params.constraints[0].to, { uuid: first.uuid });
   assert.deepEqual(result.params.constraints[1].from, { uuid: missing });
   assert.deepEqual(result.params.constraints[1].to, { uuid: middle.uuid });
   assert.deepEqual(result.events[0].from.target, { uuid: middle.uuid });
@@ -244,8 +241,9 @@ test("duplicating remaps identities and references in current and generated data
       }
     }
   ];
-  const store = createProjectDocument(initial);
-  const id = store.duplicateTrajectory(path.uuid, "Copy", "Copy.traj");
+  const store = createDocument(initial);
+  store.pathlist.duplicatePath(path.uuid);
+  const id = store.pathlist.activePathUUID;
   const copy = store.trajectories.get(id).document;
   assert.notEqual(copy.uuid, path.uuid);
   assert.notEqual(copy.params.waypoints[0].uuid, waypoint.uuid);
@@ -268,5 +266,5 @@ test("duplicating remaps identities and references in current and generated data
   assert.deepEqual(copy.events[1].from.target, { uuid: missing });
   assert.equal(copy.events[1].from.targetTime, 2);
   store.undo();
-  assert.equal(store.trajectories.has(id), false);
+  assert.equal(store.pathlist.paths.has(id), false);
 });

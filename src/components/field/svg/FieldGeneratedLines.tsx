@@ -5,8 +5,10 @@ import {
   PathGradientArgs,
   PathGradients
 } from "../../config/robotconfig/PathGradient";
+import { useEvaluatedRobotConfig } from "../../config/robotconfig/RobotConfigSummary";
 
 function FieldGeneratedLines() {
+  const { config } = useEvaluatedRobotConfig();
   const path = doc.pathlist.activePath;
   let generatedPathString = "";
   const trajectory = path.ui.generating
@@ -20,9 +22,14 @@ function FieldGeneratedLines() {
   });
   const key = uiState.selectedPathGradient as keyof typeof PathGradients;
   const pathGradient = PathGradients[key];
+  const floorSpeed = config
+    ? (config.motor.freeSpeed / config.gearing) * config.radius
+    : Number.NaN;
   if (
     pathGradient === undefined ||
-    uiState.selectedPathGradient == PathGradients.None.name
+    uiState.selectedPathGradient == PathGradients.None.name ||
+    (key === "LinearVelocity" &&
+      (!Number.isFinite(floorSpeed) || floorSpeed <= 0))
   ) {
     return (
       <polyline
@@ -52,8 +59,7 @@ function FieldGeneratedLines() {
               section: path.ui.generating
                 ? 0
                 : (path.trajectory.getIdxOfFullTrajectory(i) ?? [0, 0])[0],
-              floorSpeed:
-                doc.robotConfig.wheelMaxVelocity * doc.robotConfig.radius.value
+              floorSpeed
             };
             // 0 t = red, 1 t = green
             return (

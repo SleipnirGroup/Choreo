@@ -15,6 +15,7 @@ class PathAnimationSlider extends Component<Props, State> {
   totalTime = 0;
   render() {
     const activePath = doc.pathlist.activePath;
+    const snapshotWaypoints = activePath.snapshot?.waypoints ?? [];
     this.totalTime = activePath.trajectory.getTotalTimeSeconds();
     return (
       <>
@@ -25,7 +26,7 @@ class PathAnimationSlider extends Component<Props, State> {
           max={this.totalTime}
           marks={
             activePath.trajectory.fullTrajectory.length > 0
-              ? activePath.snapshot.waypoints
+              ? snapshotWaypoints
                   .flatMap((point, idx) => {
                     let type = 0;
 
@@ -44,7 +45,7 @@ class PathAnimationSlider extends Component<Props, State> {
                       color = "green";
                     } else if (
                       idx ===
-                      activePath.snapshot.waypoints.length - 1
+                      snapshotWaypoints.length - 1
                     ) {
                       color = "red";
                     }
@@ -69,7 +70,7 @@ class PathAnimationSlider extends Component<Props, State> {
                   })
                   .concat(
                     activePath.markers.flatMap((marker: IEventMarkerStore) => {
-                      if (marker.from.timestamp === undefined) {
+                      if (!marker.enabled || marker.from.timestamp === undefined) {
                         return [];
                       }
                       return {
@@ -96,7 +97,7 @@ class PathAnimationSlider extends Component<Props, State> {
                   )
               : false
           }
-          aria-label="Default"
+          aria-label="Path animation time"
           valueLabelDisplay="auto"
           valueLabelFormat={(x: number) => x.toFixed(2)}
           value={uiState.pathAnimationTimestamp}

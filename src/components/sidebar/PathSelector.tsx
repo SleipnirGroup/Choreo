@@ -13,8 +13,9 @@ import React, { Component } from "react";
 import { toast } from "react-toastify";
 import { deletePath, doc, renamePath } from "../../document/DocumentManager";
 import styles from "./Sidebar.module.css";
-import ExpressionInput from "../input/ExpressionInput";
+import ExpressionField from "../input/ExpressionField";
 import ExpressionInputList from "../input/ExpressionInputList";
+import { isAlive } from "mobx-state-tree";
 import GenerateInProgress from "../../assets/GenerateInProgress";
 import { SavingState } from "../../document/UIStateStore";
 import SaveInProgress from "../../assets/SaveInProgress";
@@ -184,7 +185,9 @@ class PathSelectorOption extends Component<OptionProps, OptionState> {
   }
   render() {
     const selected = this.props.selected;
-    const name = this.getPath().name;
+    const path = this.getPath();
+    const name = path.name;
+    const targetDtSource = path.params.targetDt.exp;
     if (name != this.state.name && !this.state.renaming) {
       this.state.name = name;
     }
@@ -204,7 +207,13 @@ class PathSelectorOption extends Component<OptionProps, OptionState> {
           selected={this.getSelected()}
           saveState={this.getPath().ui.savingState}
           upToDate={this.getPath().ui.upToDate}
-          onGenerate={() => doc.generatePath(this.props.uuid)}
+          onGenerate={() => {
+            void doc
+              .generatePath(this.props.uuid)
+              .catch((error: unknown) =>
+                toast.error(`Could not generate trajectory: ${String(error)}`)
+              );
+          }}
           onRetrySave={() => this.getPath().retrySave()}
           generating={this.getPath().ui.generating}
         ></PathSelectorIcon>
@@ -294,11 +303,13 @@ class PathSelectorOption extends Component<OptionProps, OptionState> {
               className={styles.SidebarRightIcon}
               onClick={(e) => {
                 e.stopPropagation();
-                confirm(`Delete "${this.getPath().name}"?`).then((result) => {
-                  if (result) {
-                    deletePath(this.props.uuid);
-                  }
-                });
+                void confirm(`Delete "${this.getPath().name}"?`)
+                  .then(async (result) => {
+                    if (result) await deletePath(this.props.uuid);
+                  })
+                  .catch((error: unknown) =>
+                    toast.error(`Could not delete trajectory: ${String(error)}`)
+                  );
               }}
             >
               <DeleteIcon></DeleteIcon>
@@ -311,11 +322,23 @@ class PathSelectorOption extends Component<OptionProps, OptionState> {
             <span className={styles.SidebarVerticalLine}></span>
             <span style={{ gridColumn: "2 / span 2" }}>
               <ExpressionInputList>
-                <ExpressionInput
-                  title="dt"
-                  enabled={true}
-                  number={this.getPath().params.targetDt}
-                ></ExpressionInput>
+                <ExpressionField
+                  label="dt"
+                  description="Target time step for generated trajectory samples"
+                  source={targetDtSource}
+                  onCommit={(source) => {
+                    if (
+                      !isAlive(path) ||
+                      doc.pathlist.paths.get(this.props.uuid) !== path ||
+                      path.params.targetDt.exp !== targetDtSource
+                    ) {
+                      throw new Error(
+                        "Path configuration changed while editing."
+                      );
+                    }
+                    path.params.targetDt.setSource(source);
+                  }}
+                />
               </ExpressionInputList>
             </span>
           </>
@@ -325,8 +348,9 @@ class PathSelectorOption extends Component<OptionProps, OptionState> {
   }
 }
 
+const ObservedPathSelectorOption = observer(PathSelectorOption);
+
 class PathSelector extends Component<Props, State> {
-  Option = observer(PathSelectorOption);
   render() {
     let regex: RegExp | null = null;
     if (this.props.regexMode) {
@@ -354,11 +378,11 @@ class PathSelector extends Component<Props, State> {
       <div>
         <div className={styles.WaypointList}>
           {filteredPathEntries.map(([uuid]) => (
-            <this.Option
+            <ObservedPathSelectorOption
               uuid={uuid}
               key={uuid}
               selected={uuid === activePath}
-            ></this.Option>
+            />
           ))}
         </div>
       </div>

@@ -9,6 +9,7 @@ import { doc, uiState } from "../../document/DocumentManager";
 import { IHolonomicWaypointStore } from "../../document/HolonomicWaypointStore";
 import { NavbarItemData } from "../../document/UIData";
 import styles from "./Sidebar.module.css";
+import WaypointPreviewStatus from "./WaypointPreviewStatus";
 
 type Props = {
   waypoint: IHolonomicWaypointStore;
@@ -92,6 +93,7 @@ class SidebarWaypoint extends Component<Props, State> {
               style={{ display: "grid", gridTemplateColumns: "1fr auto auto" }}
             >
               {this.props.waypoint.typeName}
+              <WaypointPreviewStatus waypoint={waypoint} />
               {this.props.issue !== undefined &&
               this.props.issue.length! > 0 ? (
                 <Tooltip disableInteractive title={this.props.issue}>

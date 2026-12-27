@@ -16,8 +16,14 @@ import {
   type VariablesDocumentDiagnostic
 } from "@choreo/expression-ui";
 import { Commands, nativeGenerator } from "./tauriCommands";
-import { GenerationController } from "./GenerationController";
-import type { IProjectDocumentStore } from "./ProjectDocumentStore";
+import {
+  GenerationController,
+  type GenerationDocument
+} from "./GenerationController";
+
+type ExpressionDocument = GenerationDocument & {
+  readonly variablesSource: string;
+};
 
 type ExpressionState = {
   client: ExpressionLanguageClient | null;
@@ -26,12 +32,17 @@ type ExpressionState = {
   published: boolean;
   hasPublished: boolean;
   updating: boolean;
+  variablesRevision: number;
+  isCurrent: (variablesRevision: number) => boolean;
   diagnostics: {
     source: string;
     items: readonly VariablesDocumentDiagnostic[];
   };
   error?: string;
   retry: () => void;
+  beginNativeRestart: () => void;
+  cancelNativeRestart: () => void;
+  reconnect: () => void;
 };
 
 const ExpressionContext = createContext<ExpressionState | null>(null);
@@ -39,10 +50,22 @@ const ExpressionContext = createContext<ExpressionState | null>(null);
 const Published = observer(function Published({
   document,
   client,
+  blocked,
+  blockedRef,
+  connectionError,
+  beginNativeRestart,
+  cancelNativeRestart,
+  reconnect,
   children
 }: {
-  document: IProjectDocumentStore;
+  document: ExpressionDocument;
   client: ExpressionLanguageClient;
+  blocked: boolean;
+  blockedRef: React.RefObject<boolean>;
+  connectionError?: string;
+  beginNativeRestart: () => void;
+  cancelNativeRestart: () => void;
+  reconnect: () => void;
   children: ReactNode;
 }) {
   const publication = usePublishedVariableDocument(client, {
@@ -54,14 +77,18 @@ const Published = observer(function Published({
     [client]
   );
   const current = useRef({ published: false, active: true });
-  current.current.published = publication.published;
+  current.current.published = publication.published && !blocked;
+  const sessionRevision = document.sessionRevision;
   const generator = useMemo(
     () =>
       new GenerationController(
         document,
         documentClient,
         nativeGenerator,
-        () => current.current.active && current.current.published
+        () =>
+          current.current.active &&
+          current.current.published &&
+          !blockedRef.current
       ),
     [document, documentClient]
   );
@@ -82,12 +109,22 @@ const Published = observer(function Published({
         client,
         documentClient,
         generator,
-        published: publication.published,
+        published: publication.published && !blocked,
         hasPublished: publication.hasPublished,
-        updating: publication.updating,
+        updating: publication.updating || blocked,
+        variablesRevision: document.variablesRevision,
+        isCurrent: (revision) =>
+          current.current.active &&
+          current.current.published &&
+          !blockedRef.current &&
+          document.sessionRevision === sessionRevision &&
+          document.variablesRevision === revision,
         diagnostics: publication.diagnostics,
-        error: publication.error,
-        retry: publication.retry
+        error: connectionError ?? publication.error,
+        retry: connectionError ? reconnect : publication.retry,
+        beginNativeRestart,
+        cancelNativeRestart,
+        reconnect
       }}
     >
       {children}
@@ -99,7 +136,7 @@ const Connection = observer(function Connection({
   document,
   children
 }: {
-  document: IProjectDocumentStore;
+  document: ExpressionDocument;
   children: ReactNode;
 }) {
   const [connection, setConnection] = useState<{
@@ -107,21 +144,33 @@ const Connection = observer(function Connection({
     error?: string;
   }>({});
   const [attempt, setAttempt] = useState(0);
+  const [blocked, setBlocked] = useState(false);
+  const blockedRef = useRef(false);
+  const beginNativeRestart = () => {
+    blockedRef.current = true;
+    setBlocked(true);
+  };
+  const cancelNativeRestart = () => {
+    blockedRef.current = false;
+    setBlocked(false);
+  };
+  const reconnect = () => setAttempt((value) => value + 1);
   useEffect(() => {
     let active = true;
     let client: ExpressionLanguageClient | undefined;
-    setConnection({});
     void Commands.expressionServiceUrl().then(
       (url) => {
         if (!active) return;
         client = new ExpressionLanguageClient(() => url);
         setConnection({ client });
+        cancelNativeRestart();
       },
       (error: unknown) => {
         if (active) {
-          setConnection({
+          setConnection((previous) => ({
+            ...previous,
             error: error instanceof Error ? error.message : String(error)
-          });
+          }));
         }
       }
     );
@@ -140,9 +189,14 @@ const Connection = observer(function Connection({
           published: false,
           hasPublished: false,
           updating: connection.error === undefined,
+          variablesRevision: document.variablesRevision,
+          isCurrent: () => false,
           diagnostics: { source: document.variablesSource, items: [] },
           error: connection.error,
-          retry: () => setAttempt((value) => value + 1)
+          retry: reconnect,
+          beginNativeRestart,
+          cancelNativeRestart,
+          reconnect
         }}
       >
         {children}
@@ -150,7 +204,16 @@ const Connection = observer(function Connection({
     );
   }
   return (
-    <Published document={document} client={connection.client}>
+    <Published
+      document={document}
+      client={connection.client}
+      blocked={blocked}
+      blockedRef={blockedRef}
+      connectionError={connection.error}
+      beginNativeRestart={beginNativeRestart}
+      cancelNativeRestart={cancelNativeRestart}
+      reconnect={reconnect}
+    >
       {children}
     </Published>
   );
@@ -160,7 +223,7 @@ export const ExpressionProvider = observer(function ExpressionProvider({
   document,
   children
 }: {
-  document: IProjectDocumentStore;
+  document: ExpressionDocument;
   children: ReactNode;
 }) {
   return (
@@ -172,6 +235,6 @@ export const ExpressionProvider = observer(function ExpressionProvider({
 
 export function useExpressions(): ExpressionState {
   const context = useContext(ExpressionContext);
-  if (context === null) throw new Error("Missing v4 expression provider");
+  if (context === null) throw new Error("Missing expression provider");
   return context;
 }

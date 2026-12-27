@@ -40,6 +40,13 @@ pub struct ExpressionBridge {
 }
 
 impl ExpressionBridge {
+    pub async fn reset(&self) {
+        if let Some(mut host) = self.host.lock().await.take() {
+            host.task.abort();
+            let _ = (&mut host.task).await;
+        }
+    }
+
     pub async fn endpoint(&self, app: &tauri::AppHandle) -> BridgeResult<String> {
         let mut host = self.host.lock().await;
         if let Some(existing) = host.as_ref()
@@ -240,7 +247,7 @@ pub async fn expression_service_url(
 mod tests {
     use std::{path::PathBuf, time::Duration};
 
-    use super::{MAX_MESSAGE_BYTES, allow_origin, read_frame, run_host};
+    use super::{ExpressionBridge, Host, MAX_MESSAGE_BYTES, allow_origin, read_frame, run_host};
     use futures_util::{SinkExt, StreamExt};
     use tokio::io::BufReader;
     use tokio_tungstenite::tungstenite::{Message, client::IntoClientRequest};
@@ -266,6 +273,20 @@ mod tests {
         assert!(allow_origin("http://localhost:1420"));
         assert!(!allow_origin("https://example.com"));
         assert!(!allow_origin("http://localhost:1421"));
+    }
+
+    #[tokio::test]
+    async fn reset_stops_the_host() {
+        let task = tokio::spawn(std::future::pending());
+        let abort = task.abort_handle();
+        let bridge = ExpressionBridge::default();
+        *bridge.host.lock().await = Some(Host {
+            url: "ws://localhost".into(),
+            task,
+        });
+        bridge.reset().await;
+        assert!(abort.is_finished());
+        assert!(bridge.host.lock().await.is_none());
     }
 
     #[tokio::test]

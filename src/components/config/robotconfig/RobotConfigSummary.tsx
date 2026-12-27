@@ -1,9 +1,19 @@
-import { useEffect, useState } from "react";
+import {
+  createContext,
+  useContext,
+  useEffect,
+  useState,
+  type ReactNode
+} from "react";
 import { Divider } from "@mui/material";
 import { observer } from "mobx-react";
 import type { RobotConfig } from "@choreo/document";
-import type { IProjectDocumentStore } from "../../../document/ProjectDocumentStore";
 import { useExpressions } from "../../../document/ExpressionContext";
+
+type RobotConfigDocument = {
+  readonly sessionRevision: number;
+  readonly variablesRevision: number;
+};
 
 type Evaluation = {
   session: number;
@@ -19,7 +29,7 @@ function polygon(vertices: { x: number; y: number }[]) {
   return vertices.map(({ x, y }) => `(${format(x)}, ${format(y)})`).join(", ");
 }
 
-export function useRobotConfig(document: IProjectDocumentStore) {
+export function useRobotConfig(document: RobotConfigDocument) {
   const expression = useExpressions();
   const client = expression.documentClient;
   const session = document.sessionRevision;
@@ -81,13 +91,37 @@ export function useRobotConfig(document: IProjectDocumentStore) {
   };
 }
 
-export default observer(function RobotConfigSummary({
-  document
+const RobotConfigContext = createContext<ReturnType<
+  typeof useRobotConfig
+> | null>(null);
+
+export const RobotConfigProvider = observer(function RobotConfigProvider({
+  document,
+  children
 }: {
-  document: IProjectDocumentStore;
+  document: RobotConfigDocument;
+  children: ReactNode;
 }) {
-  const { config, current, error, updating, published } =
-    useRobotConfig(document);
+  const config = useRobotConfig(document);
+  return (
+    <RobotConfigContext.Provider value={config}>
+      {children}
+    </RobotConfigContext.Provider>
+  );
+});
+
+export function useEvaluatedRobotConfig() {
+  const config = useContext(RobotConfigContext);
+  if (!config) throw new Error("Missing robot configuration provider");
+  return config;
+}
+
+export default observer(function RobotConfigSummary({
+  state
+}: {
+  state: ReturnType<typeof useRobotConfig>;
+}) {
+  const { config, current, error, updating, published } = state;
   return (
     <section aria-label="Robot configuration summary" style={{ marginTop: 24 }}>
       <Divider sx={{ color: "gray", marginBottom: 2 }}>

@@ -1,6 +1,6 @@
 {
   "build": {
-    "beforeDevCommand": "node build-native.cjs --prepare && pnpm exec vite",
+    "beforeDevCommand": "node native-dev.cjs",
     "beforeBuildCommand": "node build-native.cjs && pnpm exec vite build",
     "beforeBundleCommand": "node copy-sidecar.cjs choreo-cli ./target",
     "frontendDist": "../dist",

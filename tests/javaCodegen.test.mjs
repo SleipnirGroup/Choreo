@@ -6,7 +6,7 @@ import { join } from "node:path";
 import { spawnSync } from "node:child_process";
 import { parseDeclarationDocument } from "@choreo/expression-language";
 import { generateJavaFiles } from "../src/document/JavaCodegen.ts";
-import { newTrajectory } from "../src/document/ProjectDocumentStore.ts";
+import { newTrajectory } from "../src/document/DocumentFiles.ts";
 import { DEFAULT_VARIABLES_SOURCE } from "../src/document/defaultVariables.ts";
 
 const config = {

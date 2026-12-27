@@ -148,6 +148,42 @@ test("publishes the selected architecture over newer staged files", (t) => {
       "selected architecture"
     );
   }
+  fs.writeFileSync(path.join(stage, files[0]), "running version");
+  const dev = spawnSync(
+    process.execPath,
+    ["--require", stub, scriptCopy, "--dev"],
+    {
+      encoding: "utf8",
+      env: { ...process.env, TAURI_ENV_TARGET_TRIPLE: `${arch}-${suffix}` }
+    }
+  );
+  assert.equal(dev.status, 0, dev.stderr);
+  const versions = path.join(root, "target", "choreo-native-versions");
+  const active = fs.readFileSync(path.join(versions, "active"), "utf8");
+  assert.match(active, /^[a-f0-9-]{36}$/);
+  assert.equal(
+    fs.readFileSync(path.join(stage, files[0]), "utf8"),
+    "running version"
+  );
+  assert.equal(
+    fs.readFileSync(path.join(versions, active, files[0]), "utf8"),
+    "selected architecture"
+  );
+  const next = "12345678-1234-1234-1234-123456789abc";
+  const rebuild = spawnSync(
+    process.execPath,
+    ["--require", stub, scriptCopy, "--version", next],
+    {
+      encoding: "utf8",
+      env: { ...process.env, TAURI_ENV_TARGET_TRIPLE: `${arch}-${suffix}` }
+    }
+  );
+  assert.equal(rebuild.status, 0, rebuild.stderr);
+  assert.equal(fs.readFileSync(path.join(versions, "active"), "utf8"), active);
+  assert.equal(
+    fs.readFileSync(path.join(versions, next, files[0]), "utf8"),
+    "selected architecture"
+  );
   if (process.platform === "win32") {
     const log = path.join(root, "cmake-args.log");
     const ninja = spawnSync(process.execPath, ["--require", stub, scriptCopy], {

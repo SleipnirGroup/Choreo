@@ -1,14 +1,33 @@
 const fs = require("node:fs");
 const path = require("node:path");
 const { spawnSync } = require("node:child_process");
+const { randomUUID } = require("node:crypto");
 
 const root = __dirname;
-const stage = path.join(root, "target", "choreo-native");
-fs.mkdirSync(stage, { recursive: true });
+const defaultStage = path.join(root, "target", "choreo-native");
+fs.mkdirSync(defaultStage, { recursive: true });
 
 if (process.argv.includes("--prepare")) {
   process.exit(0);
 }
+
+const dev = process.argv.includes("--dev");
+const versionIndex = process.argv.indexOf("--version");
+const version =
+  versionIndex === -1
+    ? dev
+      ? randomUUID()
+      : undefined
+    : process.argv[versionIndex + 1];
+if (
+  (versionIndex !== -1 && !version) ||
+  (version && !/^[a-f0-9-]{36}$/.test(version))
+) {
+  throw new Error("Invalid native build version");
+}
+const versions = path.join(root, "target", "choreo-native-versions");
+const stage = version ? path.join(versions, version) : defaultStage;
+if (version) fs.mkdirSync(stage, { recursive: true });
 
 function run(command, args) {
   const result = spawnSync(command, args, { cwd: root, stdio: "inherit" });
@@ -143,7 +162,14 @@ for (const file of allowedFiles) {
   fs.copyFileSync(source, path.join(stage, file));
 }
 
-if (process.platform === "darwin") {
+if (dev) {
+  const manifest = path.join(versions, "active");
+  const temporary = path.join(versions, `active-${version}`);
+  fs.writeFileSync(temporary, version);
+  fs.renameSync(temporary, manifest);
+}
+
+if (process.platform === "darwin" && !version) {
   for (const name of ["choreo_generator", "choreo_document_server"]) {
     fs.copyFileSync(
       path.join(stage, name),

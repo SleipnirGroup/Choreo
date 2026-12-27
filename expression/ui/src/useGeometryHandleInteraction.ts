@@ -27,7 +27,7 @@ export function useGeometryHandleInteraction({
   onError
 }: InteractionProps) {
   const active = useRef<Drag | null>(null);
-  const capture = useRef<SVGCircleElement | null>(null);
+  const capture = useRef<SVGElement | null>(null);
   const pointer = useRef<Drag["start"] | null>(null);
   const committing = useRef(false);
   const [preview, setPreview] = useState<GeometryComponentEdit[]>([]);
@@ -124,7 +124,7 @@ export function useGeometryHandleInteraction({
   }
 
   function begin(
-    event: React.PointerEvent<SVGCircleElement>,
+    event: React.PointerEvent<SVGElement>,
     mode: Drag["mode"],
     componentPrefix: string,
     origin: Drag["center"]
@@ -210,7 +210,7 @@ export function useGeometryHandleInteraction({
   }
 
   function nudge(
-    event: React.KeyboardEvent<SVGCircleElement>,
+    event: React.KeyboardEvent<SVGElement>,
     mode: Drag["mode"],
     prefix: string,
     location: Drag["start"],

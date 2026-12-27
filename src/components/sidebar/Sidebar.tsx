@@ -14,12 +14,14 @@ import {
   Undo,
   Search,
   Clear,
-  Abc
+  Abc,
+  Close
 } from "@mui/icons-material";
 import Add from "@mui/icons-material/Add";
 import SidebarConstraint from "./SidebarConstraint";
 import SidebarEventMarker from "./SidebarEventMarker";
 import { IEventMarkerStore } from "../../document/EventMarkerStore";
+import { toast } from "react-toastify";
 
 import ProjectSaveStatusIndicator from "./ProjectSaveStatusIndicator";
 
@@ -92,6 +94,7 @@ class TrajectorySearch extends Component<Props, State> {
                   </Tooltip>
                   {trajSearchQuery && (
                     <IconButton
+                      aria-label="Clear path search"
                       size="small"
                       onClick={() => setTrajSearchQuery("")}
                     >
@@ -158,7 +161,12 @@ class Sidebar extends Component<Props, State> {
   render() {
     return (
       <div className={styles.Container}>
-        <div onMouseDown={this.startResize} className={styles.ResizeHandle} />
+        <div
+          role="separator"
+          aria-label="Resize sidebar"
+          onMouseDown={this.startResize}
+          className={styles.ResizeHandle}
+        />
         <div
           style={{
             flexShrink: 0,
@@ -221,6 +229,8 @@ class Sidebar extends Component<Props, State> {
           <Tooltip disableInteractive title="Sort by Alphabetical Order">
             <span>
               <IconButton
+                aria-label="Sort paths alphabetically"
+                aria-pressed={uiState.sortAlphabetical}
                 size="small"
                 color="default"
                 style={{ float: "right" }}
@@ -235,31 +245,70 @@ class Sidebar extends Component<Props, State> {
               </IconButton>
             </span>
           </Tooltip>
-          <Tooltip disableInteractive title="Generate All">
+          <Tooltip
+            disableInteractive
+            title={uiState.batchGenerating ? "Cancel Batch" : "Generate All"}
+          >
             <span>
               <IconButton
+                aria-label={
+                  uiState.batchGenerating ? "Cancel Batch" : "Generate All"
+                }
                 size="small"
                 color="default"
                 style={{
                   float: "right"
                 }}
-                disabled={Object.keys(doc.pathlist.paths).length == 0}
-                onClick={() => doc.generateAll()}
+                disabled={
+                  !uiState.batchGenerating && doc.pathlist.paths.size === 0
+                }
+                onClick={() => {
+                  if (uiState.batchGenerating) {
+                    void doc
+                      .cancelGenerationBatch()
+                      .catch((error: unknown) =>
+                        toast.error(`Could not cancel batch: ${String(error)}`)
+                      );
+                  } else {
+                    void doc
+                      .generateAll()
+                      .catch((error: unknown) =>
+                        toast.error(
+                          `Could not generate trajectories: ${String(error)}`
+                        )
+                      );
+                  }
+                }}
               >
-                <Polyline fontSize="small"></Polyline>
+                {uiState.batchGenerating ? (
+                  <Close fontSize="small" />
+                ) : (
+                  <Polyline fontSize="small" />
+                )}
               </IconButton>
             </span>
           </Tooltip>
           <Tooltip disableInteractive title="Generate All Outdated">
             <span>
               <IconButton
+                aria-label="Generate All Outdated"
                 size="small"
                 color="default"
                 style={{
                   float: "right"
                 }}
-                disabled={Object.keys(doc.pathlist.paths).length == 0}
-                onClick={() => doc.generateAllOutdated()}
+                disabled={
+                  uiState.batchGenerating || doc.pathlist.paths.size === 0
+                }
+                onClick={() => {
+                  void doc
+                    .generateAllOutdated()
+                    .catch((error: unknown) =>
+                      toast.error(
+                        `Could not generate trajectories: ${String(error)}`
+                      )
+                    );
+                }}
               >
                 <ShapeLine fontSize="small"></ShapeLine>
               </IconButton>
@@ -268,12 +317,13 @@ class Sidebar extends Component<Props, State> {
           <Tooltip disableInteractive title="Duplicate Path">
             <span>
               <IconButton
+                aria-label="Duplicate Path"
                 size="small"
                 color="default"
                 style={{
                   float: "right"
                 }}
-                disabled={Object.keys(doc.pathlist.paths).length == 0}
+                disabled={doc.pathlist.paths.size === 0}
                 onClick={() =>
                   doc.pathlist.duplicatePath(doc.pathlist.activePathUUID)
                 }
@@ -300,6 +350,8 @@ class Sidebar extends Component<Props, State> {
         <Divider />
         <div
           className={styles.Sidebar}
+          role="region"
+          aria-label="Paths"
           style={{ maxHeight: "300px", minHeight: "50px" }}
         >
           <PathSelector

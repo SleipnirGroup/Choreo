@@ -1,13 +1,25 @@
 import { createRoot } from "react-dom/client";
+import { ToastContainer } from "react-toastify";
+import { createRef } from "react";
 import { mockIPC, mockWindows } from "@tauri-apps/api/mocks";
 import { emit } from "@tauri-apps/api/event";
 import { toast } from "react-toastify";
 
 const saved = new Map<string, unknown>();
 const javaFiles = new Map<string, string>();
+const javaFilesByRoot = new Map<string, Map<string, string>>();
 let failProjectWrites = false;
 let projectWriteFailures = 0;
 let failTrajectoryDeletes = false;
+let failJavaDeletes = false;
+let askResponses: boolean[] = [];
+const dialogCalls: string[] = [];
+const dialogMessages: string[] = [];
+const activatedNativeBuilds: string[] = [];
+let failNativeBuild = false;
+let nativeBuildHeld = false;
+let finishNativeBuild: (() => void) | undefined;
+let expressionConnections = 0;
 let projectWritesHeld = false;
 const pendingProjectWrites: (() => void)[] = [];
 let javaWriteCount = 0;
@@ -52,6 +64,8 @@ function parseGeometry(source: string) {
 let holdGeometry = false;
 let geometryLocked = false;
 const pendingGeometry: (() => void)[] = [];
+let holdRobotConfig = false;
+const pendingRobotConfigs: (() => void)[] = [];
 let capturedError = "";
 const requestedFile = "C:\\project\\Project.chor";
 let diagnosticReport: unknown;
@@ -235,7 +249,8 @@ class MockSocket extends EventTarget {
           )
         );
       } else {
-        queueMicrotask(() => reply(robot));
+        if (holdRobotConfig) pendingRobotConfigs.push(() => reply(robot));
+        else queueMicrotask(() => reply(robot));
       }
     } else {
       throw new Error(`Unexpected expression request: ${request.method}`);
@@ -247,8 +262,218 @@ class MockSocket extends EventTarget {
   }
 }
 
+export async function mountMarkerControls() {
+  const { doc } = await import("../src/document/DocumentManager");
+  const { ExpressionProvider } =
+    await import("../src/document/ExpressionContext");
+  const { default: EventMarkerConfigPanel } =
+    await import("../src/components/config/eventmarker/EventMarkerConfigPanel");
+  const { default: SidebarEventMarker } =
+    await import("../src/components/sidebar/SidebarEventMarker");
+  holdAnalysis("1 s");
+  doc.pathlist.addPath("Marker preview", true);
+  const marker = doc.pathlist.activePath.addEventMarker({
+    uuid: crypto.randomUUID(),
+    name: "Preview",
+    enabled: true,
+    from: {
+      target: "first",
+      targetTime: 3,
+      offset: { exp: "1 s", val: null }
+    }
+  });
+  const container = document.createElement("section");
+  container.setAttribute("aria-label", "Marker test");
+  document.body.appendChild(container);
+  createRoot(container).render(
+    <ExpressionProvider document={doc}>
+      <SidebarEventMarker marker={marker} />
+      <EventMarkerConfigPanel
+        marker={marker}
+        points={doc.pathlist.activePath.params.waypoints}
+      />
+    </ExpressionProvider>
+  );
+}
+
+export async function mountConstraintControls(type: "PointAt" | "Heading") {
+  const { doc } = await import("../src/document/DocumentManager");
+  const { ExpressionProvider } =
+    await import("../src/document/ExpressionContext");
+  const { default: ConstraintsConfigPanel } =
+    await import("../src/components/config/ConstraintsConfigPanel");
+  const { default: FieldConstraintDisplayLayer } =
+    await import("../src/components/field/svg/constraintDisplay/FieldConstraintDisplayLayer");
+  const { RobotConfigProvider } =
+    await import("../src/components/config/robotconfig/RobotConfigSummary");
+  doc.pathlist.addPath("Constraint geometry", true);
+  const path = doc.pathlist.activePath;
+  path.addWaypoint();
+  const constraint = path.params.addConstraint(type, true, "first");
+  if (!constraint) throw new Error("Missing test constraint");
+  doc.setSelectedSidebarItem(constraint);
+  const container = document.createElement("section");
+  container.setAttribute("aria-label", "Constraint test");
+  document.body.appendChild(container);
+  createRoot(container).render(
+    <ExpressionProvider document={doc}>
+      <RobotConfigProvider document={doc}>
+        <ConstraintsConfigPanel
+          constraint={constraint}
+          points={path.params.waypoints}
+        />
+        <svg viewBox="-3 -3 6 6" width="600" height="600">
+          <FieldConstraintDisplayLayer
+            constraint={constraint}
+            points={path.params.waypoints}
+            lineColor="white"
+          />
+        </svg>
+      </RobotConfigProvider>
+    </ExpressionProvider>
+  );
+}
+
+export async function mountWaypointControls() {
+  const { doc } = await import("../src/document/DocumentManager");
+  const { ExpressionProvider } =
+    await import("../src/document/ExpressionContext");
+  const { literalPose } = await import("../src/document/PoseExpressionStore");
+  const { default: WaypointConfigPanel } =
+    await import("../src/components/config/WaypointConfigPanel");
+  const { default: OverlayWaypoint } =
+    await import("../src/components/field/svg/OverlayWaypoint");
+  const { default: WaypointKeyboardController } =
+    await import("../src/components/field/WaypointKeyboardController");
+  const { RobotConfigProvider } =
+    await import("../src/components/config/robotconfig/RobotConfigSummary");
+  doc.pathlist.addPath("Waypoint geometry", true);
+  const path = doc.pathlist.activePath;
+  const first = path.addWaypoint({ pose: literalPose(-1, 0, 0) });
+  const second = path.addWaypoint({ pose: literalPose(1, 0, 0) });
+  const container = document.createElement("section");
+  container.setAttribute("aria-label", "Waypoint test");
+  Object.assign(container.style, {
+    position: "fixed",
+    top: "0",
+    left: "0",
+    zIndex: "10000",
+    background: "black"
+  });
+  document.body.appendChild(container);
+  createRoot(container).render(
+    <ExpressionProvider document={doc}>
+      <RobotConfigProvider document={doc}>
+        <WaypointKeyboardController />
+        <WaypointConfigPanel waypoint={second} index={1} />
+        <svg viewBox="-3 -3 6 6" width="600" height="600">
+          <OverlayWaypoint waypoint={first} index={0} />
+          <OverlayWaypoint waypoint={second} index={1} />
+        </svg>
+      </RobotConfigProvider>
+    </ExpressionProvider>
+  );
+}
+
+export async function mountRetainedRobot() {
+  const { doc } = await import("../src/document/DocumentManager");
+  const { default: InterpolatedRobot } =
+    await import("../src/components/field/svg/InterpolatedRobot");
+  const uuid = doc.pathlist.addPath("Robot preview", true);
+  const path = doc.pathlist.activePath;
+  path.addWaypoint();
+  path.addWaypoint();
+  const file = structuredClone(path.file);
+  file.config = { ...structuredClone(robot), driveType: "Swerve" };
+  file.snapshot = structuredClone(file.params);
+  const sample = {
+    time: 0,
+    pose: { translation: { x: 0, y: 0 }, rotation: { radians: 0 } },
+    velocity: { vx: 0, vy: 0, omega: 0 },
+    acceleration: { ax: 0, ay: 0, alpha: 0 }
+  };
+  file.output = {
+    sampleType: "Holonomic",
+    waypoints: [0, 1],
+    intervals: [1],
+    splits: [0],
+    trajectory: { samples: [sample, { ...sample, time: 1 }] }
+  };
+  doc.applyGeneratedTrajectory(uuid, file);
+  const container = document.createElement("section");
+  container.setAttribute("aria-label", "Robot preview test");
+  document.body.appendChild(container);
+  const frame = createRef<SVGGElement>();
+  createRoot(container).render(
+    <svg viewBox="-3 -3 6 6" width="600" height="600">
+      <g ref={frame}>
+        <InterpolatedRobot timestamp={0.5} frame={frame} scale={1} />
+      </g>
+    </svg>
+  );
+}
+
+export async function mountRetainedVariables() {
+  const { doc, uiState } = await import("../src/document/DocumentManager");
+  const { ExpressionProvider } =
+    await import("../src/document/ExpressionContext");
+  const { RobotConfigProvider } =
+    await import("../src/components/config/robotconfig/RobotConfigSummary");
+  const { default: VariablesSidePanel } =
+    await import("../src/components/config/variables/VariablesSidePanel");
+  const container = document.createElement("section");
+  document.body.appendChild(container);
+  uiState.setVariablesPanelOpen(true);
+  createRoot(container).render(
+    <ExpressionProvider document={doc}>
+      <RobotConfigProvider document={doc}>
+        <VariablesSidePanel />
+      </RobotConfigProvider>
+    </ExpressionProvider>
+  );
+}
+
+export async function mountRetainedGeneration() {
+  const { doc } = await import("../src/document/DocumentManager");
+  const { ExpressionProvider, useExpressions } =
+    await import("../src/document/ExpressionContext");
+  const { GenerationIntegration } =
+    await import("../src/document/GenerationIntegration");
+  doc.pathlist.addPath("Native generation", true);
+  doc.pathlist.activePath.addWaypoint();
+  doc.pathlist.activePath.addWaypoint();
+  const container = document.createElement("section");
+  document.body.appendChild(container);
+  function Ready() {
+    return (
+      <span data-testid="retained-generation-ready">
+        {String(useExpressions().published)}
+      </span>
+    );
+  }
+  createRoot(container).render(
+    <ExpressionProvider document={doc}>
+      <GenerationIntegration />
+      <Ready />
+    </ExpressionProvider>
+  );
+}
+
 export function holdGeometryAnalysis() {
   holdGeometry = true;
+}
+
+export function holdRobotConfigEvaluation() {
+  holdRobotConfig = true;
+}
+
+export function setRobotBumpers(vertices: { x: number; y: number }[]) {
+  robot.bumpers.vertices = vertices;
+}
+
+export function releaseRobotConfigEvaluation() {
+  holdRobotConfig = false;
+  for (const finish of pendingRobotConfigs.splice(0)) finish();
 }
 
 export function lockGeometryComponents(locked: boolean) {
@@ -279,11 +504,12 @@ export function workspaceError() {
 export async function mountWorkspace(
   requested = false,
   codegenLanguage?: "Java" | "C++" | "Python",
-  variablesSource = ""
+  variablesSource = "",
+  retained = false
 ) {
   if (requested) {
     const { newProject, newTrajectory } =
-      await import("../src/document/ProjectDocumentStore");
+      await import("../src/document/DocumentFiles");
     const project = newProject("Requested");
     if (codegenLanguage) {
       project.codegen = {
@@ -306,7 +532,20 @@ export async function mountWorkspace(
     (command, args) => {
       switch (command) {
         case "expression_service_url":
+          expressionConnections++;
           return "ws://mock";
+        case "activate_native_build":
+          if (failNativeBuild) throw new Error("Native activation failed");
+          activatedNativeBuilds.push(String(args?.version));
+          if (nativeBuildHeld) {
+            return new Promise<void>((resolve) => {
+              finishNativeBuild = resolve;
+            });
+          }
+          return;
+        case "tracing_frontend":
+        case "plugin:window|set_title":
+          return;
         case "plugin:app|version":
           return "2027.0.0-test";
         case "requested_file":
@@ -315,13 +554,19 @@ export async function mountWorkspace(
             ? { dir: "C:\\project", name: "Project.chor" }
             : null;
         case "plugin:dialog|save":
+          dialogCalls.push("save");
           return requestedFile;
         case "plugin:dialog|open":
+          dialogCalls.push("open");
           return (args?.options as { directory?: boolean } | undefined)
             ?.directory
             ? "C:\\project\\src\\main\\java\\frc\\robot"
             : requestedFile;
         case "plugin:dialog|ask":
+          dialogCalls.push("ask");
+          dialogMessages.push(String(args?.message));
+          return askResponses.shift() ?? true;
+        case "plugin:dialog|confirm":
           return true;
         case "plugin:path|dirname":
           return "C:\\project";
@@ -378,17 +623,22 @@ export async function mountWorkspace(
           return;
         case "render_v4_java": {
           const config = args?.config as {
-            namespace: string;
+            root: string;
+            namespace?: string;
             genVars: boolean;
             genTrajData: boolean;
           };
+          const parts = config.root.split(/[\\/]+/);
+          const namespace =
+            config.namespace ??
+            parts.slice(parts.lastIndexOf("java") + 1).join(".");
           return {
             files: {
               ...(config.genVars && {
-                "ChoreoVars.java": `package ${config.namespace};`
+                "ChoreoVars.java": `package ${namespace};`
               }),
               ...(config.genTrajData && {
-                "ChoreoTraj.java": `package ${config.namespace};\npublic record ChoreoTraj() {}`
+                "ChoreoTraj.java": `package ${namespace};\npublic record ChoreoTraj() {}`
               })
             },
             warnings: []
@@ -404,10 +654,17 @@ export async function mountWorkspace(
               throw new Error("Invalid generated file");
           }
           const write = () => {
+            const outputRoot = String(args?.outputRoot);
+            let directory = javaFilesByRoot.get(outputRoot);
+            if (!directory) {
+              directory = new Map();
+              javaFilesByRoot.set(outputRoot, directory);
+            }
             for (const [name, content] of files) {
               if (typeof content !== "string")
                 throw new Error("Invalid generated file");
               javaFiles.set(name, content);
+              directory.set(name, content);
             }
             javaWriteCount++;
           };
@@ -422,6 +679,13 @@ export async function mountWorkspace(
           write();
           return;
         }
+        case "delete_java_codegen":
+          if (failJavaDeletes) throw new Error("Generated file is locked");
+          for (const name of args?.names as string[]) {
+            javaFiles.delete(name);
+            javaFilesByRoot.get(String(args?.outputRoot))?.delete(name);
+          }
+          return;
         case "rename_v4_trajectory": {
           const from = String(args?.from);
           const to = String(args?.to);
@@ -504,9 +768,38 @@ export async function mountWorkspace(
     },
     { shouldMockEvents: true }
   );
-  Reflect.set(window, "WebSocket", MockSocket);
-  const { default: App } = await import("../src/App");
-  createRoot(document.getElementById("root")!).render(<App />);
+  const WebSocketConstructor = window.WebSocket;
+  const TestWebSocket = function (
+    url: string | URL,
+    protocols?: string | string[]
+  ) {
+    return String(url) === "ws://mock"
+      ? new MockSocket()
+      : new WebSocketConstructor(url, protocols);
+  };
+  Object.assign(TestWebSocket, { OPEN: WebSocketConstructor.OPEN });
+  Reflect.set(window, "WebSocket", TestWebSocket);
+  if (retained) {
+    const { default: App } = await import("../src/App");
+    createRoot(document.getElementById("root")!).render(
+      <>
+        <App />
+        <ToastContainer />
+      </>
+    );
+  }
+}
+
+export async function seedLastProject() {
+  const { newProject, newTrajectory } =
+    await import("../src/document/DocumentFiles");
+  saved.set("Previous.chor", newProject("Previous"));
+  saved.set("LastPath.traj", newTrajectory("LastPath"));
+  saved.set("variables.chex", "");
+  localStorage.setItem(
+    "last_opened_project_payload",
+    JSON.stringify({ dir: "C:\\previous", name: "Previous.chor" })
+  );
 }
 
 export function savedTrajectory() {
@@ -535,6 +828,10 @@ export function savedTrajectoryNames() {
 
 export function generatedJavaFile(name: string) {
   return javaFiles.get(name) ?? null;
+}
+
+export function generatedJavaFileAt(root: string, name: string) {
+  return javaFilesByRoot.get(root)?.get(name) ?? null;
 }
 
 export function generatedJavaWriteCount() {
@@ -581,6 +878,43 @@ export function releaseProjectWrites() {
 
 export function setTrajectoryDeletesFail(value: boolean) {
   failTrajectoryDeletes = value;
+}
+
+export function setJavaDeletesFail(value: boolean) {
+  failJavaDeletes = value;
+}
+
+export function setAskResponses(responses: boolean[]) {
+  askResponses = [...responses];
+  dialogCalls.length = 0;
+  dialogMessages.length = 0;
+}
+
+export function recordedDialogCalls() {
+  return [...dialogCalls];
+}
+
+export function nativeRebuildStatus() {
+  return {
+    messages: [...dialogMessages],
+    builds: [...activatedNativeBuilds],
+    connections: expressionConnections
+  };
+}
+
+export function failNativeBuildActivation() {
+  failNativeBuild = true;
+}
+
+export function holdNativeBuildActivation() {
+  nativeBuildHeld = true;
+}
+
+export function finishNativeBuildActivation() {
+  nativeBuildHeld = false;
+  if (!finishNativeBuild) throw new Error("No native activation is pending");
+  finishNativeBuild();
+  finishNativeBuild = undefined;
 }
 
 export function generatedTrajectoryNames() {

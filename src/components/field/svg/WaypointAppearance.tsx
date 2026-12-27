@@ -1,4 +1,5 @@
 import type { RobotConfig, Waypoint } from "@choreo/document";
+import type { SVGProps } from "react";
 
 type Props = {
   waypoint: Waypoint;
@@ -8,7 +9,17 @@ type Props = {
   selected: boolean;
   hovered?: boolean;
   bumpers?: RobotConfig["bumpers"]["vertices"];
+  centerHandle?: SVGProps<SVGCircleElement>;
+  headingHandle?: SVGProps<SVGPolygonElement>;
 };
+
+const placeholderHalfWidth = (34.5 * 0.0254) / 2;
+export const placeholderBumpers = [
+  { x: placeholderHalfWidth, y: placeholderHalfWidth },
+  { x: placeholderHalfWidth, y: -placeholderHalfWidth },
+  { x: -placeholderHalfWidth, y: -placeholderHalfWidth },
+  { x: -placeholderHalfWidth, y: placeholderHalfWidth }
+];
 
 export function waypointDimensions(bumpers: Props["bumpers"]) {
   if (!bumpers?.length) return { front: 0.45, size: 0.9 };
@@ -28,7 +39,9 @@ export default function WaypointAppearance({
   count,
   selected,
   hovered,
-  bumpers
+  bumpers,
+  centerHandle,
+  headingHandle
 }: Props) {
   const { front, size } = waypointDimensions(bumpers);
   const color = selected
@@ -62,7 +75,7 @@ export default function WaypointAppearance({
       }
       transform={`translate(${pose.translation.x} ${pose.translation.y}) rotate(${(pose.rotation.radians * 180) / Math.PI})`}
       pointerEvents="none"
-      aria-hidden="true"
+      aria-hidden={centerHandle || headingHandle ? undefined : true}
     >
       {waypoint.fixTranslation && waypoint.fixHeading && bumpers && (
         <polygon
@@ -81,6 +94,7 @@ export default function WaypointAppearance({
           fill={outline}
           stroke="black"
           strokeWidth={0.03}
+          {...headingHandle}
         />
       )}
       <circle
@@ -89,6 +103,7 @@ export default function WaypointAppearance({
         fill={waypoint.fixTranslation ? color : "transparent"}
         stroke={waypoint.fixTranslation ? "black" : color}
         strokeWidth={0.03}
+        {...centerHandle}
       />
     </g>
   );

@@ -17,11 +17,13 @@ class FieldConstraintsAddLayer extends Component<Props, State> {
       <>
         {/* Draw circles on each waypoint */}
         {waypoints.map((point, index) => {
+          const position = point.pose.val?.translation;
+          if (!position) return null;
           return (
             <circle
               key={index}
-              cx={point.x.value}
-              cy={point.y.value}
+              cx={position.x}
+              cy={position.y}
               r={0.2}
               fill={"black"}
               fillOpacity={0.2}
@@ -31,7 +33,6 @@ class FieldConstraintsAddLayer extends Component<Props, State> {
                 const newMarker = activePath.addEventMarker();
 
                 newMarker.from.setTarget({ uuid: point.uuid });
-                // TODO set direct timestamp if trajectory not stale
                 doc.setSelectedSidebarItem(newMarker);
               }}
             ></circle>

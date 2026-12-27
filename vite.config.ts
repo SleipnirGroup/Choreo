@@ -1,10 +1,11 @@
 import { defineConfig } from "vite";
 import react from "@vitejs/plugin-react";
 import svgr from "vite-plugin-svgr";
+import { nativeDevWatcher } from "./native-dev-watcher.mjs";
 
 // https://vitejs.dev/config/
 export default defineConfig(async () => ({
-  plugins: [react(), svgr({ include: "**/*.svg" })],
+  plugins: [react(), svgr({ include: "**/*.svg" }), nativeDevWatcher()],
 
   // Vite options tailored for Tauri development and only applied in `tauri dev` or `tauri build`
   // prevent vite from obscuring rust errors

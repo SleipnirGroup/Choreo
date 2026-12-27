@@ -1,31 +1,35 @@
-import { Event, UnlistenFn, listen } from "@tauri-apps/api/event";
-import { Instance, getParent, types } from "mobx-state-tree";
+import {
+  Instance,
+  applySnapshot,
+  getEnv,
+  getParent,
+  getSnapshot,
+  onPatch,
+  types
+} from "mobx-state-tree";
 import { UndoManager } from "mst-middlewares";
 import { toast } from "react-toastify";
 import type {
-  WpiDifferentialSample,
-  WpiHolonomicSample
+  ProjectFile,
+  TrajectoryFile,
+  RobotConfig as EvaluatedRobotConfig
 } from "@choreo/document";
-import {
-  ProgressUpdate,
-  Project,
-  PROJECT_SCHEMA_VERSION,
-  SampleType,
-  Trajectory
-} from "./schema/DocumentTypes";
+import { PROJECT_SCHEMA_VERSION as CURRENT_PROJECT_VERSION } from "@choreo/document";
+import { SampleType, Trajectory } from "./schema/DocumentTypes";
 import { ConstraintStore, IConstraintStore } from "./ConstraintStore";
 import { EventMarkerStore, IEventMarkerStore } from "./EventMarkerStore";
-import { Variables } from "./ExpressionStore";
 import {
   HolonomicWaypointStore,
   IHolonomicWaypointStore
 } from "./HolonomicWaypointStore";
 import { PathListStore } from "./PathListStore";
-import { RobotConfigStore } from "./RobotConfigStore";
 import { Commands } from "./tauriCommands";
 import { tracing } from "./tauriTracing";
+import type { Env } from "./DocumentManager";
 import { CodeGenStore } from "./CodeGenStore";
 import { genJavaFiles } from "./DocumentManager";
+import { DEFAULT_VARIABLES_SOURCE } from "./defaultVariables";
+import type { DocumentContents } from "./DocumentFiles";
 
 export type SelectableItemTypes =
   | ((IHolonomicWaypointStore | IConstraintStore | IEventMarkerStore) & {
@@ -35,8 +39,8 @@ export type SelectableItemTypes =
 export const SelectableItem = types.union(
   {
     dispatcher: (snapshot): any => {
-      if (Object.hasOwn(snapshot, "mass")) return RobotConfigStore;
-      if (Object.hasOwn(snapshot, "target")) return EventMarkerStore;
+      if (Object.hasOwn(snapshot, "name") && Object.hasOwn(snapshot, "from"))
+        return EventMarkerStore;
       if (Object.hasOwn(snapshot, "from")) return ConstraintStore;
       return HolonomicWaypointStore;
     }
@@ -73,30 +77,52 @@ export const ISampleType = types.enumeration<SampleType>([
 export const DocumentStore = types
   .model("DocumentStore", {
     name: types.string,
+    uuid: types.optional(types.string, () => crypto.randomUUID()),
+    fieldId: types.optional(types.string, "2026"),
+    variablesFile: types.optional(types.string, "variables.chex"),
+    variablesSource: types.optional(types.string, DEFAULT_VARIABLES_SOURCE),
+    configCache: types.maybeNull(types.frozen<EvaluatedRobotConfig>()),
     type: ISampleType,
     pathlist: PathListStore,
-    robotConfig: RobotConfigStore,
-    variables: Variables,
     codegen: CodeGenStore,
     selectedSidebarItem: types.maybe(types.safeReference(SelectableItem)),
     hoveredSidebarItem: types.maybe(types.safeReference(SelectableItem))
   })
   .views((self) => ({
+    get project(): ProjectFile {
+      return {
+        uuid: self.uuid,
+        name: self.name,
+        version: CURRENT_PROJECT_VERSION,
+        fieldId: self.fieldId,
+        variablesFile: self.variablesFile,
+        config: self.configCache,
+        codegen: self.codegen.fileConfig
+      };
+    },
+    get trajectories() {
+      return {
+        get(uuid: string) {
+          const path = self.pathlist.paths.get(uuid);
+          return path ? { document: path.file } : undefined;
+        }
+      };
+    },
+    get contents() {
+      return {
+        project: this.project,
+        variablesSource: self.variablesSource,
+        trajectories: Array.from(self.pathlist.paths.values(), (path) => ({
+          fileName: path.fileName,
+          document: path.file
+        }))
+      };
+    },
     selected(item: SelectableItemTypes) {
       return self.selectedSidebarItem?.uuid === item?.uuid;
     },
     hovered(item: SelectableItemTypes) {
       return self.hoveredSidebarItem?.uuid === item?.uuid;
-    },
-    serializeChor(): Project {
-      return {
-        name: self.name,
-        version: PROJECT_SCHEMA_VERSION,
-        type: self.type,
-        variables: self.variables.serialize,
-        config: self.robotConfig.serialize,
-        codegen: self.codegen.serialize
-      };
     },
     get isSidebarMarkerSelected() {
       return itemType(self.selectedSidebarItem) === "marker";
@@ -128,161 +154,301 @@ export const DocumentStore = types
     }
   }))
   .volatile((self) => ({
-    history: UndoManager.create({}, { targetStore: self })
+    history: UndoManager.create({}, { targetStore: self }),
+    revision: 0,
+    variablesRevision: 0,
+    sessionRevision: 0
+  }))
+  .actions((self) => {
+    let batch:
+      | {
+          cancelled: boolean;
+          active: Set<string>;
+          checking: Set<string>;
+          finished: Promise<void>;
+          finish: () => void;
+        }
+      | undefined;
+    return {
+      setName(name: string) {
+        self.name = name;
+      },
+      setVariablesSource(source: string) {
+        self.variablesSource = source;
+      },
+      applyGeneratedTrajectory(uuid: string, trajectory: TrajectoryFile) {
+        const path = self.pathlist.paths.get(uuid);
+        if (!path) throw new Error("Trajectory no longer exists");
+        path.applyGeneratedFile(trajectory);
+      },
+      replaceContents(contents: DocumentContents): { error: unknown } | null {
+        const uuids = new Set<string>();
+        const fileNames = new Set<string>();
+        for (const entry of contents.trajectories) {
+          if (uuids.has(entry.document.uuid)) {
+            return {
+              error: new Error(
+                `Duplicate trajectory UUID: ${entry.document.uuid}`
+              )
+            };
+          }
+          const name = entry.fileName.toLowerCase();
+          if (fileNames.has(name)) {
+            return {
+              error: new Error(
+                `Duplicate trajectory filename: ${entry.fileName}`
+              )
+            };
+          }
+          uuids.add(entry.document.uuid);
+          fileNames.add(name);
+        }
+        const previous = getSnapshot(self);
+        try {
+          self.pathlist.deleteAll();
+          self.name = contents.project.name;
+          self.uuid = contents.project.uuid;
+          self.fieldId = contents.project.fieldId;
+          self.variablesFile = contents.project.variablesFile;
+          self.configCache = contents.project.config;
+          self.codegen.deserializeFile(contents.project.codegen);
+          self.variablesSource = contents.variablesSource;
+          contents.trajectories.forEach((entry, index) =>
+            self.pathlist.addFile(
+              entry.fileName,
+              entry.document,
+              index === contents.trajectories.length - 1
+            )
+          );
+        } catch (error) {
+          try {
+            applySnapshot(self, previous);
+          } catch (restoreError) {
+            return {
+              error: new AggregateError(
+                [error, restoreError],
+                "Could not load the project or restore the previous document"
+              )
+            };
+          }
+          return { error };
+        }
+        self.sessionRevision++;
+        return null;
+      },
+      deserializeProjectMetadata(project: ProjectFile) {
+        self.uuid = project.uuid;
+        self.name = project.name;
+        self.fieldId = project.fieldId;
+        self.variablesFile = project.variablesFile;
+        self.configCache = project.config;
+        self.codegen.deserializeFile(project.codegen);
+      },
+      setType(type: SampleType) {
+        self.type = type;
+      },
+      setSelectedSidebarItem(item: SelectableItemTypes) {
+        self.history.withoutUndo(() => {
+          self.selectedSidebarItem = item;
+        });
+      },
+      setHoveredSidebarItem(item: SelectableItemTypes | undefined) {
+        self.history.withoutUndo(() => {
+          self.hoveredSidebarItem = item;
+        });
+      },
+      recordPatch(path: string) {
+        if (path === "/variablesSource") self.variablesRevision++;
+        if (
+          path === "/variablesSource" ||
+          path === "/uuid" ||
+          path === "/name" ||
+          path === "/fieldId" ||
+          path === "/variablesFile" ||
+          path === "/configCache" ||
+          path.startsWith("/codegen/") ||
+          (path.startsWith("/pathlist/paths/") && !path.includes("/ui/"))
+        ) {
+          self.revision++;
+        }
+      },
+      undo() {
+        if (self.history.canUndo) {
+          self.history.undo();
+        }
+      },
+      redo() {
+        if (self.history.canRedo) {
+          self.history.redo();
+        }
+      },
+      async cancelGenerationBatch() {
+        const current = batch;
+        if (!current) throw new Error("No generation batch is running");
+        current.cancelled = true;
+        for (const uuid of current.checking) {
+          getEnv<Env>(self).cancelTrajectoryFreshness(uuid);
+        }
+        const results = await Promise.allSettled(
+          [...current.active].map((uuid) =>
+            getEnv<Env>(self).cancelTrajectoryGeneration(uuid)
+          )
+        );
+        const errors = results.flatMap((result) =>
+          result.status === "rejected" ? [result.reason] : []
+        );
+        if (errors.length) {
+          throw new AggregateError(errors, "Could not cancel generation batch");
+        }
+        await current.finished;
+      },
+      async generateMultiple(uuidsToGenerate: string[], outdatedOnly = false) {
+        if (batch) throw new Error("Batch generation is already running");
+        let finish = () => {};
+        const finished = new Promise<void>((resolve) => {
+          finish = resolve;
+        });
+        const current = {
+          cancelled: false,
+          active: new Set<string>(),
+          checking: new Set<string>(),
+          finished,
+          finish
+        };
+        batch = current;
+        getEnv<Env>(self).setBatchGenerating(true);
+        const session = self.sessionRevision;
+        const variables = self.variablesRevision;
+        const errors: unknown[] = [];
+        const makeWorker = async () => {
+          while (!current.cancelled && uuidsToGenerate.length > 0) {
+            if (
+              self.sessionRevision !== session ||
+              self.variablesRevision !== variables
+            ) {
+              current.cancelled = true;
+              errors.push(
+                new Error("Expression context changed during batch generation")
+              );
+              return;
+            }
+            const uuid = uuidsToGenerate.shift();
+            if (uuid === undefined) return;
+            const path = self.pathlist.paths.get(uuid);
+            if (!path) {
+              errors.push(
+                new Error("A trajectory was deleted during batch generation")
+              );
+              continue;
+            }
+            if (path.ui.generating || path.params.waypoints.length < 2)
+              continue;
+            try {
+              if (outdatedOnly) {
+                current.checking.add(uuid);
+                try {
+                  await getEnv<Env>(self).checkTrajectoryFreshness(uuid);
+                } finally {
+                  current.checking.delete(uuid);
+                }
+              }
+              if (current.cancelled) return;
+              if (
+                self.sessionRevision !== session ||
+                self.variablesRevision !== variables ||
+                self.pathlist.paths.get(uuid) !== path
+              ) {
+                throw new Error("Trajectory changed while checking freshness");
+              }
+              if (path.ui.generating || (outdatedOnly && path.ui.upToDate))
+                continue;
+              current.active.add(uuid);
+              try {
+                await this.generatePath(uuid);
+              } finally {
+                current.active.delete(uuid);
+              }
+            } catch (e) {
+              if (!current.cancelled) errors.push(e);
+            }
+          }
+        };
+        try {
+          const numWorkers = await Commands.getWorkerCount();
+          if (!Number.isSafeInteger(numWorkers) || numWorkers < 1) {
+            throw new Error("Invalid generator worker count");
+          }
+          await Promise.all(
+            Array.from(
+              { length: Math.min(numWorkers, uuidsToGenerate.length) },
+              makeWorker
+            )
+          );
+          if (errors.length > 0) {
+            throw new AggregateError(
+              errors,
+              "Could not generate all trajectories"
+            );
+          }
+        } finally {
+          if (batch === current) {
+            batch = undefined;
+            getEnv<Env>(self).setBatchGenerating(false);
+          }
+          current.finish();
+        }
+        if (!current.cancelled) await genJavaFiles();
+      },
+      async generateAll() {
+        // make sure the currently active path is generated first
+        const uuidsToGenerate: string[] = [self.pathlist.activePathUUID];
+
+        self.pathlist.paths.forEach((pathStore) => {
+          if (pathStore.uuid !== self.pathlist.activePathUUID) {
+            uuidsToGenerate.push(pathStore.uuid);
+          }
+        });
+        await this.generateMultiple(uuidsToGenerate);
+      },
+      async generateAllOutdated() {
+        await this.generateMultiple([...self.pathlist.paths.keys()], true);
+      },
+
+      async generatePath(uuid: string) {
+        const pathStore = self.pathlist.paths.get(uuid);
+        if (pathStore === undefined) {
+          throw new Error("Trajectory no longer exists");
+        }
+        const points = pathStore.params.waypoints;
+        if (points.length < 2) {
+          return;
+        }
+
+        pathStore.params.constraints
+          .filter((constraint) => constraint.enabled)
+          .forEach((constraint) => {
+            if (constraint.issues(points).length > 0) {
+              throw new Error(constraint.issues(points).join(", "));
+            }
+          });
+
+        await getEnv<Env>(self).generateTrajectory(uuid);
+      }
+    };
+  })
+  .views((self) => ({
+    replace(contents: DocumentContents) {
+      const result = self.history.withoutUndo(() =>
+        self.replaceContents(contents)
+      );
+      if (result !== null) throw result.error;
+      self.history.clear();
+    }
   }))
   .actions((self) => ({
-    deserializeChor(ser: Project) {
-      self.name = ser.name;
-      self.variables.deserialize(ser.variables);
-      self.robotConfig.deserialize(ser.config);
-      self.codegen.deserialize(ser.codegen);
-      self.type = ser.type;
-    },
-    setName(name: string) {
-      self.name = name;
-    },
-    setType(type: SampleType) {
-      self.type = type;
-    },
-    setSelectedSidebarItem(item: SelectableItemTypes) {
-      self.history.withoutUndo(() => {
-        self.selectedSidebarItem = item;
-      });
-    },
-    setHoveredSidebarItem(item: SelectableItemTypes | undefined) {
-      self.history.withoutUndo(() => {
-        self.hoveredSidebarItem = item;
-      });
-    },
     afterCreate() {
       self.history = UndoManager.create({}, { targetStore: self });
-    },
-    undo() {
-      if (self.history.canUndo) {
-        self.history.undo();
-      }
-    },
-    redo() {
-      if (self.history.canRedo) {
-        self.history.redo();
-      }
-    },
-    async generateMultiple(uuidsToGenerate: string[]) {
-      const errors: unknown[] = [];
-      const makeWorker = async () => {
-        while (uuidsToGenerate.length > 0) {
-          const uuid = uuidsToGenerate.shift();
-          if (uuid === undefined) return;
-          try {
-            await this.generatePath(uuid);
-          } catch (e) {
-            errors.push(e);
-          }
-        }
-      };
-      const numWorkers = await Commands.getWorkerCount();
-      const workers = Array.from({ length: numWorkers }, makeWorker);
-      await Promise.allSettled(workers);
-      console.error("Collected errors: ", errors);
-      await genJavaFiles();
-    },
-    async generateAll() {
-      // make sure the currently active path is generated first
-      const uuidsToGenerate: string[] = [self.pathlist.activePathUUID];
-
-      self.pathlist.paths.forEach((pathStore) => {
-        if (pathStore.uuid !== self.pathlist.activePathUUID) {
-          uuidsToGenerate.push(pathStore.uuid);
-        }
-      });
-      await this.generateMultiple(uuidsToGenerate);
-    },
-    async generateAllOutdated() {
-      const uuidsToGenerate: string[] = [];
-      self.pathlist.paths.forEach((pathStore) => {
-        if (!pathStore.ui.upToDate) {
-          uuidsToGenerate.push(pathStore.uuid);
-        }
-      });
-      await this.generateMultiple(uuidsToGenerate);
-    },
-
-    async generatePath(uuid: string) {
-      const pathStore = self.pathlist.paths.get(uuid);
-      if (pathStore === undefined) {
-        throw "Path store is undefined";
-      }
-      const points = pathStore.params.waypoints;
-      if (points.length < 2) {
-        return;
-      }
-
-      console.log(pathStore.serialize);
-      pathStore.params.constraints
-        .filter((constraint) => constraint.enabled)
-        .forEach((constraint) => {
-          if (constraint.issues(points).length > 0) {
-            throw constraint.issues(points).join(", ");
-          }
-        });
-
-      pathStore.markers.forEach((m) => {
-        m.from.setTrajectoryTargetIndex(m.from.getTargetIndex());
-      });
-      const handle = pathStore.handle;
-      let unlisten: UnlistenFn = () => {};
-      pathStore.ui.setIterationNumber(0);
-      await listen(`solver-status-${handle}`, async (rawEvent) => {
-        const event: Event<ProgressUpdate> = rawEvent as Event<ProgressUpdate>;
-        // Currently, generation can't be cancelled until the child is spawned,
-        // so we wait for feedback before marking the path as generating.
-        pathStore.ui.setGenerating(true);
-        if (
-          event.payload!.type === "swerveTrajectory" ||
-          event.payload!.type === "differentialTrajectory"
-        ) {
-          const samples = event.payload.update as
-            | WpiHolonomicSample[]
-            | WpiDifferentialSample[];
-          pathStore.ui.setInProgressTrajectory(samples);
-          pathStore.ui.setIterationNumber(
-            pathStore.ui.generationIterationNumber + 1
-          );
-        } else if (event.payload!.type === "diagnosticText") {
-          /**/
-        } else if (event.payload!.type === "intervalCounts") {
-          (event.payload.update as number[]).forEach((c, i) =>
-            pathStore.params.waypoints[i].setIntervals(c)
-          );
-        }
-      })
-        .then((unlistener) => {
-          unlisten = unlistener;
-          return Commands.generate(
-            self.serializeChor(),
-            pathStore.serialize,
-            handle
-          );
-        })
-        .finally(() => {
-          unlisten();
-        })
-        .then(
-          (rust_trajectory) => {
-            const result: Trajectory = rust_trajectory as Trajectory;
-            console.log(result);
-            if (result.trajectory.samples.length == 0) throw "No trajectory";
-            pathStore.processGenerationResult(result);
-          },
-          (e) => {
-            tracing.error("generatePathPost:", e);
-            throw e;
-          }
-        )
-        .finally(() => {
-          // none of the below should trigger autosave
-          pathStore.ui.setGenerating(false);
-        });
+      onPatch(self, (patch) => self.recordPatch(patch.path));
     }
   }))
   .actions((self) => {
@@ -320,11 +486,14 @@ export const DocumentStore = types
         let yMax = -Infinity;
 
         for (const waypoint of waypoints) {
-          xMin = Math.min(xMin, waypoint.x.value);
-          xMax = Math.max(xMax, waypoint.x.value);
-          yMin = Math.min(yMin, waypoint.y.value);
-          yMax = Math.max(yMax, waypoint.y.value);
+          const position = waypoint.pose.val?.translation;
+          if (!position) continue;
+          xMin = Math.min(xMin, position.x);
+          xMax = Math.max(xMax, position.x);
+          yMin = Math.min(yMin, position.y);
+          yMax = Math.max(yMax, position.y);
         }
+        if (!Number.isFinite(xMin)) return;
 
         const x = (xMin + xMax) / 2;
         const y = (yMin + yMax) / 2;

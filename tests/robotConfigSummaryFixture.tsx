@@ -1,19 +1,17 @@
 import { createRoot } from "react-dom/client";
 import { ExpressionProvider } from "../src/document/ExpressionContext";
 import { Commands } from "../src/document/tauriCommands";
-import {
-  createProjectDocument,
-  newProject
-} from "../src/document/ProjectDocumentStore";
-import RobotConfigSummary from "../src/components/config/robotconfig/RobotConfigSummary";
+import { doc as documentStore } from "../src/document/DocumentManager";
+import RobotConfigSummary, {
+  useRobotConfig
+} from "../src/components/config/robotconfig/RobotConfigSummary";
 
-const documentStore = createProjectDocument({
-  project: newProject("Project"),
-  variablesSource: "initial",
-  trajectories: []
-});
 let source = "";
 let pending: (() => void) | undefined;
+
+function Summary() {
+  return <RobotConfigSummary state={useRobotConfig(documentStore)} />;
+}
 
 class MockSocket extends EventTarget {
   static OPEN = 1;
@@ -87,6 +85,7 @@ class MockSocket extends EventTarget {
 export function mountRobotConfigSummary() {
   Reflect.set(window, "WebSocket", MockSocket);
   Commands.expressionServiceUrl = async () => "ws://mock";
+  documentStore.setVariablesSource("initial");
   createRoot(document.getElementById("root")!).render(
     <ExpressionProvider document={documentStore}>
       <button onClick={() => documentStore.setVariablesSource("invalid")}>
@@ -95,7 +94,7 @@ export function mountRobotConfigSummary() {
       <button onClick={() => documentStore.setVariablesSource("updated")}>
         Updated source
       </button>
-      <RobotConfigSummary document={documentStore} />
+      <Summary />
     </ExpressionProvider>
   );
 }
