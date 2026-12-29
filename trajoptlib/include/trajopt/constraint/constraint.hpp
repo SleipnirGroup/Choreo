@@ -16,6 +16,7 @@
 #include "trajopt/constraint/keep_in_polygon_constraint.hpp"
 #include "trajopt/constraint/keep_out_circle_constraint.hpp"
 #include "trajopt/constraint/linear_acceleration_max_magnitude_constraint.hpp"
+#include "trajopt/constraint/linear_velocity_diff_constraint.hpp"
 #include "trajopt/constraint/linear_velocity_direction_constraint.hpp"
 #include "trajopt/constraint/linear_velocity_max_magnitude_constraint.hpp"
 #include "trajopt/constraint/point_at_constraint.hpp"
@@ -47,6 +48,7 @@ using Constraint = std::variant<
     KeepInPolygonConstraint,
     KeepOutCircleConstraint,
     LinearAccelerationMaxMagnitudeConstraint,
+    LinearVelocityDiffConstraint,
     LinearVelocityDirectionConstraint,
     LinearVelocityMaxMagnitudeConstraint,
     PointAtConstraint,
