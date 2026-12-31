@@ -18,6 +18,7 @@ mod traj_file {
         upgrader.add_version_action(up_0_1);
         upgrader.add_version_action(up_1_2);
         upgrader.add_version_action(up_2_3);
+        upgrader.add_version_action(up_3_4);
         // Ensure the new upgrader is added here
         upgrader
     }
@@ -52,6 +53,16 @@ mod traj_file {
 
     fn up_2_3(editor: &mut Editor) -> ChoreoResult<()> {
         clear_generation_result(editor)
+    }
+
+    fn up_3_4(editor: &mut Editor) -> ChoreoResult<()> {
+        // The robot config snapshot is null if the trajectory hasn't been
+        // generated
+        if editor.has_path("trajectory.config.cof") {
+            editor.set_path("trajectory.config.strafeEfficiency", 1.0)
+        } else {
+            Ok(())
+        }
     }
 
     #[cfg(test)]
@@ -177,6 +188,7 @@ mod project_file {
         let mut upgrader = Upgrader::new(PROJECT_SCHEMA_VERSION);
         upgrader.add_version_action(up_0_1);
         upgrader.add_version_action(up_1_2);
+        upgrader.add_version_action(up_2_3);
         upgrader
     }
     // Naming convention: up_[old version]_[new_version]
@@ -190,6 +202,9 @@ mod project_file {
         editor.set_path("codegen.genTrajData", true)?;
         editor.set_path("codegen.useChoreoLib", true)?;
         Ok(())
+    }
+    fn up_2_3(editor: &mut Editor) -> ChoreoResult<()> {
+        editor.set_path_serialize("config.strafeEfficiency", Expr::new("1", 1.0))
     }
 
     #[cfg(test)]
