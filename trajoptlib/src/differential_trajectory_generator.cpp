@@ -261,7 +261,10 @@ DifferentialTrajectoryGenerator::DifferentialTrajectoryGenerator(
 
     for (auto& constraint : path.waypoints.at(wpt_index).waypoint_constraints) {
       std::visit(
-          [&](auto&& arg) { arg.apply(problem, pose_k, v_k, ω_k, a_k, α_k); },
+          [&](auto&& arg) {
+            arg.apply(problem, pose_k, initial_guess.pose(index), v_k, ω_k, a_k,
+                      α_k);
+          },
           constraint);
     }
   }
@@ -283,7 +286,10 @@ DifferentialTrajectoryGenerator::DifferentialTrajectoryGenerator(
       for (auto& constraint :
            path.waypoints.at(sgmt_index + 1).segment_constraints) {
         std::visit(
-            [&](auto&& arg) { arg.apply(problem, pose_k, v_k, ω_k, a_k, α_k); },
+            [&](auto&& arg) {
+              arg.apply(problem, pose_k, initial_guess.pose(index), v_k, ω_k,
+                        a_k, α_k);
+            },
             constraint);
       }
     }

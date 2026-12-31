@@ -5,16 +5,18 @@
 #include <concepts>
 #include <variant>
 
+#include <Eigen/Geometry>
 #include <sleipnir/autodiff/matrix.hpp>
 #include <sleipnir/autodiff/pose2.hpp>
 #include <sleipnir/autodiff/real.hpp>
 #include <sleipnir/optimization/problem.hpp>
 
 #include "trajopt/constraint/angular_velocity_max_magnitude_constraint.hpp"
-#include "trajopt/constraint/keep_in_circle_constraint.hpp"
+#include "trajopt/constraint/keep_in_ellipse_constraint.hpp"
 #include "trajopt/constraint/keep_in_lane_constraint.hpp"
 #include "trajopt/constraint/keep_in_polygon_constraint.hpp"
-#include "trajopt/constraint/keep_out_circle_constraint.hpp"
+#include "trajopt/constraint/keep_out_ellipse_constraint.hpp"
+#include "trajopt/constraint/keep_out_polygon_constraint.hpp"
 #include "trajopt/constraint/linear_acceleration_max_magnitude_constraint.hpp"
 #include "trajopt/constraint/linear_velocity_direction_constraint.hpp"
 #include "trajopt/constraint/linear_velocity_max_magnitude_constraint.hpp"
@@ -28,12 +30,13 @@ namespace trajopt {
 template <typename T>
 concept ConstraintLike = requires(
     T self, slp::Problem<double>& problem, const slp::Pose2<double>& pose,
+    const Eigen::Isometry2d& pose_guess,
     const slp::RealVector<double>& linear_velocity,
     const slp::Real<double>& angular_velocity,
     const slp::RealVector<double>& linear_acceleration,
     const slp::Real<double>& angular_acceleration) {
   {
-    self.apply(problem, pose, linear_velocity, angular_velocity,
+    self.apply(problem, pose, pose_guess, linear_velocity, angular_velocity,
                linear_acceleration, angular_acceleration)
   } -> std::same_as<void>;
 };
@@ -42,10 +45,11 @@ concept ConstraintLike = requires(
 using Constraint = std::variant<
     // clang-format off
     AngularVelocityMaxMagnitudeConstraint,
-    KeepInCircleConstraint,
+    KeepInEllipseConstraint,
     KeepInLaneConstraint,
     KeepInPolygonConstraint,
-    KeepOutCircleConstraint,
+    KeepOutEllipseConstraint,
+    KeepOutPolygonConstraint,
     LinearAccelerationMaxMagnitudeConstraint,
     LinearVelocityDirectionConstraint,
     LinearVelocityMaxMagnitudeConstraint,

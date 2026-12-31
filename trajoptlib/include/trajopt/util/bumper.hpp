@@ -24,6 +24,14 @@ struct TRAJOPT_DLLEXPORT Bumper {
   /// Distance in meters from center to back bumper edge.
   double back;
 
+  /// Returns the center of the bumper's rectangle. This is only the robot's
+  /// origin if the bumper extends equally far in opposite directions.
+  ///
+  /// @return The center of the bumper's rectangle.
+  Eigen::Vector2d center() const {
+    return {(front - back) / 2.0, (left - right) / 2.0};
+  }
+
   /// Returns the bumper's corners in counterclockwise order.
   ///
   /// @return The bumper's corners in counterclockwise order.

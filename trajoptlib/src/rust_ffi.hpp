@@ -58,11 +58,13 @@ class SwerveTrajectoryGenerator {
   void wpt_linear_acceleration_max_magnitude(size_t index, double magnitude);
   void wpt_point_at(size_t index, Translation2d field_point,
                     double heading_tolerance, bool flip);
-  void wpt_keep_in_circle(size_t index, Translation2d center, double radius);
+  void wpt_keep_in_ellipse(size_t index, Pose2d center, double radius_x,
+                           double radius_y);
   void wpt_keep_in_polygon(size_t index, rust::Vec<Translation2d> field_points);
   void wpt_keep_in_lane(size_t index, Translation2d center_line_start,
                         Translation2d center_line_end, double tolerance);
-  void wpt_keep_out_circle(size_t index, Translation2d center, double radius);
+  void wpt_keep_out_ellipse(size_t index, Pose2d center, double radius_x,
+                            double radius_y);
 
   void sgmt_linear_velocity_direction(size_t from_index, size_t to_index,
                                       double angle);
@@ -76,15 +78,15 @@ class SwerveTrajectoryGenerator {
   void sgmt_point_at(size_t from_index, size_t to_index,
                      Translation2d field_point, double heading_tolerance,
                      bool flip);
-  void sgmt_keep_in_circle(size_t from_index, size_t to_index,
-                           Translation2d center, double radius);
+  void sgmt_keep_in_ellipse(size_t from_index, size_t to_index, Pose2d center,
+                            double radius_x, double radius_y);
   void sgmt_keep_in_polygon(size_t from_index, size_t to_index,
                             rust::Vec<Translation2d> field_points);
   void sgmt_keep_in_lane(size_t from_index, size_t to_index,
                          Translation2d center_line_start,
                          Translation2d center_line_end, double tolerance);
-  void sgmt_keep_out_circle(size_t from_index, size_t to_index,
-                            Translation2d center, double radius);
+  void sgmt_keep_out_ellipse(size_t from_index, size_t to_index, Pose2d center,
+                             double radius_x, double radius_y);
 
   /// Adds a callback that will be called on each iteration of the solver.
   ///
@@ -125,11 +127,13 @@ class DifferentialTrajectoryGenerator {
   void wpt_linear_acceleration_max_magnitude(size_t index, double magnitude);
   void wpt_point_at(size_t index, Translation2d field_point,
                     double heading_tolerance, bool flip);
-  void wpt_keep_in_circle(size_t index, Translation2d center, double radius);
+  void wpt_keep_in_ellipse(size_t index, Pose2d center, double radius_x,
+                           double radius_y);
   void wpt_keep_in_polygon(size_t index, rust::Vec<Translation2d> field_points);
   void wpt_keep_in_lane(size_t index, Translation2d center_line_start,
                         Translation2d center_line_end, double tolerance);
-  void wpt_keep_out_circle(size_t index, Translation2d center, double radius);
+  void wpt_keep_out_ellipse(size_t index, Pose2d center, double radius_x,
+                            double radius_y);
 
   void sgmt_linear_velocity_direction(size_t from_index, size_t to_index,
                                       double angle);
@@ -140,15 +144,15 @@ class DifferentialTrajectoryGenerator {
   void sgmt_linear_acceleration_max_magnitude(size_t from_index,
                                               size_t to_index,
                                               double magnitude);
-  void sgmt_keep_in_circle(size_t from_index, size_t to_index,
-                           Translation2d center, double radius);
+  void sgmt_keep_in_ellipse(size_t from_index, size_t to_index, Pose2d center,
+                            double radius_x, double radius_y);
   void sgmt_keep_in_polygon(size_t from_index, size_t to_index,
                             rust::Vec<Translation2d> field_points);
   void sgmt_keep_in_lane(size_t from_index, size_t to_index,
                          Translation2d center_line_start,
                          Translation2d center_line_end, double tolerance);
-  void sgmt_keep_out_circle(size_t from_index, size_t to_index,
-                            Translation2d center, double radius);
+  void sgmt_keep_out_ellipse(size_t from_index, size_t to_index, Pose2d center,
+                             double radius_x, double radius_y);
 
   /// Adds a callback that will be called on each iteration of the solver.
   ///
