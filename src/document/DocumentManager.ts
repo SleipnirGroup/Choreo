@@ -169,6 +169,10 @@ function getConstructors(vars: () => IVariables): EnvConstructors {
           config.differentialTrackWidth,
           "Length"
         ),
+        strafeEfficiency: vars().createExpression(
+          config.strafeEfficiency,
+          "Number"
+        ),
         identifier: crypto.randomUUID()
       });
     },

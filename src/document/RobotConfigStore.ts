@@ -43,7 +43,8 @@ export const EXPR_DEFAULTS: RobotConfig<Expr> = {
   differentialTrackWidth: {
     exp: `${MToIn(DEFAULT_WHEELBASE)} in`,
     val: DEFAULT_WHEELBASE
-  }
+  },
+  strafeEfficiency: { exp: "1", val: 1 }
 };
 
 // When adding new fields, consult
@@ -130,6 +131,7 @@ export const RobotConfigStore = types
     frontLeft: ModuleStore,
     backLeft: ModuleStore,
     differentialTrackWidth: ExpressionStore,
+    strafeEfficiency: ExpressionStore,
     identifier: types.identifier
   })
   .views((self) => {
@@ -152,7 +154,8 @@ export const RobotConfigStore = types
           bumper: self.bumper.serialize,
           frontLeft: self.frontLeft.serialize,
           backLeft: self.backLeft.serialize,
-          differentialTrackWidth: self.differentialTrackWidth.serialize
+          differentialTrackWidth: self.differentialTrackWidth.serialize,
+          strafeEfficiency: self.strafeEfficiency.serialize
         };
       },
       get moduleTranslations(): [
@@ -185,7 +188,8 @@ export const RobotConfigStore = types
           bumper: self.bumper.snapshot,
           frontLeft: self.frontLeft.snapshot,
           backLeft: self.backLeft.snapshot,
-          differentialTrackWidth: self.differentialTrackWidth.value
+          differentialTrackWidth: self.differentialTrackWidth.value,
+          strafeEfficiency: self.strafeEfficiency.value
         };
       }
     };
@@ -204,6 +208,7 @@ export const RobotConfigStore = types
         self.frontLeft.deserialize(config.frontLeft);
         self.backLeft.deserialize(config.backLeft);
         self.differentialTrackWidth.deserialize(config.differentialTrackWidth);
+        self.strafeEfficiency.deserialize(config.strafeEfficiency);
       }
     };
   })

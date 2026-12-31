@@ -56,6 +56,7 @@ export interface RobotConfig<T extends ExprOrNumber> {
   cof: T;
   bumper: Bumper<T>;
   differentialTrackWidth: T;
+  strafeEfficiency: T;
 }
 
 export interface CodeGenConfig {
