@@ -18,8 +18,8 @@ class TRAJOPT_DLLEXPORT LinearVelocityMaxMagnitudeConstraint {
  public:
   /// Constructs a LinearVelocityMaxMagnitudeConstraint.
   ///
-  /// @param max_magnitude The maximum linear velocity magnitude. Must be
-  ///     nonnegative.
+  /// @param max_magnitude The maximum linear velocity magnitude.
+  /// @pre max_magnitude ≥ 0.
   explicit LinearVelocityMaxMagnitudeConstraint(double max_magnitude)
       : m_max_magnitude{max_magnitude} {
     assert(max_magnitude >= 0.0);

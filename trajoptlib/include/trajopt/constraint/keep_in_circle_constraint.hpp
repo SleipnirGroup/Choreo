@@ -24,7 +24,8 @@ class TRAJOPT_DLLEXPORT KeepInCircleConstraint {
   ///
   /// @param robot_point Robot point.
   /// @param center The circle's center.
-  /// @param radius The circle's radius. Must be nonnegative.
+  /// @param radius The circle's radius.
+  /// @pre radius ≥ 0.
   explicit KeepInCircleConstraint(const Eigen::Vector2d& robot_point,
                                   const Eigen::Vector2d& center, double radius)
       : m_robot_point{robot_point}, m_center{center}, m_radius{radius} {
