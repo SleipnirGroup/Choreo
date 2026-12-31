@@ -10,7 +10,7 @@ TrajoptLib is a library for generating time-optimal drivetrain trajectories subj
 * Position and velocity constraints at each waypoint
 * Keep-out circle and polygons
 * Custom physical constraints of robot
-* Custom bumper shape
+* Custom rectangular bumper dimensions
 
 ## Build
 

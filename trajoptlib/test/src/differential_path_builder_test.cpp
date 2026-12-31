@@ -19,7 +19,8 @@ TEST_CASE("DifferentialPathBuilder - Linear initial guess",
           "[DifferentialPathBuilder]") {
   using namespace trajopt;
 
-  trajopt::DifferentialPathBuilder path;
+  trajopt::DifferentialPathBuilder path{
+      {.front = 0.5, .left = 0.5, .right = 0.5, .back = 0.5}};
   path.empty_wpt(0, pose(0.0, 0.0, 0.0));  // at 0
 
   path.sgmt_initial_guess_points(

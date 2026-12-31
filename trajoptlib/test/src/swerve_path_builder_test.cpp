@@ -23,7 +23,8 @@ using Catch::Matchers::WithinAbs;
 TEST_CASE("SwervePathBuilder - Linear initial guess", "[SwervePathBuilder]") {
   using namespace trajopt;
 
-  trajopt::SwervePathBuilder path;
+  trajopt::SwervePathBuilder path{
+      {.front = 0.5, .left = 0.5, .right = 0.5, .back = 0.5}};
   path.empty_wpt(0, pose(0.0, 0.0, 0.0));  // at 0
 
   path.sgmt_initial_guess_points(
@@ -45,7 +46,8 @@ TEST_CASE("SwervePathBuilder - Linear initial guess", "[SwervePathBuilder]") {
 TEST_CASE("SwervePathBuilder - Spline initial guess", "[SwervePathBuilder]") {
   using namespace trajopt;
 
-  trajopt::SwervePathBuilder path;
+  trajopt::SwervePathBuilder path{
+      {.front = 0.5, .left = 0.5, .right = 0.5, .back = 0.5}};
   path.empty_wpt(0, pose(0.0, 0.0, 0.0));  // at 0
 
   path.sgmt_initial_guess_points(

@@ -1,4 +1,4 @@
-use trajoptlib::{Pose2d, SwerveDrivetrain, SwerveTrajectoryGenerator, Translation2d};
+use trajoptlib::{Bumper, Pose2d, SwerveDrivetrain, SwerveTrajectoryGenerator, Translation2d};
 
 fn main() {
     let drivetrain = SwerveDrivetrain {
@@ -23,11 +23,18 @@ fn main() {
         ],
     };
 
-    let mut generator = SwerveTrajectoryGenerator::new();
+    // m
+    let bumper = Bumper {
+        front: 0.65,
+        left: 0.65,
+        right: 0.65,
+        back: 0.65,
+    };
+
+    let mut generator = SwerveTrajectoryGenerator::new(&bumper);
 
     generator.add_callback(|trajectory, handle| println!("{:?}: handle {}", trajectory, handle));
     generator.set_drivetrain(&drivetrain);
-    generator.set_bumpers(0.65, 0.65, 0.65, 0.65);
 
     generator.pose_wpt(
         0,

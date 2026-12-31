@@ -3,7 +3,7 @@
 use std::collections::{HashMap, HashSet};
 
 use trajoptlib::{
-    DifferentialTrajectory, DifferentialTrajectoryGenerator, SwerveTrajectory,
+    Bumper, DifferentialTrajectory, DifferentialTrajectoryGenerator, SwerveTrajectory,
     SwerveTrajectoryGenerator,
 };
 
@@ -24,12 +24,12 @@ use super::intervals::guess_control_interval_counts;
 // Add transformers
 mod callback;
 mod constraints;
-mod drivetrain_and_bumpers;
+mod drivetrain;
 mod interval_count;
 use crate::spec::trajectory::ConstraintScope;
 pub use callback::CallbackSetter;
 pub use constraints::ConstraintSetter;
-pub use drivetrain_and_bumpers::DrivetrainAndBumpersSetter;
+pub use drivetrain::DrivetrainSetter;
 pub use interval_count::IntervalCountSetter;
 
 pub fn set_initial_guess(params: &mut Parameters<f64>) {
@@ -168,8 +168,19 @@ impl TrajectoryFileGenerator {
         self.add_differential_transformer::<T>();
     }
 
+    /// Returns the robot's bumper.
+    fn bumper(&self) -> Bumper {
+        let bumper = self.ctx.project.config.bumper.snapshot();
+        Bumper {
+            front: bumper.front,
+            left: bumper.side,
+            right: bumper.side,
+            back: bumper.back,
+        }
+    }
+
     fn generate_swerve(&self, handle: i64) -> ChoreoResult<SwerveTrajectory> {
-        let mut generator = SwerveTrajectoryGenerator::new();
+        let mut generator = SwerveTrajectoryGenerator::new(&self.bumper());
         let mut feature_set = HashSet::new();
         feature_set.extend(self.ctx.project.generation_features.clone());
         feature_set.insert("".to_string());
@@ -186,7 +197,7 @@ impl TrajectoryFileGenerator {
     }
 
     fn generate_differential(&self, handle: i64) -> ChoreoResult<DifferentialTrajectory> {
-        let mut generator = DifferentialTrajectoryGenerator::new();
+        let mut generator = DifferentialTrajectoryGenerator::new(&self.bumper());
         let mut feature_set = HashSet::new();
         feature_set.extend(self.ctx.project.generation_features.clone());
         feature_set.insert("".to_string());

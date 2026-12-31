@@ -41,23 +41,17 @@ namespace trajopt {
 template <typename Drivetrain, typename Solution>
 class TRAJOPT_DLLEXPORT PathBuilder {
  public:
+  /// Constructs a path builder.
+  ///
+  /// @param bumper The robot's bumper, used when applying keep-in and keep-out
+  ///     constraints.
+  explicit PathBuilder(const Bumper& bumper) : bumper{bumper} {}
+
   /// Sets the Drivetrain object.
   ///
   /// @param drivetrain The drivetrain.
   void set_drivetrain(Drivetrain drivetrain) {
     path.drivetrain = std::move(drivetrain);
-  }
-
-  /// Adds a rectangular bumper to a list used when applying keep-out
-  /// constraints.
-  ///
-  /// @param front Distance in meters from center to front bumper edge.
-  /// @param left Distance in meters from center to left bumper edge.
-  /// @param right Distance in meters from center to right bumper edge.
-  /// @param back Distance in meters from center to back bumper edge.
-  void set_bumpers(double front, double left, double right, double back) {
-    bumpers.emplace_back(
-        Bumper{.front = front, .left = left, .right = right, .back = back});
   }
 
   /// Sets the number of discrete samples for each trajectory segment.
@@ -199,7 +193,7 @@ class TRAJOPT_DLLEXPORT PathBuilder {
 
   /// Applies a keep-in circle constraint to a waypoint.
   ///
-  /// Applies to the robot bumpers.
+  /// Applies to the robot bumper.
   ///
   /// @param index The waypoint's index.
   /// @param center The circle's center.
@@ -207,17 +201,14 @@ class TRAJOPT_DLLEXPORT PathBuilder {
   /// @pre radius ≥ 0.
   void wpt_keep_in_circle(size_t index, const Eigen::Vector2d& center,
                           double radius) {
-    for (const auto& bumper : bumpers) {
-      for (const auto& corner : bumper.corners()) {
-        wpt_constraint(index, KeepInCircleConstraint{corner, center, radius});
-      }
+    for (const auto& corner : bumper.corners()) {
+      wpt_constraint(index, KeepInCircleConstraint{corner, center, radius});
     }
-    wpt_constraint(index, KeepInCircleConstraint{{0.0, 0.0}, center, radius});
   }
 
   /// Applies a keep-in polygon constraint to a waypoint.
   ///
-  /// Applies to the robot bumpers.
+  /// Applies to the robot bumper.
   ///
   /// @param index The waypoint's index.
   /// @param field_points The points defining the keep-in polygon (must wind
@@ -226,11 +217,8 @@ class TRAJOPT_DLLEXPORT PathBuilder {
                            std::span<Eigen::Vector2d> field_points) {
     std::vector<Eigen::Vector2d> polygon{field_points.begin(),
                                          field_points.end()};
-    wpt_constraint(index, KeepInPolygonConstraint{{0.0, 0.0}, polygon});
-    for (const auto& bumper : bumpers) {
-      for (const auto& corner : bumper.corners()) {
-        wpt_constraint(index, KeepInPolygonConstraint{corner, polygon});
-      }
+    for (const auto& corner : bumper.corners()) {
+      wpt_constraint(index, KeepInPolygonConstraint{corner, polygon});
     }
   }
 
@@ -251,7 +239,7 @@ class TRAJOPT_DLLEXPORT PathBuilder {
 
   /// Applies a keep-out circle constraint to a waypoint.
   ///
-  /// Applies to the robot bumpers.
+  /// Applies to the robot bumper.
   ///
   /// @param index The waypoint's index.
   /// @param center The circle's center.
@@ -259,9 +247,7 @@ class TRAJOPT_DLLEXPORT PathBuilder {
   /// @pre radius ≥ 0.
   void wpt_keep_out_circle(size_t index, const Eigen::Vector2d& center,
                            double radius) {
-    for (const auto& bumper : bumpers) {
-      wpt_constraint(index, KeepOutCircleConstraint{bumper, center, radius});
-    }
+    wpt_constraint(index, KeepOutCircleConstraint{bumper, center, radius});
   }
 
   /// Applies a linear velocity direction constraint between two waypoints.
@@ -336,7 +322,7 @@ class TRAJOPT_DLLEXPORT PathBuilder {
 
   /// Applies a keep-in circle constraint between two waypoints.
   ///
-  /// Applies to the robot bumpers.
+  /// Applies to the robot bumper.
   ///
   /// @param from_index The first waypoint's index.
   /// @param to_index The second waypoint's index.
@@ -346,17 +332,15 @@ class TRAJOPT_DLLEXPORT PathBuilder {
   /// @pre radius ≥ 0.
   void sgmt_keep_in_circle(size_t from_index, size_t to_index,
                            const Eigen::Vector2d& center, double radius) {
-    for (const auto& bumper : bumpers) {
-      for (const auto& corner : bumper.corners()) {
-        sgmt_constraint(from_index, to_index,
-                        KeepInCircleConstraint{corner, center, radius});
-      }
+    for (const auto& corner : bumper.corners()) {
+      sgmt_constraint(from_index, to_index,
+                      KeepInCircleConstraint{corner, center, radius});
     }
   }
 
   /// Applies a keep-in polygon constraint between two waypoints.
   ///
-  /// Applies to the robot bumpers.
+  /// Applies to the robot bumper.
   ///
   /// @param from_index The first waypoint's index.
   /// @param to_index The second waypoint's index.
@@ -367,13 +351,9 @@ class TRAJOPT_DLLEXPORT PathBuilder {
                             std::span<Eigen::Vector2d> field_points) {
     std::vector<Eigen::Vector2d> polygon{field_points.begin(),
                                          field_points.end()};
-    sgmt_constraint(from_index, to_index,
-                    KeepInPolygonConstraint{{0.0, 0.0}, polygon});
-    for (const auto& bumper : bumpers) {
-      for (const auto& corner : bumper.corners()) {
-        sgmt_constraint(from_index, to_index,
-                        KeepInPolygonConstraint{corner, polygon});
-      }
+    for (const auto& corner : bumper.corners()) {
+      sgmt_constraint(from_index, to_index,
+                      KeepInPolygonConstraint{corner, polygon});
     }
   }
 
@@ -398,7 +378,7 @@ class TRAJOPT_DLLEXPORT PathBuilder {
 
   /// Applies a keep-out circle constraint between two waypoints.
   ///
-  /// Applies to the robot bumpers.
+  /// Applies to the robot bumper.
   ///
   /// @param from_index The first waypoint's index.
   /// @param to_index The second waypoint's index.
@@ -408,10 +388,8 @@ class TRAJOPT_DLLEXPORT PathBuilder {
   /// @pre radius ≥ 0.
   void sgmt_keep_out_circle(size_t from_index, size_t to_index,
                             const Eigen::Vector2d& center, double radius) {
-    for (const auto& bumper : bumpers) {
-      sgmt_constraint(from_index, to_index,
-                      KeepOutCircleConstraint{bumper, center, radius});
-    }
+    sgmt_constraint(from_index, to_index,
+                    KeepOutCircleConstraint{bumper, center, radius});
   }
 
   /// Adds a callback to retrieve the state of the solver as a Solution.
@@ -454,8 +432,8 @@ class TRAJOPT_DLLEXPORT PathBuilder {
   /// The path.
   Path<Drivetrain, Solution> path;
 
-  /// The list of bumpers.
-  std::vector<Bumper> bumpers;
+  /// The robot's bumper.
+  Bumper bumper;
 
   /// The initial guess points.
   std::vector<std::vector<Eigen::Isometry2d>> initial_guess_points;

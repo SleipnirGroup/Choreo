@@ -6,6 +6,7 @@
 
 #include <sleipnir/optimization/solver/exit_status.hpp>
 #include <trajopt/differential_trajectory_generator.hpp>
+#include <trajopt/util/bumper.hpp>
 
 // DifferentialPathBuilder is used to build paths that are optimized into full
 // trajectories.
@@ -33,9 +34,13 @@ int main() {
       // m
       .trackwidth = 0.6};
 
+  // m
+  trajopt::Bumper bumper{
+      .front = 0.65, .left = 0.65, .right = 0.65, .back = 0.65};
+
   // Example 1: Differential, one meter forward motion profile
   {
-    trajopt::DifferentialPathBuilder path;
+    trajopt::DifferentialPathBuilder path{bumper};
     path.set_drivetrain(differential_drivetrain);
     path.pose_wpt(0, {0.0, 0.0}, 0.0);
     path.pose_wpt(1, {1.0, 0.0}, 0.0);
@@ -52,7 +57,7 @@ int main() {
 
   // Example 2: Differential, basic curve
   {
-    trajopt::DifferentialPathBuilder path;
+    trajopt::DifferentialPathBuilder path{bumper};
     path.set_drivetrain(differential_drivetrain);
     path.pose_wpt(0, {1.0, 1.0}, -std::numbers::pi / 2);
     path.pose_wpt(1, {2.0, 0.0}, 0.0);
@@ -69,7 +74,7 @@ int main() {
 
   // Example 3: Differential, three waypoints
   {
-    trajopt::DifferentialPathBuilder path;
+    trajopt::DifferentialPathBuilder path{bumper};
     path.set_drivetrain(differential_drivetrain);
     path.pose_wpt(0, {0.0, 0.0}, std::numbers::pi / 2);
     path.pose_wpt(1, {1.0, 1.0}, 0.0);
@@ -87,7 +92,7 @@ int main() {
 
   // Example 4: Differential, ending velocity
   {
-    trajopt::DifferentialPathBuilder path;
+    trajopt::DifferentialPathBuilder path{bumper};
     path.set_drivetrain(differential_drivetrain);
     path.pose_wpt(0, {0.0, 0.0}, 0.0);
     path.pose_wpt(1, {0.0, 1.0}, 0.0);
@@ -103,9 +108,8 @@ int main() {
 
   // Example 5: Differential, keep-out circle
   {
-    trajopt::DifferentialPathBuilder path;
+    trajopt::DifferentialPathBuilder path{bumper};
     path.set_drivetrain(differential_drivetrain);
-    path.set_bumpers(0.65, 0.65, 0.65, 0.65);
     path.pose_wpt(0, {0.0, 0.0}, 0.0);
     path.sgmt_keep_out_circle(0, 1, {2.0, 0.8}, 0.2);
     path.pose_wpt(1, {4.0, 0.0}, 0.0);
@@ -122,7 +126,7 @@ int main() {
 
   // Example 6: Approach a pick up station at a certain direction
   {
-    trajopt::DifferentialPathBuilder path;
+    trajopt::DifferentialPathBuilder path{bumper};
     path.set_drivetrain(differential_drivetrain);
 
     // Starting position

@@ -7,11 +7,11 @@ use super::{
     SwerveGenerationTransformer,
 };
 
-pub struct DrivetrainAndBumpersSetter {
+pub struct DrivetrainSetter {
     config: RobotConfig<f64>,
 }
 
-impl SwerveGenerationTransformer for DrivetrainAndBumpersSetter {
+impl SwerveGenerationTransformer for DrivetrainSetter {
     fn initialize(context: &GenerationContext) -> FeatureLockedTransformer<Self> {
         FeatureLockedTransformer::always(Self {
             config: context.project.config.snapshot(),
@@ -32,16 +32,10 @@ impl SwerveGenerationTransformer for DrivetrainAndBumpersSetter {
         };
 
         generator.set_drivetrain(&drivetrain);
-        generator.set_bumpers(
-            config.bumper.front,
-            config.bumper.side,
-            config.bumper.side,
-            config.bumper.back,
-        );
     }
 }
 
-impl DifferentialGenerationTransformer for DrivetrainAndBumpersSetter {
+impl DifferentialGenerationTransformer for DrivetrainSetter {
     fn initialize(context: &GenerationContext) -> FeatureLockedTransformer<Self> {
         FeatureLockedTransformer::always(Self {
             config: context.project.config.snapshot(),
@@ -62,11 +56,5 @@ impl DifferentialGenerationTransformer for DrivetrainAndBumpersSetter {
         };
 
         generator.set_drivetrain(&drivetrain);
-        generator.set_bumpers(
-            config.bumper.front,
-            config.bumper.side,
-            config.bumper.side,
-            config.bumper.back,
-        );
     }
 }

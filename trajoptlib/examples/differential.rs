@@ -1,6 +1,8 @@
 use std::f64;
 
-use trajoptlib::{DifferentialDrivetrain, DifferentialTrajectoryGenerator, Pose2d, Translation2d};
+use trajoptlib::{
+    Bumper, DifferentialDrivetrain, DifferentialTrajectoryGenerator, Pose2d, Translation2d,
+};
 
 fn main() {
     let drivetrain = DifferentialDrivetrain {
@@ -20,11 +22,18 @@ fn main() {
         trackwidth: 0.5588,
     };
 
-    let mut generator = DifferentialTrajectoryGenerator::new();
+    // m
+    let bumper = Bumper {
+        front: 0.65,
+        left: 0.65,
+        right: 0.65,
+        back: 0.65,
+    };
+
+    let mut generator = DifferentialTrajectoryGenerator::new(&bumper);
 
     generator.add_callback(|trajectory, handle| println!("{:?}: handle {}", trajectory, handle));
     generator.set_drivetrain(&drivetrain);
-    generator.set_bumpers(0.65, 0.65, 0.65, 0.65);
 
     generator.pose_wpt(
         0,
