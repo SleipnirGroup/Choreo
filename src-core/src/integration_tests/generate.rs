@@ -22,6 +22,11 @@ mod generate {
         test_generate("differential", "0").await;
     }
 
+    #[tokio::test]
+    async fn test_2_mecanum() {
+        test_generate("mecanum", "2").await;
+    }
+
     async fn test_generate(drive_type: &str, version: &str) {
         let test_dir: PathBuf = temp_dir().join(format!("choreo-test-{version}-{drive_type}"));
         let original_chor: PathBuf =

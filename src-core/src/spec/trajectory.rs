@@ -1,5 +1,5 @@
 use serde::{Deserialize, Serialize};
-use trajoptlib::{DifferentialTrajectorySample, SwerveTrajectorySample};
+use trajoptlib::{DifferentialTrajectorySample, MecanumTrajectorySample, SwerveTrajectorySample};
 
 use crate::spec::project::RobotConfig;
 
@@ -362,6 +362,42 @@ impl From<SwerveTrajectorySample> for Sample {
     }
 }
 
+/// Mecanum samples have the same shape as swerve samples (a force vector per
+/// wheel), so they're stored as [`Sample::Swerve`].
+impl From<&MecanumTrajectorySample> for Sample {
+    fn from(mecanum_sample: &MecanumTrajectorySample) -> Self {
+        Sample::Swerve {
+            t: round(mecanum_sample.timestamp),
+            x: round(mecanum_sample.x),
+            y: round(mecanum_sample.y),
+            vx: round(mecanum_sample.velocity_x),
+            vy: round(mecanum_sample.velocity_y),
+            heading: round(mecanum_sample.heading),
+            omega: round(mecanum_sample.angular_velocity),
+            ax: round(mecanum_sample.acceleration_x),
+            ay: round(mecanum_sample.acceleration_y),
+            alpha: round(mecanum_sample.angular_acceleration),
+            fx: [
+                round(mecanum_sample.wheel_forces_x[0]),
+                round(mecanum_sample.wheel_forces_x[1]),
+                round(mecanum_sample.wheel_forces_x[2]),
+                round(mecanum_sample.wheel_forces_x[3]),
+            ],
+            fy: [
+                round(mecanum_sample.wheel_forces_y[0]),
+                round(mecanum_sample.wheel_forces_y[1]),
+                round(mecanum_sample.wheel_forces_y[2]),
+                round(mecanum_sample.wheel_forces_y[3]),
+            ],
+        }
+    }
+}
+impl From<MecanumTrajectorySample> for Sample {
+    fn from(value: MecanumTrajectorySample) -> Self {
+        Self::from(&value)
+    }
+}
+
 impl From<&DifferentialTrajectorySample> for Sample {
     fn from(differential_sample: &DifferentialTrajectorySample) -> Self {
         Sample::DifferentialDrive {
@@ -394,6 +430,19 @@ pub enum DriveType {
     Swerve,
     /// The variant for [`Sample::DifferentialDrive`].
     Differential,
+    /// A mecanum drive, which produces [`Sample::Swerve`] samples.
+    Mecanum,
+}
+
+impl DriveType {
+    /// The type of samples that a trajectory generated for this drive type
+    /// contains.
+    pub fn sample_type(self) -> DriveType {
+        match self {
+            DriveType::Swerve | DriveType::Mecanum => DriveType::Swerve,
+            DriveType::Differential => DriveType::Differential,
+        }
+    }
 }
 
 /// The parameters used for generating a trajectory.

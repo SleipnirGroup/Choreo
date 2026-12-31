@@ -3,7 +3,7 @@
 use std::sync::OnceLock;
 use std::sync::mpsc::{Receiver, Sender, channel};
 
-use trajoptlib::{DifferentialTrajectory, SwerveTrajectory};
+use trajoptlib::{DifferentialTrajectory, MecanumTrajectory, SwerveTrajectory};
 
 use super::transformers::{
     CallbackSetter, ConstraintSetter, DrivetrainAndBumpersSetter, IntervalCountSetter,
@@ -62,6 +62,16 @@ impl From<DifferentialTrajectory> for LocalProgressUpdate {
         }
     }
 }
+
+impl From<MecanumTrajectory> for LocalProgressUpdate {
+    fn from(trajectory: MecanumTrajectory) -> Self {
+        // Mecanum samples are stored as swerve samples
+        LocalProgressUpdate::SwerveTrajectory {
+            update: trajectory.samples.iter().map(Sample::from).collect(),
+        }
+    }
+}
+
 impl From<Vec<usize>> for LocalProgressUpdate {
     fn from(value: Vec<usize>) -> Self {
         LocalProgressUpdate::IntervalCounts { update: value }

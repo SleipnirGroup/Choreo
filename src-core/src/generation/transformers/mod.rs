@@ -3,12 +3,12 @@
 use std::collections::{HashMap, HashSet};
 
 use trajoptlib::{
-    DifferentialTrajectory, DifferentialTrajectoryGenerator, SwerveTrajectory,
-    SwerveTrajectoryGenerator,
+    DifferentialTrajectory, DifferentialTrajectoryGenerator, MecanumTrajectory,
+    MecanumTrajectoryGenerator, SwerveTrajectory, SwerveTrajectoryGenerator,
 };
 
 use crate::{
-    ChoreoResult, ResultExt,
+    ChoreoError, ChoreoResult, ResultExt,
     generation::{
         generate::{LocalProgressUpdate, PROGRESS_SENDER_LOCK},
         heading::adjust_headings,
@@ -101,6 +101,7 @@ pub(super) struct TrajectoryFileGenerator {
     swerve_transformers: HashMap<String, Vec<Box<dyn InitializedSwerveGenerationTransformer>>>,
     differential_transformers:
         HashMap<String, Vec<Box<dyn InitializedDifferentialGenerationTransformer>>>,
+    mecanum_transformers: HashMap<String, Vec<Box<dyn InitializedMecanumGenerationTransformer>>>,
 }
 
 impl TrajectoryFileGenerator {
@@ -130,6 +131,7 @@ impl TrajectoryFileGenerator {
             original_file: trajectory_file,
             swerve_transformers: HashMap::new(),
             differential_transformers: HashMap::new(),
+            mecanum_transformers: HashMap::new(),
         })
     }
 
@@ -157,15 +159,31 @@ impl TrajectoryFileGenerator {
             .push(transformer);
     }
 
-    /// Add a transformer to the generator that is applied when generating both
-    /// swerve and differential trajectories
+    /// Add a transformer to the generator that is only applied when generating
+    /// a mecanum trajectory
+    pub fn add_mecanum_transformer<T: MecanumGenerationTransformer + 'static>(&mut self) {
+        let featurelocked_transformer = T::initialize(&self.ctx);
+        let feature = featurelocked_transformer.feature;
+        let transformer = Box::new(featurelocked_transformer.inner);
+        self.mecanum_transformers
+            .entry(feature)
+            .or_default()
+            .push(transformer);
+    }
+
+    /// Add a transformer to the generator that is applied when generating
+    /// swerve, differential, and mecanum trajectories
     pub fn add_omni_transformer<
-        T: SwerveGenerationTransformer + DifferentialGenerationTransformer + 'static,
+        T: SwerveGenerationTransformer
+            + DifferentialGenerationTransformer
+            + MecanumGenerationTransformer
+            + 'static,
     >(
         &mut self,
     ) {
         self.add_swerve_transformer::<T>();
         self.add_differential_transformer::<T>();
+        self.add_mecanum_transformer::<T>();
     }
 
     fn generate_swerve(&self, handle: i64) -> ChoreoResult<SwerveTrajectory> {
@@ -193,6 +211,37 @@ impl TrajectoryFileGenerator {
 
         for feature in feature_set.iter() {
             if let Some(transformers) = self.differential_transformers.get(feature) {
+                for transformer in transformers.iter() {
+                    transformer.trans(&mut generator);
+                }
+            }
+        }
+
+        generator.generate(true, handle).map_err(Into::into)
+    }
+
+    fn generate_mecanum(&self, handle: i64) -> ChoreoResult<MecanumTrajectory> {
+        // Each wheel's roller direction comes from the quadrant it sits in, so
+        // a wheel on the robot's x or y axis has no well-defined rollers.
+        let config = self.ctx.project.config.snapshot();
+        if config.front_left.x == 0.0
+            || config.front_left.y == 0.0
+            || config.back_left.x == 0.0
+            || config.back_left.y == 0.0
+        {
+            return Err(ChoreoError::Calculation(
+                "Mecanum wheels can't have an X or Y of 0. Each wheel must sit in one corner of the robot."
+                    .to_string(),
+            ));
+        }
+
+        let mut generator = MecanumTrajectoryGenerator::new();
+        let mut feature_set = HashSet::new();
+        feature_set.extend(self.ctx.project.generation_features.clone());
+        feature_set.insert("".to_string());
+
+        for feature in feature_set.iter() {
+            if let Some(transformers) = self.mecanum_transformers.get(feature) {
                 for transformer in transformers.iter() {
                     transformer.trans(&mut generator);
                 }
@@ -271,7 +320,7 @@ impl TrajectoryFileGenerator {
             snapshot: Some(snapshot),
             params: original_params,
             trajectory: Trajectory {
-                sample_type: Some(self.ctx.project.r#type),
+                sample_type: Some(self.ctx.project.r#type.sample_type()),
                 waypoints: waypoint_times,
                 samples: result.to_vec(),
                 splits,
@@ -291,6 +340,12 @@ impl TrajectoryFileGenerator {
                 .collect(),
             DriveType::Differential => self
                 .generate_differential(self.ctx.handle)?
+                .samples
+                .into_iter()
+                .map(Into::into)
+                .collect(),
+            DriveType::Mecanum => self
+                .generate_mecanum(self.ctx.handle)?
                 .samples
                 .into_iter()
                 .map(Into::into)
@@ -356,6 +411,28 @@ pub(super) trait DifferentialGenerationTransformer:
 
 impl<T: DifferentialGenerationTransformer> InitializedDifferentialGenerationTransformer for T {
     fn trans(&self, generator: &mut DifferentialTrajectoryGenerator) {
+        self.transform(generator);
+    }
+}
+
+/// An object safe variant of the [`MecanumGenerationTransformer`] trait,
+///
+/// Should not be implemented directly, instead implement
+/// [`MecanumGenerationTransformer`]
+pub(super) trait InitializedMecanumGenerationTransformer {
+    fn trans(&self, generator: &mut MecanumTrajectoryGenerator);
+}
+
+/// A trait for objects that can transform a [`MecanumTrajectoryGenerator`]
+pub(super) trait MecanumGenerationTransformer:
+    InitializedMecanumGenerationTransformer + Sized
+{
+    fn initialize(context: &GenerationContext) -> FeatureLockedTransformer<Self>;
+    fn transform(&self, generator: &mut MecanumTrajectoryGenerator);
+}
+
+impl<T: MecanumGenerationTransformer> InitializedMecanumGenerationTransformer for T {
+    fn trans(&self, generator: &mut MecanumTrajectoryGenerator) {
         self.transform(generator);
     }
 }

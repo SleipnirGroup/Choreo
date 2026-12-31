@@ -108,6 +108,10 @@ mod traj_file {
         pub fn test_2_swerve() -> ChoreoResult<()> {
             test_trajectory("2", "swerve")
         }
+        #[test]
+        pub fn test_2_mecanum() -> ChoreoResult<()> {
+            test_trajectory("2", "mecanum")
+        }
 
         #[test]
         pub fn test_3_differential() -> ChoreoResult<()> {
@@ -260,6 +264,10 @@ mod project_file {
         #[test]
         pub fn test_2_swerve() -> ChoreoResult<()> {
             test_project("2", "swerve")
+        }
+        #[test]
+        pub fn test_2_mecanum() -> ChoreoResult<()> {
+            test_project("2", "mecanum")
         }
     }
 }
