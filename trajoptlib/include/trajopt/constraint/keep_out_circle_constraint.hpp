@@ -25,7 +25,8 @@ class TRAJOPT_DLLEXPORT KeepOutCircleConstraint {
   ///
   /// @param bumper The robot's bumper.
   /// @param center The circle's center.
-  /// @param radius The circle's radius. Must be nonnegative.
+  /// @param radius The circle's radius.
+  /// @pre radius ≥ 0.
   explicit KeepOutCircleConstraint(const Bumper& bumper,
                                    const Eigen::Vector2d& center, double radius)
       : m_bumper{bumper}, m_center{center}, m_radius{radius} {

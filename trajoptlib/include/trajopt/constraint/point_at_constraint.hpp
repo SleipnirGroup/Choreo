@@ -24,8 +24,8 @@ class TRAJOPT_DLLEXPORT PointAtConstraint {
   ///
   /// @param field_point Field point.
   /// @param heading_tolerance The allowed robot heading tolerance (radians).
-  ///     Must be nonnegative.
   /// @param flip Whether to point away from the field point.
+  /// @pre heading_tolerance ≥ 0.
   explicit PointAtConstraint(const Eigen::Vector2d& field_point,
                              double heading_tolerance, bool flip = false)
       : m_field_point{field_point},

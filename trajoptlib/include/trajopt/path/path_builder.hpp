@@ -161,6 +161,7 @@ class TRAJOPT_DLLEXPORT PathBuilder {
   ///
   /// @param index The waypoint's index.
   /// @param magnitude The magnitude.
+  /// @pre magnitude ≥ 0.
   void wpt_linear_velocity_max_magnitude(size_t index, double magnitude) {
     wpt_constraint(index, LinearVelocityMaxMagnitudeConstraint{magnitude});
   }
@@ -169,6 +170,7 @@ class TRAJOPT_DLLEXPORT PathBuilder {
   ///
   /// @param index The waypoint's index.
   /// @param magnitude The magnitude.
+  /// @pre magnitude ≥ 0.
   void wpt_angular_velocity_max_magnitude(size_t index, double magnitude) {
     wpt_constraint(index, AngularVelocityMaxMagnitudeConstraint{magnitude});
   }
@@ -177,6 +179,7 @@ class TRAJOPT_DLLEXPORT PathBuilder {
   ///
   /// @param index The waypoint's index.
   /// @param magnitude The magnitude.
+  /// @pre magnitude ≥ 0.
   void wpt_linear_acceleration_max_magnitude(size_t index, double magnitude) {
     wpt_constraint(index, LinearAccelerationMaxMagnitudeConstraint{magnitude});
   }
@@ -187,6 +190,7 @@ class TRAJOPT_DLLEXPORT PathBuilder {
   /// @param field_point The field point to point at.
   /// @param heading_tolerance The heading tolerance.
   /// @param flip Whether to point away from the field point.
+  /// @pre heading_tolerance ≥ 0.
   void wpt_point_at(size_t index, const Eigen::Vector2d& field_point,
                     double heading_tolerance, bool flip) {
     wpt_constraint(index,
@@ -200,6 +204,7 @@ class TRAJOPT_DLLEXPORT PathBuilder {
   /// @param index The waypoint's index.
   /// @param center The circle's center.
   /// @param radius The circle's radius.
+  /// @pre radius ≥ 0.
   void wpt_keep_in_circle(size_t index, const Eigen::Vector2d& center,
                           double radius) {
     for (const auto& bumper : bumpers) {
@@ -251,6 +256,7 @@ class TRAJOPT_DLLEXPORT PathBuilder {
   /// @param index The waypoint's index.
   /// @param center The circle's center.
   /// @param radius The circle's radius.
+  /// @pre radius ≥ 0.
   void wpt_keep_out_circle(size_t index, const Eigen::Vector2d& center,
                            double radius) {
     for (const auto& bumper : bumpers) {
@@ -263,6 +269,7 @@ class TRAJOPT_DLLEXPORT PathBuilder {
   /// @param from_index The first waypoint's index.
   /// @param to_index The second waypoint's index.
   /// @param angle The angle in radians.
+  /// @pre from_index < to_index.
   void sgmt_linear_velocity_direction(size_t from_index, size_t to_index,
                                       double angle) {
     sgmt_constraint(from_index, to_index,
@@ -274,6 +281,8 @@ class TRAJOPT_DLLEXPORT PathBuilder {
   /// @param from_index The first waypoint's index.
   /// @param to_index The second waypoint's index.
   /// @param magnitude The magnitude.
+  /// @pre from_index < to_index.
+  /// @pre magnitude ≥ 0.
   void sgmt_linear_velocity_max_magnitude(size_t from_index, size_t to_index,
                                           double magnitude) {
     sgmt_constraint(from_index, to_index,
@@ -286,6 +295,8 @@ class TRAJOPT_DLLEXPORT PathBuilder {
   /// @param from_index The first waypoint's index.
   /// @param to_index The second waypoint's index.
   /// @param magnitude The magnitude.
+  /// @pre from_index < to_index.
+  /// @pre magnitude ≥ 0.
   void sgmt_angular_velocity_max_magnitude(size_t from_index, size_t to_index,
                                            double magnitude) {
     sgmt_constraint(from_index, to_index,
@@ -298,6 +309,8 @@ class TRAJOPT_DLLEXPORT PathBuilder {
   /// @param from_index The first waypoint's index.
   /// @param to_index The second waypoint's index.
   /// @param magnitude The magnitude.
+  /// @pre from_index < to_index.
+  /// @pre magnitude ≥ 0.
   void sgmt_linear_acceleration_max_magnitude(size_t from_index,
                                               size_t to_index,
                                               double magnitude) {
@@ -312,6 +325,8 @@ class TRAJOPT_DLLEXPORT PathBuilder {
   /// @param field_point The field point to point at.
   /// @param heading_tolerance The heading tolerance.
   /// @param flip Whether to point away from the field point.
+  /// @pre from_index < to_index.
+  /// @pre heading_tolerance ≥ 0.
   void sgmt_point_at(size_t from_index, size_t to_index,
                      const Eigen::Vector2d& field_point,
                      double heading_tolerance, bool flip) {
@@ -327,6 +342,8 @@ class TRAJOPT_DLLEXPORT PathBuilder {
   /// @param to_index The second waypoint's index.
   /// @param center The circle's center.
   /// @param radius The circle's radius.
+  /// @pre from_index < to_index.
+  /// @pre radius ≥ 0.
   void sgmt_keep_in_circle(size_t from_index, size_t to_index,
                            const Eigen::Vector2d& center, double radius) {
     for (const auto& bumper : bumpers) {
@@ -345,6 +362,7 @@ class TRAJOPT_DLLEXPORT PathBuilder {
   /// @param to_index The second waypoint's index.
   /// @param field_points The points defining the keep-in polygon (must wind
   ///     counterclockwise).
+  /// @pre from_index < to_index.
   void sgmt_keep_in_polygon(size_t from_index, size_t to_index,
                             std::span<Eigen::Vector2d> field_points) {
     std::vector<Eigen::Vector2d> polygon{field_points.begin(),
@@ -368,6 +386,7 @@ class TRAJOPT_DLLEXPORT PathBuilder {
   /// @param center_line_start The center line's start point.
   /// @param center_line_end The center line's end point.
   /// @param tolerance The distance from the center line to each lane edge.
+  /// @pre from_index < to_index.
   void sgmt_keep_in_lane(size_t from_index, size_t to_index,
                          const Eigen::Vector2d& center_line_start,
                          const Eigen::Vector2d& center_line_end,
@@ -385,6 +404,8 @@ class TRAJOPT_DLLEXPORT PathBuilder {
   /// @param to_index The second waypoint's index.
   /// @param center The circle's center.
   /// @param radius The circle's radius.
+  /// @pre from_index < to_index.
+  /// @pre radius ≥ 0.
   void sgmt_keep_out_circle(size_t from_index, size_t to_index,
                             const Eigen::Vector2d& center, double radius) {
     for (const auto& bumper : bumpers) {
@@ -456,6 +477,7 @@ class TRAJOPT_DLLEXPORT PathBuilder {
   /// @param from_index The first waypoint's index.
   /// @param to_index The second waypoint's index.
   /// @param constraint The constraint.
+  /// @pre from_index < to_index.
   void sgmt_constraint(size_t from_index, size_t to_index,
                        const Constraint& constraint) {
     assert(from_index < to_index);

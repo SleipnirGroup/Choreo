@@ -18,8 +18,8 @@ class TRAJOPT_DLLEXPORT AngularVelocityMaxMagnitudeConstraint {
  public:
   /// Constructs an AngularVelocityMaxMagnitudeConstraint.
   ///
-  /// @param max_magnitude The maximum angular velocity magnitude. Must be
-  ///     nonnegative.
+  /// @param max_magnitude The maximum angular velocity magnitude.
+  /// @pre max_magnitude ≥ 0.
   explicit AngularVelocityMaxMagnitudeConstraint(double max_magnitude)
       : m_max_magnitude{max_magnitude} {
     assert(max_magnitude >= 0.0);
