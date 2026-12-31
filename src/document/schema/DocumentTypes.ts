@@ -142,7 +142,7 @@ export interface ChoreoPath<T extends ExprOrNumber> {
   targetDt: T;
 }
 
-export type SampleType = "Swerve" | "Differential";
+export type SampleType = "Swerve" | "Differential" | "Mecanum";
 export interface Output {
   config: RobotConfig<number> | null;
   sampleType: SampleType | undefined;

@@ -62,7 +62,8 @@ function itemType(
 }
 export const ISampleType = types.enumeration<SampleType>([
   "Swerve",
-  "Differential"
+  "Differential",
+  "Mecanum"
 ]);
 
 // When adding new fields, consult
