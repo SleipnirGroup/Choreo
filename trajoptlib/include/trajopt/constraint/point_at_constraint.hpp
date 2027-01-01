@@ -48,24 +48,24 @@ class TRAJOPT_DLLEXPORT PointAtConstraint {
       [[maybe_unused]] const slp::Real<double>& angular_velocity,
       [[maybe_unused]] const slp::RealVector<double>& linear_acceleration,
       [[maybe_unused]] const slp::Real<double>& angular_acceleration) {
-    // dx,dy = desired heading
-    // ux,uy = unit vector of desired heading
-    // hx,hy = heading
-    // dot = dot product of ux,uy and hx,hy
+    //         field point
+    //             /|
+    //            / |
+    //       ‖d‖ /  | p_y
+    //          /   |
+    //         /θ   |
+    //  robot *-----*---> heading
+    //          p_x
     //
-    // constrain dot to cos(1.0), which is colinear
-    // and cos(theta_tolerance)
-    auto dx = m_field_point.x() - pose.translation()[0];
-    auto dy = m_field_point.y() - pose.translation()[1];
-    auto dot = pose.rotation().cos() * dx + pose.rotation().sin() * dy;
+    // p_x = ‖d‖cosθ
+    auto d = m_field_point - pose.translation();
+    auto p = pose.rotation().inverse() * d;
     if (!m_flip) {
-      // dot close to 1 * hypot (point toward)
-      problem.subject_to(dot >=
-                         std::cos(m_heading_tolerance) * slp::hypot(dx, dy));
+      // Point toward. θ is within tolerance of 0 if p_x ≥ ‖d‖cos(tol).
+      problem.subject_to(p[0] >= d.norm() * std::cos(m_heading_tolerance));
     } else {
-      // dot close to -1 * hypot (point away)
-      problem.subject_to(dot <=
-                         -std::cos(m_heading_tolerance) * slp::hypot(dx, dy));
+      // Point away. θ is within tolerance of π if p_x ≤ −‖d‖cos(tol).
+      problem.subject_to(p[0] <= -d.norm() * std::cos(m_heading_tolerance));
     }
   }
 
