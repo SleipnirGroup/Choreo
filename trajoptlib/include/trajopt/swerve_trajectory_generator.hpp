@@ -18,6 +18,7 @@
 
 #include "trajopt/path/path.hpp"
 #include "trajopt/path/path_builder.hpp"
+#include "trajopt/util/initial_guess.hpp"
 #include "trajopt/util/symbol_exports.hpp"
 
 namespace trajopt {
@@ -252,7 +253,7 @@ class TRAJOPT_DLLEXPORT SwerveTrajectoryGenerator {
 
   slp::Problem<double> problem;
 
-  void apply_initial_guess(const SwerveSolution& solution);
+  void apply_initial_guess(const InitialGuess& initial_guess);
 
   SwerveSolution construct_swerve_solution();
 };
