@@ -119,15 +119,6 @@ SwerveTrajectoryGenerator::SwerveTrajectoryGenerator(
     problem.subject_to(slp::bounds(0, dt, 3));
   }
 
-  double min_width = INFINITY;
-  for (size_t i = 0; i < path.drivetrain.modules.size(); ++i) {
-    auto mod_a = path.drivetrain.modules.at(i);
-    size_t mod_b_idx = i == 0 ? path.drivetrain.modules.size() - 1 : i - 1;
-    auto mod_b = path.drivetrain.modules.at(mod_b_idx);
-    min_width = std::min(
-        min_width, std::hypot(mod_a.x() - mod_b.x(), mod_a.y() - mod_b.y()));
-  }
-
   constexpr int num_wheels = 4;
 
   // Minimize total time
