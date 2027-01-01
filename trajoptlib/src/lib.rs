@@ -27,6 +27,19 @@ mod ffi {
     }
 
     #[derive(Debug, Deserialize, Serialize, Clone)]
+    /// A rectangular bumper in the robot's frame.
+    struct Bumper {
+        /// Distance from center to front bumper edge (m).
+        front: f64,
+        /// Distance from center to left bumper edge (m).
+        left: f64,
+        /// Distance from center to right bumper edge (m).
+        right: f64,
+        /// Distance from center to back bumper edge (m).
+        back: f64,
+    }
+
+    #[derive(Debug, Deserialize, Serialize, Clone)]
     /// A swerve drivetrain physical model.
     struct SwerveDrivetrain {
         /// The mass of the robot (kg).
@@ -143,17 +156,10 @@ mod ffi {
 
         type SwerveTrajectoryGenerator;
 
-        fn swerve_trajectory_generator_new() -> UniquePtr<SwerveTrajectoryGenerator>;
+        fn swerve_trajectory_generator_new(bumper: &Bumper)
+        -> UniquePtr<SwerveTrajectoryGenerator>;
 
         fn set_drivetrain(self: Pin<&mut SwerveTrajectoryGenerator>, drivetrain: &SwerveDrivetrain);
-
-        fn set_bumpers(
-            self: Pin<&mut SwerveTrajectoryGenerator>,
-            front: f64,
-            left: f64,
-            right: f64,
-            back: f64,
-        );
 
         fn set_control_interval_counts(
             self: Pin<&mut SwerveTrajectoryGenerator>,
@@ -330,19 +336,13 @@ mod ffi {
 
         type DifferentialTrajectoryGenerator;
 
-        fn differential_trajectory_generator_new() -> UniquePtr<DifferentialTrajectoryGenerator>;
+        fn differential_trajectory_generator_new(
+            bumper: &Bumper,
+        ) -> UniquePtr<DifferentialTrajectoryGenerator>;
 
         fn set_drivetrain(
             self: Pin<&mut DifferentialTrajectoryGenerator>,
             drivetrain: &DifferentialDrivetrain,
-        );
-
-        fn set_bumpers(
-            self: Pin<&mut DifferentialTrajectoryGenerator>,
-            front: f64,
-            left: f64,
-            right: f64,
-            back: f64,
         );
 
         fn set_control_interval_counts(
@@ -525,17 +525,14 @@ pub struct SwerveTrajectoryGenerator {
     generator: cxx::UniquePtr<crate::ffi::SwerveTrajectoryGenerator>,
 }
 
-impl Default for SwerveTrajectoryGenerator {
-    fn default() -> Self {
-        Self::new()
-    }
-}
-
 impl SwerveTrajectoryGenerator {
     /// Constructs a new swerve trajectory optimization problem.
-    pub fn new() -> SwerveTrajectoryGenerator {
+    ///
+    /// * `bumper` - The robot's bumper, used when applying keep-in and keep-out
+    ///   constraints.
+    pub fn new(bumper: &crate::ffi::Bumper) -> SwerveTrajectoryGenerator {
         SwerveTrajectoryGenerator {
-            generator: crate::ffi::swerve_trajectory_generator_new(),
+            generator: crate::ffi::swerve_trajectory_generator_new(bumper),
         }
     }
 
@@ -544,23 +541,6 @@ impl SwerveTrajectoryGenerator {
     /// * `drivetrain` - The drivetrain.
     pub fn set_drivetrain(&mut self, drivetrain: &crate::ffi::SwerveDrivetrain) {
         crate::ffi::SwerveTrajectoryGenerator::set_drivetrain(self.generator.pin_mut(), drivetrain);
-    }
-
-    /// Adds a rectangular bumper to a list used when applying
-    /// keep-out constraints.
-    ///
-    /// * `front` - Distance in meters from center to front bumper edge.
-    /// * `left` - Distance in meters from center to left bumper edge.
-    /// * `right` - Distance in meters from center to right bumper edge.
-    /// * `back` - Distance in meters from center to back bumper edge.
-    pub fn set_bumpers(&mut self, front: f64, left: f64, right: f64, back: f64) {
-        crate::ffi::SwerveTrajectoryGenerator::set_bumpers(
-            self.generator.pin_mut(),
-            front,
-            left,
-            right,
-            back,
-        );
     }
 
     /// Sets the number of discrete samples for each trajectory segment.
@@ -715,7 +695,7 @@ impl SwerveTrajectoryGenerator {
 
     /// Applies a keep-in circle constraint to a waypoint.
     ///
-    /// Applies to the robot bumpers.
+    /// Applies to the robot bumper.
     ///
     /// * `index` - The waypoint's index.
     /// * `center` - The circle's center.
@@ -731,7 +711,7 @@ impl SwerveTrajectoryGenerator {
 
     /// Applies a keep-in polygon constraint to a waypoint.
     ///
-    /// Applies to the robot bumpers.
+    /// Applies to the robot bumper.
     ///
     /// * `index` - The waypoint's index.
     /// * `field_points` - The points defining the keep-in polygon (must wind
@@ -770,7 +750,7 @@ impl SwerveTrajectoryGenerator {
 
     /// Applies a keep-out circle constraint to a waypoint.
     ///
-    /// Applies to the robot bumpers.
+    /// Applies to the robot bumper.
     ///
     /// * `index` - The waypoint's index.
     /// * `center` - The circle's center.
@@ -892,7 +872,7 @@ impl SwerveTrajectoryGenerator {
 
     /// Applies a keep-in circle constraint between two waypoints.
     ///
-    /// Applies to the robot bumpers.
+    /// Applies to the robot bumper.
     ///
     /// * `from_index` - The first waypoint's index.
     /// * `to_index` - The second waypoint's index.
@@ -916,7 +896,7 @@ impl SwerveTrajectoryGenerator {
 
     /// Applies a keep-in polygon constraint between two waypoints.
     ///
-    /// Applies to the robot bumpers.
+    /// Applies to the robot bumper.
     ///
     /// * `from_index` - The first waypoint's index.
     /// * `to_index` - The second waypoint's index.
@@ -966,7 +946,7 @@ impl SwerveTrajectoryGenerator {
 
     /// Applies a keep-out circle constraint between two waypoints.
     ///
-    /// Applies to the robot bumpers.
+    /// Applies to the robot bumper.
     ///
     /// * `from_index` - The first waypoint's index.
     /// * `to_index` - The second waypoint's index.
@@ -1033,17 +1013,14 @@ pub struct DifferentialTrajectoryGenerator {
     generator: cxx::UniquePtr<crate::ffi::DifferentialTrajectoryGenerator>,
 }
 
-impl Default for DifferentialTrajectoryGenerator {
-    fn default() -> Self {
-        Self::new()
-    }
-}
-
 impl DifferentialTrajectoryGenerator {
     /// Constructs a new differential trajectory optimization problem.
-    pub fn new() -> DifferentialTrajectoryGenerator {
+    ///
+    /// * `bumper` - The robot's bumper, used when applying keep-in and keep-out
+    ///   constraints.
+    pub fn new(bumper: &crate::ffi::Bumper) -> DifferentialTrajectoryGenerator {
         DifferentialTrajectoryGenerator {
-            generator: crate::ffi::differential_trajectory_generator_new(),
+            generator: crate::ffi::differential_trajectory_generator_new(bumper),
         }
     }
 
@@ -1054,23 +1031,6 @@ impl DifferentialTrajectoryGenerator {
         crate::ffi::DifferentialTrajectoryGenerator::set_drivetrain(
             self.generator.pin_mut(),
             drivetrain,
-        );
-    }
-
-    /// Adds a rectangular bumper to a list used when applying
-    /// keep-out constraints.
-    ///
-    /// * `front` - Distance in meters from center to front bumper edge.
-    /// * `left` - Distance in meters from center to left bumper edge.
-    /// * `right` - Distance in meters from center to right bumper edge.
-    /// * `back` - Distance in meters from center to back bumper edge.
-    pub fn set_bumpers(&mut self, front: f64, left: f64, right: f64, back: f64) {
-        crate::ffi::DifferentialTrajectoryGenerator::set_bumpers(
-            self.generator.pin_mut(),
-            front,
-            left,
-            right,
-            back,
         );
     }
 
@@ -1230,7 +1190,7 @@ impl DifferentialTrajectoryGenerator {
 
     /// Applies a keep-in circle constraint to a waypoint.
     ///
-    /// Applies to the robot bumpers.
+    /// Applies to the robot bumper.
     ///
     /// * `index` - The waypoint's index.
     /// * `center` - The circle's center.
@@ -1246,7 +1206,7 @@ impl DifferentialTrajectoryGenerator {
 
     /// Applies a keep-in polygon constraint to a waypoint.
     ///
-    /// Applies to the robot bumpers.
+    /// Applies to the robot bumper.
     ///
     /// * `index` - The waypoint's index.
     /// * `field_points` - The points defining the keep-in polygon (must wind
@@ -1285,7 +1245,7 @@ impl DifferentialTrajectoryGenerator {
 
     /// Applies a keep-out circle constraint to a waypoint.
     ///
-    /// Applies to the robot bumpers.
+    /// Applies to the robot bumper.
     ///
     /// * `index` - The waypoint's index.
     /// * `center` - The circle's center.
@@ -1382,7 +1342,7 @@ impl DifferentialTrajectoryGenerator {
 
     /// Applies a keep-in circle constraint between two waypoints.
     ///
-    /// Applies to the robot bumpers.
+    /// Applies to the robot bumper.
     ///
     /// * `from_index` - The first waypoint's index.
     /// * `to_index` - The second waypoint's index.
@@ -1406,7 +1366,7 @@ impl DifferentialTrajectoryGenerator {
 
     /// Applies a keep-in polygon constraint between two waypoints.
     ///
-    /// Applies to the robot bumpers.
+    /// Applies to the robot bumper.
     ///
     /// * `from_index` - The first waypoint's index.
     /// * `to_index` - The second waypoint's index.
@@ -1456,7 +1416,7 @@ impl DifferentialTrajectoryGenerator {
 
     /// Applies a keep-out circle constraint between two waypoints.
     ///
-    /// Applies to the robot bumpers.
+    /// Applies to the robot bumper.
     ///
     /// * `from_index` - The first waypoint's index.
     /// * `to_index` - The second waypoint's index.
@@ -1528,6 +1488,7 @@ pub fn cancel_all() {
 }
 
 use error::TrajoptError;
+pub use ffi::Bumper;
 pub use ffi::DifferentialDrivetrain;
 pub use ffi::DifferentialTrajectory;
 pub use ffi::DifferentialTrajectorySample;

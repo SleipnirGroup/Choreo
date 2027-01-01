@@ -6,7 +6,7 @@ use std::sync::mpsc::{Receiver, Sender, channel};
 use trajoptlib::{DifferentialTrajectory, SwerveTrajectory};
 
 use super::transformers::{
-    CallbackSetter, ConstraintSetter, DrivetrainAndBumpersSetter, IntervalCountSetter,
+    CallbackSetter, ConstraintSetter, DrivetrainSetter, IntervalCountSetter,
     TrajectoryFileGenerator,
 };
 use crate::ChoreoResult;
@@ -86,7 +86,7 @@ pub fn generate(
 ) -> ChoreoResult<TrajectoryFile> {
     let mut generator = TrajectoryFileGenerator::new(chor, trajectory_file, handle)?;
     generator.add_omni_transformer::<IntervalCountSetter>();
-    generator.add_omni_transformer::<DrivetrainAndBumpersSetter>();
+    generator.add_omni_transformer::<DrivetrainSetter>();
     generator.add_omni_transformer::<ConstraintSetter>();
     generator.add_omni_transformer::<CallbackSetter>();
 

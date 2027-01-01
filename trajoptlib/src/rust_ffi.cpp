@@ -20,6 +20,10 @@
 
 namespace trajopt::rsffi {
 
+SwerveTrajectoryGenerator::SwerveTrajectoryGenerator(const Bumper& bumper)
+    : path_builder{trajopt::Bumper{bumper.front, bumper.left, bumper.right,
+                                   bumper.back}} {}
+
 void SwerveTrajectoryGenerator::set_drivetrain(
     const SwerveDrivetrain& drivetrain) {
   std::vector<Eigen::Vector2d> cpp_modules;
@@ -31,11 +35,6 @@ void SwerveTrajectoryGenerator::set_drivetrain(
       drivetrain.mass, drivetrain.moi, drivetrain.wheel_radius,
       drivetrain.wheel_max_angular_velocity, drivetrain.wheel_max_torque,
       drivetrain.wheel_cof, std::move(cpp_modules)});
-}
-
-void SwerveTrajectoryGenerator::set_bumpers(double front, double left,
-                                            double right, double back) {
-  path_builder.set_bumpers(front, left, right, back);
 }
 
 void SwerveTrajectoryGenerator::set_control_interval_counts(
@@ -260,9 +259,15 @@ SwerveTrajectory SwerveTrajectoryGenerator::generate(bool diagnostics,
   }
 }
 
-std::unique_ptr<SwerveTrajectoryGenerator> swerve_trajectory_generator_new() {
-  return std::make_unique<SwerveTrajectoryGenerator>();
+std::unique_ptr<SwerveTrajectoryGenerator> swerve_trajectory_generator_new(
+    const Bumper& bumper) {
+  return std::make_unique<SwerveTrajectoryGenerator>(bumper);
 }
+
+DifferentialTrajectoryGenerator::DifferentialTrajectoryGenerator(
+    const Bumper& bumper)
+    : path_builder{trajopt::Bumper{bumper.front, bumper.left, bumper.right,
+                                   bumper.back}} {}
 
 void DifferentialTrajectoryGenerator::set_drivetrain(
     const DifferentialDrivetrain& drivetrain) {
@@ -270,11 +275,6 @@ void DifferentialTrajectoryGenerator::set_drivetrain(
       drivetrain.mass, drivetrain.moi, drivetrain.wheel_radius,
       drivetrain.wheel_max_angular_velocity, drivetrain.wheel_max_torque,
       drivetrain.wheel_cof, drivetrain.trackwidth});
-}
-
-void DifferentialTrajectoryGenerator::set_bumpers(double front, double left,
-                                                  double right, double back) {
-  path_builder.set_bumpers(front, left, right, back);
 }
 
 void DifferentialTrajectoryGenerator::set_control_interval_counts(
@@ -475,8 +475,8 @@ DifferentialTrajectory DifferentialTrajectoryGenerator::generate(
 }
 
 std::unique_ptr<DifferentialTrajectoryGenerator>
-differential_trajectory_generator_new() {
-  return std::make_unique<DifferentialTrajectoryGenerator>();
+differential_trajectory_generator_new(const Bumper& bumper) {
+  return std::make_unique<DifferentialTrajectoryGenerator>(bumper);
 }
 
 void cancel_all() {

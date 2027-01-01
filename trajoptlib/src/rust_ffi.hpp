@@ -34,15 +34,15 @@ struct SwerveTrajectory;
 struct DifferentialTrajectory;
 struct Pose2d;
 struct Translation2d;
+struct Bumper;
 struct SwerveDrivetrain;
 struct DifferentialDrivetrain;
 
 class SwerveTrajectoryGenerator {
  public:
-  SwerveTrajectoryGenerator() = default;
+  explicit SwerveTrajectoryGenerator(const Bumper& bumper);
 
   void set_drivetrain(const SwerveDrivetrain& drivetrain);
-  void set_bumpers(double front, double left, double right, double back);
   void set_control_interval_counts(const rust::Vec<size_t> counts);
   void sgmt_initial_guess_points(size_t from_index,
                                  const rust::Vec<Pose2d>& guess_points);
@@ -107,10 +107,9 @@ class SwerveTrajectoryGenerator {
 
 class DifferentialTrajectoryGenerator {
  public:
-  DifferentialTrajectoryGenerator() = default;
+  explicit DifferentialTrajectoryGenerator(const Bumper& bumper);
 
   void set_drivetrain(const DifferentialDrivetrain& drivetrain);
-  void set_bumpers(double front, double left, double right, double back);
   void set_control_interval_counts(const rust::Vec<size_t> counts);
   void sgmt_initial_guess_points(size_t from_index,
                                  const rust::Vec<Pose2d>& guess_points);
@@ -173,10 +172,11 @@ class DifferentialTrajectoryGenerator {
   trajopt::DifferentialPathBuilder path_builder;
 };
 
-std::unique_ptr<SwerveTrajectoryGenerator> swerve_trajectory_generator_new();
+std::unique_ptr<SwerveTrajectoryGenerator> swerve_trajectory_generator_new(
+    const Bumper& bumper);
 
 std::unique_ptr<DifferentialTrajectoryGenerator>
-differential_trajectory_generator_new();
+differential_trajectory_generator_new(const Bumper& bumper);
 
 void cancel_all();
 
