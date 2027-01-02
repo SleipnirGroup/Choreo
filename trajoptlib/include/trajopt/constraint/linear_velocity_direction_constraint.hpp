@@ -14,13 +14,14 @@
 
 namespace trajopt {
 
-/// Linear velocity direction equality constraint.
+/// Linear velocity direction constraint.
 class TRAJOPT_DLLEXPORT LinearVelocityDirectionConstraint {
  public:
   /// Constructs a LinearVelocityDirectionConstraint.
   ///
   /// @param angle The angle in radians.
-  explicit LinearVelocityDirectionConstraint(double angle) : m_angle{angle} {}
+  explicit LinearVelocityDirectionConstraint(double angle)
+      : m_direction{std::cos(angle), std::sin(angle)} {}
 
   /// Applies this constraint to the given problem.
   ///
@@ -39,16 +40,17 @@ class TRAJOPT_DLLEXPORT LinearVelocityDirectionConstraint {
       [[maybe_unused]] const slp::Real<double>& angular_acceleration) {
     // <v_x, v_y> and <u_x, u_y> must be parallel
     //
-    //   (v ⋅ u)/‖v‖ = 1
-    //   v ⋅ u = ‖v‖
-    //   (v ⋅ u)² = ‖v‖²
-    auto dot = linear_velocity.dot(slp::RealVector<double>{
-        Eigen::Vector2d{std::cos(m_angle), std::sin(m_angle)}});
-    problem.subject_to(dot * dot == linear_velocity.squared_norm());
+    //   v × u = 0
+    problem.subject_to(slp::cross(linear_velocity, m_direction) == 0);
+
+    // <v_x, v_y> and <u_x, u_y> must point in the same direction
+    //
+    //   v ⋅ u ≥ 0
+    problem.subject_to(linear_velocity.dot(m_direction) >= 0);
   }
 
  private:
-  double m_angle;
+  Eigen::Vector2d m_direction;
 };
 
 }  // namespace trajopt
