@@ -35,8 +35,7 @@ class TRAJOPT_DLLEXPORT TranslationEqualityConstraint {
       [[maybe_unused]] const slp::Real<double>& angular_velocity,
       [[maybe_unused]] const slp::RealVector<double>& linear_acceleration,
       [[maybe_unused]] const slp::Real<double>& angular_acceleration) {
-    problem.subject_to(pose.translation() ==
-                       slp::RealVector<double>{m_translation});
+    problem.subject_to(pose.translation() == m_translation);
   }
 
  private:
