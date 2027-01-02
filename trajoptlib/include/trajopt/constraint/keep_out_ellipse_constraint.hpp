@@ -3,6 +3,7 @@
 #pragma once
 
 #include <cassert>
+#include <optional>
 
 #include <Eigen/Core>
 #include <Eigen/Geometry>
@@ -42,6 +43,8 @@ class TRAJOPT_DLLEXPORT KeepOutEllipseConstraint {
   /// @param problem The optimization problem.
   /// @param pose The robot's pose.
   /// @param pose_guess The initial guess for the robot's pose.
+  /// @param next_pose The robot's pose at the next sample, or std::nullopt if
+  ///     the constraint is only being applied at one sample.
   /// @param linear_velocity The robot's linear velocity.
   /// @param angular_velocity The robot's angular velocity.
   /// @param linear_acceleration The robot's linear acceleration.
@@ -49,6 +52,7 @@ class TRAJOPT_DLLEXPORT KeepOutEllipseConstraint {
   void apply(
       slp::Problem<double>& problem, const slp::Pose2<double>& pose,
       const Eigen::Isometry2d& pose_guess,
+      const std::optional<slp::Pose2<double>>& next_pose,
       [[maybe_unused]] const slp::RealVector<double>& linear_velocity,
       [[maybe_unused]] const slp::Real<double>& angular_velocity,
       [[maybe_unused]] const slp::RealVector<double>& linear_acceleration,
@@ -56,8 +60,8 @@ class TRAJOPT_DLLEXPORT KeepOutEllipseConstraint {
     // A circle extends the same distance in every direction
     if (m_radii.x() == m_radii.y()) {
       detail::keep_bumper_outside_shape(
-          problem, m_bumper, pose, pose_guess, m_center.translation(),
-          [&](const auto&) { return m_radii.x(); });
+          problem, m_bumper, pose, pose_guess, next_pose,
+          m_center.translation(), [&](const auto&) { return m_radii.x(); });
       return;
     }
 
@@ -69,7 +73,7 @@ class TRAJOPT_DLLEXPORT KeepOutEllipseConstraint {
     //   = maxᵤ (diag(radii) Rᵀn)·u
     //   = |diag(radii) Rᵀn|₂
     detail::keep_bumper_outside_shape(
-        problem, m_bumper, pose, pose_guess, m_center.translation(),
+        problem, m_bumper, pose, pose_guess, next_pose, m_center.translation(),
         [&](const auto& n) {
           return (m_radii.asDiagonal() * m_center.linear().transpose() * n)
               .norm();

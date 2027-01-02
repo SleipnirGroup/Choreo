@@ -91,25 +91,6 @@ pub fn guess_control_interval_count(
                     }
                 });
 
-            // anti-tunneling used to find ceiling value of dt
-            let mut min_width = f64::INFINITY;
-            let translations = config.module_translations();
-            for idx in 0..translations.len() {
-                let mod_a = translations
-                    .get(idx)
-                    .expect("Module expected when finding minimum width.");
-                let mod_b_idx = if idx == 0 {
-                    translations.len() - 1
-                } else {
-                    idx - 1
-                };
-                let mod_b = translations
-                    .get(mod_b_idx)
-                    .expect("Module expected when finding minimum width.");
-                min_width = min_width.min(mod_a.x - mod_b.x).hypot(mod_a.y - mod_b.y);
-            }
-            let dt_ceiling = min_width / (config.wheel_max_velocity() * config.radius);
-            let dt = dt_ceiling.min(params.target_dt);
             let linear_time =
                 calculate_trapezoidal_time(distance, max_linear_vel, max_linear_accel);
             let angular_time = calculate_trapezoidal_time(dtheta, max_ang_vel, max_ang_accel);
@@ -117,8 +98,11 @@ pub fn guess_control_interval_count(
                 "ang time: {angular_time}, dtheta: {dtheta}, maxAngVel: {max_ang_vel}, maxAngAccel: {max_ang_accel}"
             );
             let total_time = linear_time + angular_time;
-            tracing::debug!("dt estimate: {dt} - total time estimate: {total_time}");
-            (total_time / dt).ceil() as usize
+            tracing::debug!(
+                "dt estimate: {} - total time estimate: {total_time}",
+                params.target_dt
+            );
+            (total_time / params.target_dt).ceil() as usize
         }
     }
 }

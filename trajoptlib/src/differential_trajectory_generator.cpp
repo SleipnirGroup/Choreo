@@ -10,6 +10,7 @@
 #include <cstddef>
 #include <expected>
 #include <numeric>
+#include <optional>
 #include <ranges>
 #include <utility>
 #include <variant>
@@ -262,8 +263,8 @@ DifferentialTrajectoryGenerator::DifferentialTrajectoryGenerator(
     for (auto& constraint : path.waypoints.at(wpt_index).waypoint_constraints) {
       std::visit(
           [&](auto&& arg) {
-            arg.apply(problem, pose_k, initial_guess.pose(index), v_k, ω_k, a_k,
-                      α_k);
+            arg.apply(problem, pose_k, initial_guess.pose(index), std::nullopt,
+                      v_k, ω_k, a_k, α_k);
           },
           constraint);
     }
@@ -277,6 +278,9 @@ DifferentialTrajectoryGenerator::DifferentialTrajectoryGenerator(
       slp::Pose2<double> pose_k{
           slp::RealVector<double>{{x.at(index)}, {y.at(index)}},
           slp::Rotation2{θ.at(index)}};
+      slp::Pose2<double> pose_k_1{
+          slp::RealVector<double>{{x.at(index + 1)}, {y.at(index + 1)}},
+          slp::Rotation2{θ.at(index + 1)}};
       auto ω_k = (vr.at(index) - vl.at(index)) / path.drivetrain.trackwidth;
       auto [v_k, a_k] =
           chassis_to_field_motion(pose_k.rotation(), vl.at(index), vr.at(index),
@@ -287,8 +291,8 @@ DifferentialTrajectoryGenerator::DifferentialTrajectoryGenerator(
            path.waypoints.at(sgmt_index + 1).segment_constraints) {
         std::visit(
             [&](auto&& arg) {
-              arg.apply(problem, pose_k, initial_guess.pose(index), v_k, ω_k,
-                        a_k, α_k);
+              arg.apply(problem, pose_k, initial_guess.pose(index), pose_k_1,
+                        v_k, ω_k, a_k, α_k);
             },
             constraint);
       }
