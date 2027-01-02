@@ -3,6 +3,7 @@
 #pragma once
 
 #include <concepts>
+#include <optional>
 #include <variant>
 
 #include <Eigen/Geometry>
@@ -31,13 +32,14 @@ template <typename T>
 concept ConstraintLike = requires(
     T self, slp::Problem<double>& problem, const slp::Pose2<double>& pose,
     const Eigen::Isometry2d& pose_guess,
+    const std::optional<slp::Pose2<double>>& next_pose,
     const slp::RealVector<double>& linear_velocity,
     const slp::Real<double>& angular_velocity,
     const slp::RealVector<double>& linear_acceleration,
     const slp::Real<double>& angular_acceleration) {
   {
-    self.apply(problem, pose, pose_guess, linear_velocity, angular_velocity,
-               linear_acceleration, angular_acceleration)
+    self.apply(problem, pose, pose_guess, next_pose, linear_velocity,
+               angular_velocity, linear_acceleration, angular_acceleration)
   } -> std::same_as<void>;
 };
 

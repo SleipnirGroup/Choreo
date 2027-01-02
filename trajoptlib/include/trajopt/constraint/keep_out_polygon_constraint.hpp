@@ -6,6 +6,7 @@
 #include <cassert>
 #include <limits>
 #include <numeric>
+#include <optional>
 #include <utility>
 #include <vector>
 
@@ -46,6 +47,8 @@ class TRAJOPT_DLLEXPORT KeepOutPolygonConstraint {
   /// @param problem The optimization problem.
   /// @param pose The robot's pose.
   /// @param pose_guess The initial guess for the robot's pose.
+  /// @param next_pose The robot's pose at the next sample, or std::nullopt if
+  ///     the constraint is only being applied at one sample.
   /// @param linear_velocity The robot's linear velocity.
   /// @param angular_velocity The robot's angular velocity.
   /// @param linear_acceleration The robot's linear acceleration.
@@ -53,6 +56,7 @@ class TRAJOPT_DLLEXPORT KeepOutPolygonConstraint {
   void apply(
       slp::Problem<double>& problem, const slp::Pose2<double>& pose,
       const Eigen::Isometry2d& pose_guess,
+      const std::optional<slp::Pose2<double>>& next_pose,
       [[maybe_unused]] const slp::RealVector<double>& linear_velocity,
       [[maybe_unused]] const slp::Real<double>& angular_velocity,
       [[maybe_unused]] const slp::RealVector<double>& linear_acceleration,
@@ -80,8 +84,8 @@ class TRAJOPT_DLLEXPORT KeepOutPolygonConstraint {
       return max_distance;
     };
 
-    detail::keep_bumper_outside_shape(problem, m_bumper, pose, pose_guess, c,
-                                      extent);
+    detail::keep_bumper_outside_shape(problem, m_bumper, pose, pose_guess,
+                                      next_pose, c, extent);
   }
 
  private:

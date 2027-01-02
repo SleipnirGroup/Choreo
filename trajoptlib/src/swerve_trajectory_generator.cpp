@@ -10,6 +10,7 @@
 #include <cstddef>
 #include <expected>
 #include <numeric>
+#include <optional>
 #include <ranges>
 #include <variant>
 #include <vector>
@@ -261,8 +262,8 @@ SwerveTrajectoryGenerator::SwerveTrajectoryGenerator(
     for (auto& constraint : path.waypoints.at(wpt_index).waypoint_constraints) {
       std::visit(
           [&](auto&& arg) {
-            arg.apply(problem, pose_k, initial_guess.pose(index), v_k, ω_k, a_k,
-                      α_k);
+            arg.apply(problem, pose_k, initial_guess.pose(index), std::nullopt,
+                      v_k, ω_k, a_k, α_k);
           },
           constraint);
     }
@@ -275,6 +276,9 @@ SwerveTrajectoryGenerator::SwerveTrajectoryGenerator(
     for (size_t index = start_index; index < end_index; ++index) {
       slp::Pose2<double> pose_k{
           slp::RealVector<double>{{x.at(index)}, {y.at(index)}}, θ.at(index)};
+      slp::Pose2<double> pose_k_1{
+          slp::RealVector<double>{{x.at(index + 1)}, {y.at(index + 1)}},
+          θ.at(index + 1)};
       slp::RealVector<double> v_k{{vx.at(index)}, {vy.at(index)}};
       auto ω_k = ω.at(index);
       slp::RealVector<double> a_k{{ax.at(index)}, {ay.at(index)}};
@@ -284,8 +288,8 @@ SwerveTrajectoryGenerator::SwerveTrajectoryGenerator(
            path.waypoints.at(sgmt_index + 1).segment_constraints) {
         std::visit(
             [&](auto&& arg) {
-              arg.apply(problem, pose_k, initial_guess.pose(index), v_k, ω_k,
-                        a_k, α_k);
+              arg.apply(problem, pose_k, initial_guess.pose(index), pose_k_1,
+                        v_k, ω_k, a_k, α_k);
             },
             constraint);
       }
