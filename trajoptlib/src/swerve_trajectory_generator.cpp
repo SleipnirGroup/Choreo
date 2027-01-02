@@ -195,7 +195,7 @@ SwerveTrajectoryGenerator::SwerveTrajectoryGenerator(
     for (size_t module_index = 0; module_index < path.drivetrain.modules.size();
          ++module_index) {
       const auto& translation = path.drivetrain.modules.at(module_index);
-      auto r = θ_k * slp::RealVector<double>{translation};
+      auto r = θ_k * translation;
       slp::RealVector<double> F{{Fx.at(index).at(module_index)},
                                 {Fy.at(index).at(module_index)}};
 
