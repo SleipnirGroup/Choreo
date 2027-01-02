@@ -221,11 +221,12 @@ mod ffi {
             flip: bool,
         );
 
-        fn wpt_keep_in_circle(
+        fn wpt_keep_in_ellipse(
             self: Pin<&mut SwerveTrajectoryGenerator>,
             index: usize,
-            center: Translation2d,
-            radius: f64,
+            center: Pose2d,
+            radius_x: f64,
+            radius_y: f64,
         );
 
         fn wpt_keep_in_polygon(
@@ -242,11 +243,12 @@ mod ffi {
             tolerance: f64,
         );
 
-        fn wpt_keep_out_circle(
+        fn wpt_keep_out_ellipse(
             self: Pin<&mut SwerveTrajectoryGenerator>,
             index: usize,
-            center: Translation2d,
-            radius: f64,
+            center: Pose2d,
+            radius_x: f64,
+            radius_y: f64,
         );
 
         // Constraints with segment scope
@@ -288,12 +290,13 @@ mod ffi {
             flip: bool,
         );
 
-        fn sgmt_keep_in_circle(
+        fn sgmt_keep_in_ellipse(
             self: Pin<&mut SwerveTrajectoryGenerator>,
             from_index: usize,
             to_index: usize,
-            center: Translation2d,
-            radius: f64,
+            center: Pose2d,
+            radius_x: f64,
+            radius_y: f64,
         );
 
         fn sgmt_keep_in_polygon(
@@ -313,12 +316,13 @@ mod ffi {
             tolerance: f64,
         );
 
-        fn sgmt_keep_out_circle(
+        fn sgmt_keep_out_ellipse(
             self: Pin<&mut SwerveTrajectoryGenerator>,
             from_index: usize,
             to_index: usize,
-            center: Translation2d,
-            radius: f64,
+            center: Pose2d,
+            radius_x: f64,
+            radius_y: f64,
         );
 
         // Trajectory generator functions
@@ -409,11 +413,12 @@ mod ffi {
             flip: bool,
         );
 
-        fn wpt_keep_in_circle(
+        fn wpt_keep_in_ellipse(
             self: Pin<&mut DifferentialTrajectoryGenerator>,
             index: usize,
-            center: Translation2d,
-            radius: f64,
+            center: Pose2d,
+            radius_x: f64,
+            radius_y: f64,
         );
 
         fn wpt_keep_in_polygon(
@@ -430,11 +435,12 @@ mod ffi {
             tolerance: f64,
         );
 
-        fn wpt_keep_out_circle(
+        fn wpt_keep_out_ellipse(
             self: Pin<&mut DifferentialTrajectoryGenerator>,
             index: usize,
-            center: Translation2d,
-            radius: f64,
+            center: Pose2d,
+            radius_x: f64,
+            radius_y: f64,
         );
 
         // Constraints with waypoint scope
@@ -467,12 +473,13 @@ mod ffi {
             magnitude: f64,
         );
 
-        fn sgmt_keep_in_circle(
+        fn sgmt_keep_in_ellipse(
             self: Pin<&mut DifferentialTrajectoryGenerator>,
             from_index: usize,
             to_index: usize,
-            center: Translation2d,
-            radius: f64,
+            center: Pose2d,
+            radius_x: f64,
+            radius_y: f64,
         );
 
         fn sgmt_keep_in_polygon(
@@ -492,12 +499,13 @@ mod ffi {
             tolerance: f64,
         );
 
-        fn sgmt_keep_out_circle(
+        fn sgmt_keep_out_ellipse(
             self: Pin<&mut DifferentialTrajectoryGenerator>,
             from_index: usize,
             to_index: usize,
-            center: Translation2d,
-            radius: f64,
+            center: Pose2d,
+            radius_x: f64,
+            radius_y: f64,
         );
 
         // Trajectory generator
@@ -693,19 +701,30 @@ impl SwerveTrajectoryGenerator {
         )
     }
 
-    /// Applies a keep-in circle constraint to a waypoint.
+    /// Applies a keep-in ellipse constraint to a waypoint.
     ///
     /// Applies to the robot bumper.
     ///
     /// * `index` - The waypoint's index.
-    /// * `center` - The circle's center.
-    /// * `radius` - The circle's radius.
-    pub fn wpt_keep_in_circle(&mut self, index: usize, center: Translation2d, radius: f64) {
-        crate::ffi::SwerveTrajectoryGenerator::wpt_keep_in_circle(
+    /// * `center` - The ellipse's center pose. Its semi-axes are along the
+    ///   pose's x and y axes.
+    /// * `radius_x` - The ellipse's semi-axis length along the pose's x axis.
+    ///   Must be positive.
+    /// * `radius_y` - The ellipse's semi-axis length along the pose's y axis.
+    ///   Must be positive.
+    pub fn wpt_keep_in_ellipse(
+        &mut self,
+        index: usize,
+        center: Pose2d,
+        radius_x: f64,
+        radius_y: f64,
+    ) {
+        crate::ffi::SwerveTrajectoryGenerator::wpt_keep_in_ellipse(
             self.generator.pin_mut(),
             index,
             center,
-            radius,
+            radius_x,
+            radius_y,
         )
     }
 
@@ -748,19 +767,30 @@ impl SwerveTrajectoryGenerator {
         );
     }
 
-    /// Applies a keep-out circle constraint to a waypoint.
+    /// Applies a keep-out ellipse constraint to a waypoint.
     ///
     /// Applies to the robot bumper.
     ///
     /// * `index` - The waypoint's index.
-    /// * `center` - The circle's center.
-    /// * `radius` - The circle's radius.
-    pub fn wpt_keep_out_circle(&mut self, index: usize, center: Translation2d, radius: f64) {
-        crate::ffi::SwerveTrajectoryGenerator::wpt_keep_out_circle(
+    /// * `center` - The ellipse's center pose. Its semi-axes are along the
+    ///   pose's x and y axes.
+    /// * `radius_x` - The ellipse's semi-axis length along the pose's x axis.
+    ///   Must be positive.
+    /// * `radius_y` - The ellipse's semi-axis length along the pose's y axis.
+    ///   Must be positive.
+    pub fn wpt_keep_out_ellipse(
+        &mut self,
+        index: usize,
+        center: Pose2d,
+        radius_x: f64,
+        radius_y: f64,
+    ) {
+        crate::ffi::SwerveTrajectoryGenerator::wpt_keep_out_ellipse(
             self.generator.pin_mut(),
             index,
             center,
-            radius,
+            radius_x,
+            radius_y,
         )
     }
 
@@ -870,27 +900,33 @@ impl SwerveTrajectoryGenerator {
         )
     }
 
-    /// Applies a keep-in circle constraint between two waypoints.
+    /// Applies a keep-in ellipse constraint between two waypoints.
     ///
     /// Applies to the robot bumper.
     ///
     /// * `from_index` - The first waypoint's index.
     /// * `to_index` - The second waypoint's index.
-    /// * `center` - The circle's center.
-    /// * `radius` - The circle's radius.
-    pub fn sgmt_keep_in_circle(
+    /// * `center` - The ellipse's center pose. Its semi-axes are along the
+    ///   pose's x and y axes.
+    /// * `radius_x` - The ellipse's semi-axis length along the pose's x axis.
+    ///   Must be positive.
+    /// * `radius_y` - The ellipse's semi-axis length along the pose's y axis.
+    ///   Must be positive.
+    pub fn sgmt_keep_in_ellipse(
         &mut self,
         from_index: usize,
         to_index: usize,
-        center: Translation2d,
-        radius: f64,
+        center: Pose2d,
+        radius_x: f64,
+        radius_y: f64,
     ) {
-        crate::ffi::SwerveTrajectoryGenerator::sgmt_keep_in_circle(
+        crate::ffi::SwerveTrajectoryGenerator::sgmt_keep_in_ellipse(
             self.generator.pin_mut(),
             from_index,
             to_index,
             center,
-            radius,
+            radius_x,
+            radius_y,
         )
     }
 
@@ -944,27 +980,33 @@ impl SwerveTrajectoryGenerator {
         )
     }
 
-    /// Applies a keep-out circle constraint between two waypoints.
+    /// Applies a keep-out ellipse constraint between two waypoints.
     ///
     /// Applies to the robot bumper.
     ///
     /// * `from_index` - The first waypoint's index.
     /// * `to_index` - The second waypoint's index.
-    /// * `center` - The circle's center.
-    /// * `radius` - The circle's radius.
-    pub fn sgmt_keep_out_circle(
+    /// * `center` - The ellipse's center pose. Its semi-axes are along the
+    ///   pose's x and y axes.
+    /// * `radius_x` - The ellipse's semi-axis length along the pose's x axis.
+    ///   Must be positive.
+    /// * `radius_y` - The ellipse's semi-axis length along the pose's y axis.
+    ///   Must be positive.
+    pub fn sgmt_keep_out_ellipse(
         &mut self,
         from_index: usize,
         to_index: usize,
-        center: Translation2d,
-        radius: f64,
+        center: Pose2d,
+        radius_x: f64,
+        radius_y: f64,
     ) {
-        crate::ffi::SwerveTrajectoryGenerator::sgmt_keep_out_circle(
+        crate::ffi::SwerveTrajectoryGenerator::sgmt_keep_out_ellipse(
             self.generator.pin_mut(),
             from_index,
             to_index,
             center,
-            radius,
+            radius_x,
+            radius_y,
         );
     }
 
@@ -1188,19 +1230,30 @@ impl DifferentialTrajectoryGenerator {
         )
     }
 
-    /// Applies a keep-in circle constraint to a waypoint.
+    /// Applies a keep-in ellipse constraint to a waypoint.
     ///
     /// Applies to the robot bumper.
     ///
     /// * `index` - The waypoint's index.
-    /// * `center` - The circle's center.
-    /// * `radius` - The circle's radius.
-    pub fn wpt_keep_in_circle(&mut self, index: usize, center: Translation2d, radius: f64) {
-        crate::ffi::DifferentialTrajectoryGenerator::wpt_keep_in_circle(
+    /// * `center` - The ellipse's center pose. Its semi-axes are along the
+    ///   pose's x and y axes.
+    /// * `radius_x` - The ellipse's semi-axis length along the pose's x axis.
+    ///   Must be positive.
+    /// * `radius_y` - The ellipse's semi-axis length along the pose's y axis.
+    ///   Must be positive.
+    pub fn wpt_keep_in_ellipse(
+        &mut self,
+        index: usize,
+        center: Pose2d,
+        radius_x: f64,
+        radius_y: f64,
+    ) {
+        crate::ffi::DifferentialTrajectoryGenerator::wpt_keep_in_ellipse(
             self.generator.pin_mut(),
             index,
             center,
-            radius,
+            radius_x,
+            radius_y,
         )
     }
 
@@ -1243,19 +1296,30 @@ impl DifferentialTrajectoryGenerator {
         );
     }
 
-    /// Applies a keep-out circle constraint to a waypoint.
+    /// Applies a keep-out ellipse constraint to a waypoint.
     ///
     /// Applies to the robot bumper.
     ///
     /// * `index` - The waypoint's index.
-    /// * `center` - The circle's center.
-    /// * `radius` - The circle's radius.
-    pub fn wpt_keep_out_circle(&mut self, index: usize, center: Translation2d, radius: f64) {
-        crate::ffi::DifferentialTrajectoryGenerator::wpt_keep_out_circle(
+    /// * `center` - The ellipse's center pose. Its semi-axes are along the
+    ///   pose's x and y axes.
+    /// * `radius_x` - The ellipse's semi-axis length along the pose's x axis.
+    ///   Must be positive.
+    /// * `radius_y` - The ellipse's semi-axis length along the pose's y axis.
+    ///   Must be positive.
+    pub fn wpt_keep_out_ellipse(
+        &mut self,
+        index: usize,
+        center: Pose2d,
+        radius_x: f64,
+        radius_y: f64,
+    ) {
+        crate::ffi::DifferentialTrajectoryGenerator::wpt_keep_out_ellipse(
             self.generator.pin_mut(),
             index,
             center,
-            radius,
+            radius_x,
+            radius_y,
         )
     }
 
@@ -1340,27 +1404,33 @@ impl DifferentialTrajectoryGenerator {
         );
     }
 
-    /// Applies a keep-in circle constraint between two waypoints.
+    /// Applies a keep-in ellipse constraint between two waypoints.
     ///
     /// Applies to the robot bumper.
     ///
     /// * `from_index` - The first waypoint's index.
     /// * `to_index` - The second waypoint's index.
-    /// * `center` - The circle's center.
-    /// * `radius` - The circle's radius.
-    pub fn sgmt_keep_in_circle(
+    /// * `center` - The ellipse's center pose. Its semi-axes are along the
+    ///   pose's x and y axes.
+    /// * `radius_x` - The ellipse's semi-axis length along the pose's x axis.
+    ///   Must be positive.
+    /// * `radius_y` - The ellipse's semi-axis length along the pose's y axis.
+    ///   Must be positive.
+    pub fn sgmt_keep_in_ellipse(
         &mut self,
         from_index: usize,
         to_index: usize,
-        center: Translation2d,
-        radius: f64,
+        center: Pose2d,
+        radius_x: f64,
+        radius_y: f64,
     ) {
-        crate::ffi::DifferentialTrajectoryGenerator::sgmt_keep_in_circle(
+        crate::ffi::DifferentialTrajectoryGenerator::sgmt_keep_in_ellipse(
             self.generator.pin_mut(),
             from_index,
             to_index,
             center,
-            radius,
+            radius_x,
+            radius_y,
         )
     }
 
@@ -1414,27 +1484,33 @@ impl DifferentialTrajectoryGenerator {
         )
     }
 
-    /// Applies a keep-out circle constraint between two waypoints.
+    /// Applies a keep-out ellipse constraint between two waypoints.
     ///
     /// Applies to the robot bumper.
     ///
     /// * `from_index` - The first waypoint's index.
     /// * `to_index` - The second waypoint's index.
-    /// * `center` - The circle's center.
-    /// * `radius` - The circle's radius.
-    pub fn sgmt_keep_out_circle(
+    /// * `center` - The ellipse's center pose. Its semi-axes are along the
+    ///   pose's x and y axes.
+    /// * `radius_x` - The ellipse's semi-axis length along the pose's x axis.
+    ///   Must be positive.
+    /// * `radius_y` - The ellipse's semi-axis length along the pose's y axis.
+    ///   Must be positive.
+    pub fn sgmt_keep_out_ellipse(
         &mut self,
         from_index: usize,
         to_index: usize,
-        center: Translation2d,
-        radius: f64,
+        center: Pose2d,
+        radius_x: f64,
+        radius_y: f64,
     ) {
-        crate::ffi::DifferentialTrajectoryGenerator::sgmt_keep_out_circle(
+        crate::ffi::DifferentialTrajectoryGenerator::sgmt_keep_out_ellipse(
             self.generator.pin_mut(),
             from_index,
             to_index,
             center,
-            radius,
+            radius_x,
+            radius_y,
         );
     }
 

@@ -4,7 +4,7 @@ use super::{
     DifferentialGenerationTransformer, FeatureLockedTransformer, GenerationContext,
     SwerveGenerationTransformer,
 };
-use trajoptlib::Translation2d;
+use trajoptlib::{Pose2d, Translation2d};
 
 fn fix_scope(idx: usize, removed_idxs: &[usize]) -> usize {
     let mut to_subtract: usize = 0;
@@ -133,8 +133,16 @@ impl SwerveGenerationTransformer for ConstraintSetter {
                     }
                 }
                 ConstraintData::KeepInCircle { x, y, r } => match to_opt {
-                    None => generator.wpt_keep_in_circle(from, Translation2d { x, y }, r),
-                    Some(to) => generator.sgmt_keep_in_circle(from, to, Translation2d { x, y }, r),
+                    None => {
+                        generator.wpt_keep_in_ellipse(from, Pose2d { x, y, heading: 0.0 }, r, r)
+                    }
+                    Some(to) => generator.sgmt_keep_in_ellipse(
+                        from,
+                        to,
+                        Pose2d { x, y, heading: 0.0 },
+                        r,
+                        r,
+                    ),
                 },
                 ConstraintData::KeepInRectangle { x, y, w, h } => {
                     let field_points = vec![
@@ -169,8 +177,16 @@ impl SwerveGenerationTransformer for ConstraintSetter {
                     }
                 }
                 ConstraintData::KeepOutCircle { x, y, r } => match to_opt {
-                    None => generator.wpt_keep_out_circle(from, Translation2d { x, y }, r),
-                    Some(to) => generator.sgmt_keep_out_circle(from, to, Translation2d { x, y }, r),
+                    None => {
+                        generator.wpt_keep_out_ellipse(from, Pose2d { x, y, heading: 0.0 }, r, r)
+                    }
+                    Some(to) => generator.sgmt_keep_out_ellipse(
+                        from,
+                        to,
+                        Pose2d { x, y, heading: 0.0 },
+                        r,
+                        r,
+                    ),
                 },
             };
         }
@@ -216,8 +232,16 @@ impl DifferentialGenerationTransformer for ConstraintSetter {
                     }
                 }
                 ConstraintData::KeepInCircle { x, y, r } => match to_opt {
-                    None => generator.wpt_keep_in_circle(from, Translation2d { x, y }, r),
-                    Some(to) => generator.sgmt_keep_in_circle(from, to, Translation2d { x, y }, r),
+                    None => {
+                        generator.wpt_keep_in_ellipse(from, Pose2d { x, y, heading: 0.0 }, r, r)
+                    }
+                    Some(to) => generator.sgmt_keep_in_ellipse(
+                        from,
+                        to,
+                        Pose2d { x, y, heading: 0.0 },
+                        r,
+                        r,
+                    ),
                 },
                 ConstraintData::KeepInRectangle { x, y, w, h } => {
                     let field_points = vec![
@@ -252,8 +276,16 @@ impl DifferentialGenerationTransformer for ConstraintSetter {
                     }
                 }
                 ConstraintData::KeepOutCircle { x, y, r } => match to_opt {
-                    None => generator.wpt_keep_out_circle(from, Translation2d { x, y }, r),
-                    Some(to) => generator.sgmt_keep_out_circle(from, to, Translation2d { x, y }, r),
+                    None => {
+                        generator.wpt_keep_out_ellipse(from, Pose2d { x, y, heading: 0.0 }, r, r)
+                    }
+                    Some(to) => generator.sgmt_keep_out_ellipse(
+                        from,
+                        to,
+                        Pose2d { x, y, heading: 0.0 },
+                        r,
+                        r,
+                    ),
                 },
             };
         }

@@ -16,10 +16,11 @@
 
 #include "trajopt/constraint/angular_velocity_max_magnitude_constraint.hpp"
 #include "trajopt/constraint/constraint.hpp"
-#include "trajopt/constraint/keep_in_circle_constraint.hpp"
+#include "trajopt/constraint/keep_in_ellipse_constraint.hpp"
 #include "trajopt/constraint/keep_in_lane_constraint.hpp"
 #include "trajopt/constraint/keep_in_polygon_constraint.hpp"
-#include "trajopt/constraint/keep_out_circle_constraint.hpp"
+#include "trajopt/constraint/keep_out_ellipse_constraint.hpp"
+#include "trajopt/constraint/keep_out_polygon_constraint.hpp"
 #include "trajopt/constraint/linear_acceleration_max_magnitude_constraint.hpp"
 #include "trajopt/constraint/linear_velocity_direction_constraint.hpp"
 #include "trajopt/constraint/linear_velocity_max_magnitude_constraint.hpp"
@@ -192,18 +193,19 @@ class TRAJOPT_DLLEXPORT PathBuilder {
                    PointAtConstraint{field_point, heading_tolerance, flip});
   }
 
-  /// Applies a keep-in circle constraint to a waypoint.
+  /// Applies a keep-in ellipse constraint to a waypoint.
   ///
   /// Applies to the robot bumper.
   ///
   /// @param index The waypoint's index.
-  /// @param center The circle's center.
-  /// @param radius The circle's radius.
-  /// @pre radius ≥ 0.
-  void wpt_keep_in_circle(size_t index, const Eigen::Vector2d& center,
-                          double radius) {
+  /// @param center The ellipse's center pose. Its semi-axes are along the
+  ///     pose's x and y axes.
+  /// @param radii The ellipse's semi-axis lengths along those axes.
+  /// @pre Both radii are positive.
+  void wpt_keep_in_ellipse(size_t index, const Eigen::Isometry2d& center,
+                           const Eigen::Vector2d& radii) {
     for (const auto& corner : bumper.corners()) {
-      wpt_constraint(index, KeepInCircleConstraint{corner, center, radius});
+      wpt_constraint(index, KeepInEllipseConstraint{corner, center, radii});
     }
   }
 
@@ -238,17 +240,33 @@ class TRAJOPT_DLLEXPORT PathBuilder {
                                                center_line_end, tolerance});
   }
 
-  /// Applies a keep-out circle constraint to a waypoint.
+  /// Applies a keep-out ellipse constraint to a waypoint.
   ///
   /// Applies to the robot bumper.
   ///
   /// @param index The waypoint's index.
-  /// @param center The circle's center.
-  /// @param radius The circle's radius.
-  /// @pre radius ≥ 0.
-  void wpt_keep_out_circle(size_t index, const Eigen::Vector2d& center,
-                           double radius) {
-    wpt_constraint(index, KeepOutCircleConstraint{bumper, center, radius});
+  /// @param center The ellipse's center pose. Its semi-axes are along the
+  ///     pose's x and y axes.
+  /// @param radii The ellipse's semi-axis lengths along those axes.
+  /// @pre Both radii are positive.
+  void wpt_keep_out_ellipse(size_t index, const Eigen::Isometry2d& center,
+                            const Eigen::Vector2d& radii) {
+    wpt_constraint(index, KeepOutEllipseConstraint{bumper, center, radii});
+  }
+
+  /// Applies a keep-out polygon constraint to a waypoint.
+  ///
+  /// Applies to the robot bumper.
+  ///
+  /// @param index The waypoint's index.
+  /// @param field_points The polygon's vertices in any order. If the
+  ///     polygon isn't convex, its convex hull is used.
+  /// @pre field_points isn't empty.
+  void wpt_keep_out_polygon(size_t index,
+                            std::span<const Eigen::Vector2d> field_points) {
+    std::vector<Eigen::Vector2d> polygon{field_points.begin(),
+                                         field_points.end()};
+    wpt_constraint(index, KeepOutPolygonConstraint{bumper, polygon});
   }
 
   /// Applies a linear velocity direction constraint between two waypoints.
@@ -321,21 +339,23 @@ class TRAJOPT_DLLEXPORT PathBuilder {
                     PointAtConstraint{field_point, heading_tolerance, flip});
   }
 
-  /// Applies a keep-in circle constraint between two waypoints.
+  /// Applies a keep-in ellipse constraint between two waypoints.
   ///
   /// Applies to the robot bumper.
   ///
   /// @param from_index The first waypoint's index.
   /// @param to_index The second waypoint's index.
-  /// @param center The circle's center.
-  /// @param radius The circle's radius.
+  /// @param center The ellipse's center pose. Its semi-axes are along the
+  ///     pose's x and y axes.
+  /// @param radii The ellipse's semi-axis lengths along those axes.
   /// @pre from_index < to_index.
-  /// @pre radius ≥ 0.
-  void sgmt_keep_in_circle(size_t from_index, size_t to_index,
-                           const Eigen::Vector2d& center, double radius) {
+  /// @pre Both radii are positive.
+  void sgmt_keep_in_ellipse(size_t from_index, size_t to_index,
+                            const Eigen::Isometry2d& center,
+                            const Eigen::Vector2d& radii) {
     for (const auto& corner : bumper.corners()) {
       sgmt_constraint(from_index, to_index,
-                      KeepInCircleConstraint{corner, center, radius});
+                      KeepInEllipseConstraint{corner, center, radii});
     }
   }
 
@@ -377,20 +397,40 @@ class TRAJOPT_DLLEXPORT PathBuilder {
         KeepInLaneConstraint{center_line_start, center_line_end, tolerance});
   }
 
-  /// Applies a keep-out circle constraint between two waypoints.
+  /// Applies a keep-out ellipse constraint between two waypoints.
   ///
   /// Applies to the robot bumper.
   ///
   /// @param from_index The first waypoint's index.
   /// @param to_index The second waypoint's index.
-  /// @param center The circle's center.
-  /// @param radius The circle's radius.
+  /// @param center The ellipse's center pose. Its semi-axes are along the
+  ///     pose's x and y axes.
+  /// @param radii The ellipse's semi-axis lengths along those axes.
   /// @pre from_index < to_index.
-  /// @pre radius ≥ 0.
-  void sgmt_keep_out_circle(size_t from_index, size_t to_index,
-                            const Eigen::Vector2d& center, double radius) {
+  /// @pre Both radii are positive.
+  void sgmt_keep_out_ellipse(size_t from_index, size_t to_index,
+                             const Eigen::Isometry2d& center,
+                             const Eigen::Vector2d& radii) {
     sgmt_constraint(from_index, to_index,
-                    KeepOutCircleConstraint{bumper, center, radius});
+                    KeepOutEllipseConstraint{bumper, center, radii});
+  }
+
+  /// Applies a keep-out polygon constraint between two waypoints.
+  ///
+  /// Applies to the robot bumper.
+  ///
+  /// @param from_index The first waypoint's index.
+  /// @param to_index The second waypoint's index.
+  /// @param field_points The polygon's vertices in any order. If the
+  ///     polygon isn't convex, its convex hull is used.
+  /// @pre from_index < to_index.
+  /// @pre field_points isn't empty.
+  void sgmt_keep_out_polygon(size_t from_index, size_t to_index,
+                             std::span<const Eigen::Vector2d> field_points) {
+    std::vector<Eigen::Vector2d> polygon{field_points.begin(),
+                                         field_points.end()};
+    sgmt_constraint(from_index, to_index,
+                    KeepOutPolygonConstraint{bumper, polygon});
   }
 
   /// Adds a callback to retrieve the state of the solver as a Solution.

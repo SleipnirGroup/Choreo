@@ -4,6 +4,7 @@
 #include <print>
 #include <utility>
 
+#include <Eigen/Geometry>
 #include <sleipnir/optimization/solver/exit_status.hpp>
 #include <trajopt/differential_trajectory_generator.hpp>
 #include <trajopt/util/bumper.hpp>
@@ -111,7 +112,8 @@ int main() {
     trajopt::DifferentialPathBuilder path{bumper};
     path.set_drivetrain(differential_drivetrain);
     path.pose_wpt(0, {0.0, 0.0}, 0.0);
-    path.sgmt_keep_out_circle(0, 1, {2.0, 0.8}, 0.2);
+    path.sgmt_keep_out_ellipse(
+        0, 1, Eigen::Isometry2d{Eigen::Translation2d{2.0, 0.8}}, {0.2, 0.2});
     path.pose_wpt(1, {4.0, 0.0}, 0.0);
     path.wpt_linear_velocity_max_magnitude(0, 0.0);
     path.wpt_linear_velocity_max_magnitude(1, 0.0);

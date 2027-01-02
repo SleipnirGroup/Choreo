@@ -4,6 +4,7 @@
 
 #include <cassert>
 
+#include <Eigen/Geometry>
 #include <sleipnir/autodiff/matrix.hpp>
 #include <sleipnir/autodiff/pose2.hpp>
 #include <sleipnir/autodiff/real.hpp>
@@ -29,6 +30,7 @@ class TRAJOPT_DLLEXPORT LinearVelocityMaxMagnitudeConstraint {
   ///
   /// @param problem The optimization problem.
   /// @param pose The robot's pose.
+  /// @param pose_guess The initial guess for the robot's pose.
   /// @param linear_velocity The robot's linear velocity.
   /// @param angular_velocity The robot's angular velocity.
   /// @param linear_acceleration The robot's linear acceleration.
@@ -36,6 +38,7 @@ class TRAJOPT_DLLEXPORT LinearVelocityMaxMagnitudeConstraint {
   void apply(
       slp::Problem<double>& problem,
       [[maybe_unused]] const slp::Pose2<double>& pose,
+      [[maybe_unused]] const Eigen::Isometry2d& pose_guess,
       const slp::RealVector<double>& linear_velocity,
       [[maybe_unused]] const slp::Real<double>& angular_velocity,
       [[maybe_unused]] const slp::RealVector<double>& linear_acceleration,

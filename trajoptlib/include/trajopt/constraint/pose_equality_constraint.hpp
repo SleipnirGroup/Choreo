@@ -25,12 +25,14 @@ class TRAJOPT_DLLEXPORT PoseEqualityConstraint {
   ///
   /// @param problem The optimization problem.
   /// @param pose The robot's pose.
+  /// @param pose_guess The initial guess for the robot's pose.
   /// @param linear_velocity The robot's linear velocity.
   /// @param angular_velocity The robot's angular velocity.
   /// @param linear_acceleration The robot's linear acceleration.
   /// @param angular_acceleration The robot's angular acceleration.
   void apply(
       slp::Problem<double>& problem, const slp::Pose2<double>& pose,
+      [[maybe_unused]] const Eigen::Isometry2d& pose_guess,
       [[maybe_unused]] const slp::RealVector<double>& linear_velocity,
       [[maybe_unused]] const slp::Real<double>& angular_velocity,
       [[maybe_unused]] const slp::RealVector<double>& linear_acceleration,

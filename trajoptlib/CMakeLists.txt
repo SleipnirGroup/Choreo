@@ -72,8 +72,8 @@ endif()
 FetchContent_Declare(
     Sleipnir
     GIT_REPOSITORY https://github.com/SleipnirGroup/Sleipnir
-    # main on 2026-12-25
-    GIT_TAG fb3a7046aa8afca15d706b4d00f8cc9491ab3d21
+    # main on 2027-01-01
+    GIT_TAG 1d4107276fae2ca7fabd9b3fb3f9ab6ffce889a4
     SYSTEM
 )
 FetchContent_MakeAvailable(Sleipnir)

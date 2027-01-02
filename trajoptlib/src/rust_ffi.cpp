@@ -106,10 +106,13 @@ void SwerveTrajectoryGenerator::wpt_point_at(size_t index,
                             heading_tolerance, flip);
 }
 
-void SwerveTrajectoryGenerator::wpt_keep_in_circle(size_t index,
-                                                   Translation2d center,
-                                                   double radius) {
-  path_builder.wpt_keep_in_circle(index, {center.x, center.y}, radius);
+void SwerveTrajectoryGenerator::wpt_keep_in_ellipse(size_t index, Pose2d center,
+                                                    double radius_x,
+                                                    double radius_y) {
+  path_builder.wpt_keep_in_ellipse(index,
+                                   Eigen::Translation2d{center.x, center.y} *
+                                       Eigen::Rotation2Dd{center.heading},
+                                   {radius_x, radius_y});
 }
 
 void SwerveTrajectoryGenerator::wpt_keep_in_polygon(
@@ -129,10 +132,14 @@ void SwerveTrajectoryGenerator::wpt_keep_in_lane(
       {center_line_end.x, center_line_end.y}, tolerance);
 }
 
-void SwerveTrajectoryGenerator::wpt_keep_out_circle(size_t index,
-                                                    Translation2d center,
-                                                    double radius) {
-  path_builder.wpt_keep_out_circle(index, {center.x, center.y}, radius);
+void SwerveTrajectoryGenerator::wpt_keep_out_ellipse(size_t index,
+                                                     Pose2d center,
+                                                     double radius_x,
+                                                     double radius_y) {
+  path_builder.wpt_keep_out_ellipse(index,
+                                    Eigen::Translation2d{center.x, center.y} *
+                                        Eigen::Rotation2Dd{center.heading},
+                                    {radius_x, radius_y});
 }
 
 void SwerveTrajectoryGenerator::sgmt_linear_velocity_direction(
@@ -168,12 +175,15 @@ void SwerveTrajectoryGenerator::sgmt_point_at(size_t from_index,
                              flip);
 }
 
-void SwerveTrajectoryGenerator::sgmt_keep_in_circle(size_t from_index,
-                                                    size_t to_index,
-                                                    Translation2d center,
-                                                    double radius) {
-  path_builder.sgmt_keep_in_circle(from_index, to_index, {center.x, center.y},
-                                   radius);
+void SwerveTrajectoryGenerator::sgmt_keep_in_ellipse(size_t from_index,
+                                                     size_t to_index,
+                                                     Pose2d center,
+                                                     double radius_x,
+                                                     double radius_y) {
+  path_builder.sgmt_keep_in_ellipse(from_index, to_index,
+                                    Eigen::Translation2d{center.x, center.y} *
+                                        Eigen::Rotation2Dd{center.heading},
+                                    {radius_x, radius_y});
 }
 
 void SwerveTrajectoryGenerator::sgmt_keep_in_polygon(
@@ -193,12 +203,15 @@ void SwerveTrajectoryGenerator::sgmt_keep_in_lane(
       {center_line_end.x, center_line_end.y}, tolerance);
 }
 
-void SwerveTrajectoryGenerator::sgmt_keep_out_circle(size_t from_index,
-                                                     size_t to_index,
-                                                     Translation2d center,
-                                                     double radius) {
-  path_builder.sgmt_keep_out_circle(from_index, to_index, {center.x, center.y},
-                                    radius);
+void SwerveTrajectoryGenerator::sgmt_keep_out_ellipse(size_t from_index,
+                                                      size_t to_index,
+                                                      Pose2d center,
+                                                      double radius_x,
+                                                      double radius_y) {
+  path_builder.sgmt_keep_out_ellipse(from_index, to_index,
+                                     Eigen::Translation2d{center.x, center.y} *
+                                         Eigen::Rotation2Dd{center.heading},
+                                     {radius_x, radius_y});
 }
 
 void SwerveTrajectoryGenerator::add_callback(
@@ -347,10 +360,14 @@ void DifferentialTrajectoryGenerator::wpt_point_at(size_t index,
                             heading_tolerance, flip);
 }
 
-void DifferentialTrajectoryGenerator::wpt_keep_in_circle(size_t index,
-                                                         Translation2d center,
-                                                         double radius) {
-  path_builder.wpt_keep_in_circle(index, {center.x, center.y}, radius);
+void DifferentialTrajectoryGenerator::wpt_keep_in_ellipse(size_t index,
+                                                          Pose2d center,
+                                                          double radius_x,
+                                                          double radius_y) {
+  path_builder.wpt_keep_in_ellipse(index,
+                                   Eigen::Translation2d{center.x, center.y} *
+                                       Eigen::Rotation2Dd{center.heading},
+                                   {radius_x, radius_y});
 }
 
 void DifferentialTrajectoryGenerator::wpt_keep_in_polygon(
@@ -370,10 +387,14 @@ void DifferentialTrajectoryGenerator::wpt_keep_in_lane(
       {center_line_end.x, center_line_end.y}, tolerance);
 }
 
-void DifferentialTrajectoryGenerator::wpt_keep_out_circle(size_t index,
-                                                          Translation2d center,
-                                                          double radius) {
-  path_builder.wpt_keep_out_circle(index, {center.x, center.y}, radius);
+void DifferentialTrajectoryGenerator::wpt_keep_out_ellipse(size_t index,
+                                                           Pose2d center,
+                                                           double radius_x,
+                                                           double radius_y) {
+  path_builder.wpt_keep_out_ellipse(index,
+                                    Eigen::Translation2d{center.x, center.y} *
+                                        Eigen::Rotation2Dd{center.heading},
+                                    {radius_x, radius_y});
 }
 
 void DifferentialTrajectoryGenerator::sgmt_linear_velocity_direction(
@@ -399,12 +420,15 @@ void DifferentialTrajectoryGenerator::sgmt_linear_acceleration_max_magnitude(
                                                       magnitude);
 }
 
-void DifferentialTrajectoryGenerator::sgmt_keep_in_circle(size_t from_index,
-                                                          size_t to_index,
-                                                          Translation2d center,
-                                                          double radius) {
-  path_builder.sgmt_keep_in_circle(from_index, to_index, {center.x, center.y},
-                                   radius);
+void DifferentialTrajectoryGenerator::sgmt_keep_in_ellipse(size_t from_index,
+                                                           size_t to_index,
+                                                           Pose2d center,
+                                                           double radius_x,
+                                                           double radius_y) {
+  path_builder.sgmt_keep_in_ellipse(from_index, to_index,
+                                    Eigen::Translation2d{center.x, center.y} *
+                                        Eigen::Rotation2Dd{center.heading},
+                                    {radius_x, radius_y});
 }
 
 void DifferentialTrajectoryGenerator::sgmt_keep_in_polygon(
@@ -424,12 +448,15 @@ void DifferentialTrajectoryGenerator::sgmt_keep_in_lane(
       {center_line_end.x, center_line_end.y}, tolerance);
 }
 
-void DifferentialTrajectoryGenerator::sgmt_keep_out_circle(size_t from_index,
-                                                           size_t to_index,
-                                                           Translation2d center,
-                                                           double radius) {
-  path_builder.sgmt_keep_out_circle(from_index, to_index, {center.x, center.y},
-                                    radius);
+void DifferentialTrajectoryGenerator::sgmt_keep_out_ellipse(size_t from_index,
+                                                            size_t to_index,
+                                                            Pose2d center,
+                                                            double radius_x,
+                                                            double radius_y) {
+  path_builder.sgmt_keep_out_ellipse(from_index, to_index,
+                                     Eigen::Translation2d{center.x, center.y} *
+                                         Eigen::Rotation2Dd{center.heading},
+                                     {radius_x, radius_y});
 }
 
 void DifferentialTrajectoryGenerator::add_callback(
